@@ -397,43 +397,16 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	u.excluded = make([]bool, len(tests))
 	u.covering = make([][]int, len(u.sites))
 	u.runs = make([]int64, len(u.sites))
+	// A test that runs its own binary again starts the instrumented binary,
+	// which prints a warning unless GOCOVERDIR names a directory; go test
+	// sets it for the same reason.
+	covdata := filepath.Join(u.work, "covdata")
+	if err := os.MkdirAll(covdata, 0o750); err != nil {
+		return fmt.Errorf("create coverage directory: %w", err)
+	}
 	var mu sync.Mutex
 	err = parallel(ctx, r.opts.Workers, len(tests), func(_, i int) error {
-		profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
-		res, err := gotool.Execute(ctx, gotool.Run{
-			Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout,
-			Args: []string{"-test.run", "^" + tests[i] + "$", "-test.count=1", "-test.coverprofile", profile},
-		})
-		if err != nil {
-			return err
-		}
-		u.duration[i] = res.Elapsed
-		if !res.Passed {
-			// A test that only passes after others ran cannot be run alone;
-			// the whole-suite confirmation still uses it.
-			u.excluded[i] = true
-			r.say("%s: %s fails when run alone; it is used only in whole-suite runs\n", u.pkg.ImportPath, tests[i])
-			return nil
-		}
-		b, err := os.ReadFile(profile) //nolint:gosec // the profile path is inside gomagi's work directory.
-		if err != nil {
-			return fmt.Errorf("read coverage of %s: %w", tests[i], err)
-		}
-		lines, err := coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
-		if err != nil {
-			return err
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		for s := range u.sites {
-			site := &u.sites[s]
-			runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
-			u.runs[s] += runs
-			if site.Constant || runs > 0 {
-				u.covering[s] = append(u.covering[s], i)
-			}
-		}
-		return nil
+		return r.cover(ctx, u, i, covdata, &mu)
 	})
 	if err != nil {
 		return err
@@ -442,6 +415,46 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		sort.Slice(u.covering[s], func(a, b int) bool {
 			return u.duration[u.covering[s][a]] < u.duration[u.covering[s][b]]
 		})
+	}
+	return nil
+}
+
+// cover runs test i alone with coverage and adds the sites it reaches to
+// u.covering under mu. A test that fails alone is excluded instead.
+func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *sync.Mutex) error {
+	profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
+	res, err := gotool.Execute(ctx, gotool.Run{
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata},
+		Args: []string{"-test.run", "^" + u.tests[i] + "$", "-test.count=1", "-test.coverprofile", profile},
+	})
+	if err != nil {
+		return err
+	}
+	u.duration[i] = res.Elapsed
+	if !res.Passed {
+		// A test that only passes after others ran cannot be run alone;
+		// the whole-suite confirmation still uses it.
+		u.excluded[i] = true
+		r.say("%s: %s fails when run alone; it is used only in whole-suite runs\n", u.pkg.ImportPath, u.tests[i])
+		return nil
+	}
+	b, err := os.ReadFile(profile) //nolint:gosec // the profile path is inside gomagi's work directory.
+	if err != nil {
+		return fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
+	}
+	lines, err := coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
+	if err != nil {
+		return err
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for s := range u.sites {
+		site := &u.sites[s]
+		runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
+		u.runs[s] += runs
+		if site.Constant || runs > 0 {
+			u.covering[s] = append(u.covering[s], i)
+		}
 	}
 	return nil
 }

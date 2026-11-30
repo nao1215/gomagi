@@ -86,6 +86,27 @@ func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	}
 }
 
+func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 {
+		t.Fatalf("got %d packages, want 1 package with 1 mutant", len(pkgs))
+	}
+	// The child is the coverage-instrumented binary while coverage is
+	// measured; it prints a warning unless GOCOVERDIR is set, and the test
+	// would then count as failing alone and cover nothing.
+	if m := pkgs[0].Mutants[0]; m.Status != Killed {
+		t.Errorf("got %s, want %s", m.Status, Killed)
+	}
+}
+
 func TestBatches(t *testing.T) {
 	t.Parallel()
 	ms := time.Millisecond
