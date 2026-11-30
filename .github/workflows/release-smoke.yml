@@ -1,0 +1,50 @@
+name: ReleaseSmoke
+
+# Builds every release artifact from the commit, the way release.yml does on
+# a tag, without signing or publishing, and checks that an archive holds a
+# runnable gomagi that reports its version and the bundled licenses.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    name: Release smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "stable"
+      - name: Install go-licenses
+        run: go install github.com/google/go-licenses/v2@v2.0.1
+      # Signing needs an OIDC token a fork cannot mint, and an SBOM needs syft;
+      # both stay in release.yml.
+      - name: Build a snapshot release
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: "v2.16.0"
+          args: release --snapshot --clean --skip=sign,sbom
+      - name: Run the linux/amd64 archive
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          tar -xzf dist/gomagi_*_linux_amd64.tar.gz -C "$dir"
+          "$dir/gomagi" --version | grep -E '^gomagi v[0-9]'
+          test -f "$dir/THIRD_PARTY_LICENSES/go/LICENSE"
+          test -f "$dir/THIRD_PARTY_LICENSES/golang.org/x/tools/LICENSE"

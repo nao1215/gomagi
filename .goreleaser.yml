@@ -1,0 +1,105 @@
+version: 2
+project_name: gomagi
+
+before:
+  hooks:
+    - go mod tidy
+    # Release archives carry the license texts of the linked modules and of
+    # the Go standard library, per target: the set of linked modules can
+    # differ by GOOS.
+    - sh -c 'GOROOT="$(go env GOROOT)" CGO_ENABLED=0 GOOS=linux go-licenses save ./cmd/gomagi --save_path=third_party_licenses/linux --force && mkdir -p third_party_licenses/linux/go && cp "$(go env GOROOT)/LICENSE" third_party_licenses/linux/go/LICENSE'
+    - sh -c 'GOROOT="$(go env GOROOT)" CGO_ENABLED=0 GOOS=windows go-licenses save ./cmd/gomagi --save_path=third_party_licenses/windows --force && mkdir -p third_party_licenses/windows/go && cp "$(go env GOROOT)/LICENSE" third_party_licenses/windows/go/LICENSE'
+    - sh -c 'GOROOT="$(go env GOROOT)" CGO_ENABLED=0 GOOS=darwin go-licenses save ./cmd/gomagi --save_path=third_party_licenses/darwin --force && mkdir -p third_party_licenses/darwin/go && cp "$(go env GOROOT)/LICENSE" third_party_licenses/darwin/go/LICENSE'
+
+builds:
+  - main: ./cmd/gomagi
+    ldflags:
+      - -s -w -X github.com/nao1215/gomagi/internal/cli.Version=v{{ .Version }}
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - windows
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+
+archives:
+  # setup-gomagi downloads these names; change both together.
+  - name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files:
+      - LICENSE
+      - README.md
+      - CHANGELOG.md
+      - src: "third_party_licenses/{{ .Os }}/**/*"
+        dst: THIRD_PARTY_LICENSES
+
+nfpms:
+  - maintainer: Naohiro CHIKAMATSU <n.chika156@gmail.com>
+    description: "Fast mutation testing for Go: one test binary per package, only the covering tests per mutant"
+    homepage: https://github.com/nao1215/gomagi
+    license: MIT License
+    formats:
+      - deb
+      - rpm
+      - apk
+    contents:
+      - src: ./third_party_licenses/linux
+        dst: /usr/share/doc/gomagi/THIRD_PARTY_LICENSES
+        type: tree
+
+checksum:
+  name_template: "checksums.txt"
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+release:
+  footer: |
+    Full changelog: https://github.com/nao1215/gomagi/compare/{{ .PreviousTag }}...{{ .Tag }}
+
+changelog:
+  sort: asc
+  use: github
+  groups:
+    - title: "Breaking changes"
+      regexp: '^.*?[a-zA-Z]+(\(.+\))??!:.+$'
+      order: 0
+    - title: "Features"
+      regexp: '^.*?feat(\(.+\))??!?:.+$'
+      order: 1
+    - title: "Bug fixes"
+      regexp: '^.*?fix(\(.+\))??!?:.+$'
+      order: 2
+    - title: "Performance"
+      regexp: '^.*?perf(\(.+\))??!?:.+$'
+      order: 3
+    - title: "Others"
+      order: 999
+  filters:
+    exclude:
+      - "^tests?(\\(.+\\))?!?:"
+      - "^chore(\\(.+\\))?!?:"
+      - "^ci(\\(.+\\))?!?:"
+      - "^docs(\\(.+\\))?!?:"
+
+sboms:
+  - artifacts: archive
+    documents:
+      - "${artifact}.sbom.json"
+
+signs:
+  - cmd: cosign
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+    artifacts: checksum
+    output: true

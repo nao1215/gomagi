@@ -5,3 +5,5 @@ cover.out
 cover.html
 coverage.out
 mutation.json
+/third_party_licenses/
+/dist/
