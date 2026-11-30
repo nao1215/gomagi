@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -97,6 +98,34 @@ func TestFindSkips(t *testing.T) {
 	}
 	if sites := findOps(t, "package p\nfunc f(a, b bool, x int) bool { x += 1; return a && b }", DefaultOperators); len(sites) != 0 {
 		t.Errorf("the default operators found %d sites in logical and assignment code, want none", len(sites))
+	}
+}
+
+func TestFindIgnoresMarkedCode(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		src   string
+		lines []int
+	}{
+		{"a trailing comment ignores its line", "package p\nfunc f(a, b int) int {\n\tx := a + b //gomagi:ignore logging only\n\treturn x - a\n}", []int{4}},
+		{"a doc comment ignores the function", "package p\n//gomagi:ignore generated tables\nfunc f(a, b int) int {\n\treturn a + b\n}\nfunc g(a int) int { return -a }", []int{6}},
+		{"the comment on the line above does not ignore the next line", "package p\nfunc f(a, b int) int {\n\t//gomagi:ignore\n\treturn a + b\n}", []int{4}},
+		{"a comment in the body ignores only its line", "package p\nfunc f(a, b int) int {\n\tif a > b { //gomagi:ignore\n\t\treturn a\n\t}\n\treturn a * b\n}", []int{6}},
+		{"a longer word is not the directive", "package p\nfunc f(a, b int) int { return a + b } //gomagi:ignored", []int{2}},
+		{"a spaced comment is not the directive", "package p\nfunc f(a, b int) int { return a + b } // gomagi:ignore", []int{2}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var lines []int
+			for _, s := range find(t, c.src) {
+				lines = append(lines, s.Line)
+			}
+			if !slices.Equal(lines, c.lines) {
+				t.Errorf("sites on lines %v, want %v", lines, c.lines)
+			}
+		})
 	}
 }
 

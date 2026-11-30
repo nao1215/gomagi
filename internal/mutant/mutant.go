@@ -6,6 +6,7 @@ import (
 	"go/types"
 	"slices"
 	"sort"
+	"strings"
 )
 
 // Kind names a mutation operator. The values are the gremlins names, so a
@@ -138,8 +139,9 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 			continue
 		}
 		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), all: ops == AllOperators}
+		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
-			if site, ok := f.site(n, stack); ok {
+			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
 				site.AnchorLine, site.AnchorColumn = f.anchor(n, stack)
 				sites = append(sites, site)
 			}
@@ -160,6 +162,55 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		}
 	}
 	return sites
+}
+
+// IgnoreDirective is the comment that keeps gomagi away from code: at the
+// end of a line it ignores the mutants of that line, and in the doc comment
+// of a function it ignores the whole function. Text may follow it after a
+// space, such as the reason.
+const IgnoreDirective = "//gomagi:ignore"
+
+func directive(c *ast.Comment) bool {
+	return c.Text == IgnoreDirective || strings.HasPrefix(c.Text, IgnoreDirective+" ")
+}
+
+// ignored reports, by line and byte offset, which positions of file an
+// IgnoreDirective covers.
+func ignored(fset *token.FileSet, file *ast.File) func(line, offset int) bool {
+	lines := map[int]bool{}
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			if directive(c) {
+				lines[fset.Position(c.Slash).Line] = true
+			}
+		}
+	}
+	funcs := ignoredFuncs(fset, file)
+	return func(line, offset int) bool {
+		if lines[line] {
+			return true
+		}
+		for _, f := range funcs {
+			if offset >= f[0] && offset < f[1] {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// ignoredFuncs returns the byte ranges of the functions whose doc comment
+// holds an IgnoreDirective.
+func ignoredFuncs(fset *token.FileSet, file *ast.File) [][2]int {
+	var spans [][2]int
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Doc == nil || !slices.ContainsFunc(fn.Doc.List, directive) {
+			continue
+		}
+		spans = append(spans, [2]int{fset.Position(fn.Pos()).Offset, fset.Position(fn.End()).Offset})
+	}
+	return spans
 }
 
 // Count returns the number of mutants across sites.
