@@ -276,7 +276,7 @@ func stopLeftovers(cmd *exec.Cmd, tmp string) error {
 	if tmp == "" {
 		return nil
 	}
-	return killStrays("TMPDIR=" + tmp)
+	return killStrays("TMPDIR="+tmp, cmd.Process.Pid)
 }
 
 // privateTemp makes a new directory under root the temporary directory of

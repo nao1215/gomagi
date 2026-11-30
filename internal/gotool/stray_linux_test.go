@@ -46,3 +46,13 @@ func TestExecuteKillsAChildThatLeftTheGroup(t *testing.T) {
 	}
 	t.Errorf("the child %d in its own session still runs after Execute returned", pid)
 }
+
+func TestWrappedComparesWithTheLastPid(t *testing.T) {
+	t.Parallel()
+	if wrapped(os.Getpid()) {
+		t.Error("wrapped(this process) = true; the last pid cannot be below it unless pids wrapped")
+	}
+	if !wrapped(1 << 30) {
+		t.Error("wrapped(a pid above the maximum) = false")
+	}
+}

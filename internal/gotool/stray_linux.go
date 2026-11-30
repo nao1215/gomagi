@@ -15,10 +15,16 @@ import (
 // command does, and a mutant can keep that child from ever ending; the
 // environment still says which run it came from. Processes started again
 // while the scan runs are caught by the next pass.
-func killStrays(marker string) error {
+//
+// Every process the test started got a pid after first, the test's own,
+// unless the pids wrapped around since; only those are read then.
+func killStrays(marker string, first int) error {
 	want := []byte(marker)
+	if wrapped(first) {
+		first = 0
+	}
 	for range 3 {
-		found, err := strays(want)
+		found, err := strays(want, first)
 		if err != nil || len(found) == 0 {
 			return err
 		}
@@ -31,21 +37,33 @@ func killStrays(marker string) error {
 	return nil
 }
 
-// strays lists the processes whose environment has the entry want.
-func strays(want []byte) ([]int, error) {
-	entries, err := os.ReadDir("/proc")
+// wrapped reports whether the last pid the kernel handed out is below
+// first, so pids started again from the bottom after first was given.
+func wrapped(first int) bool {
+	b, err := os.ReadFile("/proc/sys/kernel/ns_last_pid")
+	if err != nil {
+		return true
+	}
+	last, err := strconv.Atoi(string(bytes.TrimSpace(b)))
+	return err != nil || last < first
+}
+
+// strays lists the processes from pid first on whose environment has the
+// entry want.
+func strays(want []byte, first int) ([]int, error) {
+	names, err := processes()
 	if err != nil {
 		return nil, fmt.Errorf("list processes: %w", err)
 	}
 	var found []int
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid == os.Getpid() {
+	for _, name := range names {
+		pid, err := strconv.Atoi(name)
+		if err != nil || pid < first || pid == os.Getpid() {
 			continue
 		}
 		// Another user's process, or one that just ended, cannot be read
 		// and was not started by the run.
-		env, err := os.ReadFile("/proc/" + e.Name() + "/environ")
+		env, err := os.ReadFile("/proc/" + name + "/environ")
 		if err != nil {
 			continue
 		}
@@ -57,4 +75,14 @@ func strays(want []byte) ([]int, error) {
 		}
 	}
 	return found, nil
+}
+
+// processes lists the entries of /proc, unsorted.
+func processes() ([]string, error) {
+	d, err := os.Open("/proc")
+	if err != nil {
+		return nil, err
+	}
+	names, err := d.Readdirnames(-1)
+	return names, errors.Join(err, d.Close())
 }
