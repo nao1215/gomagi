@@ -105,3 +105,13 @@ func TestEnvNamesTheToolchain(t *testing.T) {
 		t.Error("Env in a missing directory returned no error")
 	}
 }
+
+func TestOverlayEnvKeepsGOFLAGSAndQuotesASpace(t *testing.T) {
+	t.Setenv("GOFLAGS", "-mod=mod")
+	if got, want := OverlayEnv("/w/overlay.json"), "GOFLAGS=-mod=mod -overlay=/w/overlay.json"; got != want {
+		t.Errorf("OverlayEnv = %q, want %q", got, want)
+	}
+	if got, want := OverlayEnv("/my work/overlay.json"), "GOFLAGS=-mod=mod '-overlay=/my work/overlay.json'"; got != want {
+		t.Errorf("OverlayEnv = %q, want %q", got, want)
+	}
+}

@@ -469,7 +469,7 @@ func (r *runner) included(sites []mutant.Site) []mutant.Site {
 // moving sites to the one-at-a-time path while the compiler rejects them.
 func (r *runner) buildShared(ctx context.Context, u *unit) error {
 	u.bin = filepath.Join(u.work, executable("shared"))
-	overlayFile := filepath.Join(u.work, "overlay.json")
+	overlayFile := filepath.Join(u.work, overlayName)
 	for range maxRewriteAttempts {
 		overlay, err := r.writeRewrite(u)
 		if err != nil {
@@ -481,6 +481,9 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 				return err
 			}
 			opts.OverlayFile = overlayFile
+		} else if err := os.Remove(overlayFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// An earlier attempt's overlay would reach the tests' go commands.
+			return err
 		}
 		err = gotool.BuildTest(ctx, opts)
 		if err == nil {
@@ -571,7 +574,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.tests = tests
-	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 	if err != nil {
 		return err
 	}
@@ -855,6 +858,10 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 		// so the order by duration needs separate runs.
 		groups = batches(u.covering[j.site], u.duration)
 	}
+	// A test that builds the package with the go command, as a test of a
+	// command often does, gets the same sources as bin: the switched ones
+	// with the active mutant in its environment, or the one mutant.
+	env = append(env, overlayEnv(bin)...)
 	for _, g := range groups {
 		selected, budget := u.pattern(g)
 		run, err := gotool.Execute(ctx, gotool.Run{
@@ -994,6 +1001,20 @@ func (u *unit) limit(bin string, d time.Duration) time.Duration {
 	return d*timeoutFactor + slack
 }
 
+// overlayEnv returns the environment that hands the overlay bin was built
+// with, kept beside it, to the go commands its tests start; none when bin
+// was built from the sources as they are.
+func overlayEnv(bin string) []string {
+	path := filepath.Join(filepath.Dir(bin), overlayName)
+	if _, err := os.Stat(path); err != nil {
+		return nil
+	}
+	return []string{gotool.OverlayEnv(path)}
+}
+
+// overlayName is the overlay file beside the binary built with it.
+const overlayName = "overlay.json"
+
 // buildSingle compiles the package with only m applied, on worker w's own
 // output path. It reports false when the mutant does not compile.
 func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.Site, m mutant.Mutant) (string, bool, error) {
@@ -1005,7 +1026,7 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 	if err := os.WriteFile(src, mutant.Apply(u.pkg.Sources[site.File], site, m), 0o600); err != nil {
 		return "", false, fmt.Errorf("write mutant source: %w", err)
 	}
-	overlayFile := filepath.Join(dir, "overlay.json")
+	overlayFile := filepath.Join(dir, overlayName)
 	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
 		return "", false, err
 	}

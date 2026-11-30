@@ -150,6 +150,28 @@ func TestRunCountsTheIterationsOfALoopHeader(t *testing.T) {
 	}
 }
 
+// TestRunHandsTheMutantToAGoBuildInATest: a test that builds the command
+// with go build used to build the original sources, so a mutant only that
+// test detects lived.
+func TestRunHandsTheMutantToAGoBuildInATest(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "builds"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	if got["13:35 ARITHMETIC_BASE"] != Killed {
+		t.Errorf("the mutant of Double: got %s, want %s (all: %v)", got["13:35 ARITHMETIC_BASE"], Killed, got)
+	}
+}
+
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))

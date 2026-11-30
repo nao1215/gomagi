@@ -12,6 +12,7 @@ All notable changes to this project are documented in this file. The format is b
 - A memory limit per test process (`--memory-limit`), a time limit of ten times the unmutated duration of the tests a mutant runs, and `--min-score` for CI gates on the mutation score, killed / (killed + lived); a run with no killed or lived mutant, such as `--diff` on a change without Go code, passes the gate.
 - A JSON report (`--output`) that keeps the gremlins field names and adds the killing tests, rebuilt mutants and memory-limit kills.
 - `--output` writes a self-contained HTML page instead of JSON when the file name ends in `.html`: the totals, then each file with the lines that hold mutants, their source and the outcome of each mutant.
+- A test that builds the package with the go command, such as one that runs the built command, builds the same mutant: the overlay reaches it through `GOFLAGS`.
 - `--diff REV` mutates only the lines changed since a git revision.
 - `--matrix` runs every covering test of a mutant and reports, per test, how many mutants it kills and how many no other test kills.
 - A package that cannot be mutated, such as one whose tests already fail, is reported after the packages that finished instead of stopping the run.

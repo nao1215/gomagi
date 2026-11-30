@@ -23,6 +23,18 @@ import (
 // it. A path that does not exist adds a file to its package.
 type Overlay map[string]string
 
+// OverlayEnv returns the GOFLAGS entry that makes every go command a test
+// starts, such as a go build of the package's command, read the overlay
+// file at path, after the flags GOFLAGS already holds.
+func OverlayEnv(path string) string {
+	flag := "-overlay=" + path
+	if strings.ContainsAny(path, " \t'\"") {
+		// GOFLAGS splits on spaces and reads quoted fields as one.
+		flag = "'" + flag + "'"
+	}
+	return "GOFLAGS=" + strings.TrimSpace(os.Getenv("GOFLAGS")+" "+flag)
+}
+
 // WriteOverlay writes o as a go command overlay file at path.
 func WriteOverlay(path string, o Overlay) error {
 	b, err := json.Marshal(struct {
