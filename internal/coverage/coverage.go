@@ -80,7 +80,9 @@ func Parse(profile []byte, importPath, dir string) (Executed, error) {
 		if !ok {
 			return nil, fmt.Errorf("coverage profile: malformed line %q", text)
 		}
-		if path.Dir(file) != importPath {
+		// A block of another package, or a name that is no Go file, such as
+		// "p/." from a damaged profile, is not one of the package's files.
+		if path.Dir(file) != importPath || !strings.HasSuffix(file, ".go") {
 			continue
 		}
 		b, count, err := parseBlock(block)
