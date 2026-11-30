@@ -56,7 +56,9 @@ label() {
 }
 
 cpu=$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)
-echo "Measured with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh) on $(date -r "$runs" +%Y-%m-%d): $cpu, $(nproc) threads, $(GOTOOLCHAIN=local go env GOVERSION) or the newer toolchain a module's go.mod selects, four workers per tool, one run at a time. Score is killed / (killed + lived) for every tool; Left running counts the processes a run left behind. A timed-out mutant counts toward no score, so a tool whose mutants mostly time out, as gremlins does on imaging and jose, scores only the few that finished."
+# The first paragraph describes the method; docgen leaves it out of the
+# README.
+echo "Measured on $(date -r "$runs" +%Y-%m-%d) with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh): $cpu, $(nproc) threads, $(GOTOOLCHAIN=local go env GOVERSION), four workers per tool, one run at a time."
 echo
 
 # speedup FAMILY: the range of a tool family's wall time over gomagi's, across
@@ -70,13 +72,17 @@ speedup() {
 		done
 	done | sort -g | awk 'NR == 1 { lo = $1 } { hi = $1 } END { printf "%d to %d", lo, hi + 0.5 }'
 }
-echo "On these packages gomagi ran $(speedup gremlins) times as fast as gremlins and $(speedup mutesting) times as fast as go-mutesting, with the whole-suite recheck on."
+echo "On these packages gomagi ran $(speedup gremlins) times as fast as gremlins and $(speedup mutesting) times as fast as go-mutesting."
 echo
 
 for target in imaging jose sqly; do
 	[ -f "$runs/$target-gomagi.json" ] || continue
+	# The target's line in compare.sh: name, repository, commit, package.
+	read -r _ repo commit dir _ <<<"$(grep -o "\"$target https[^\"]*\"" "$(dirname "$0")/compare.sh" | tr -d '"')"
 	package=$(jq -r '.packages[0].import_path' "$runs/$target-gomagi.json")
-	echo "$package"
+	sub=${dir#.}
+	sub=${sub#/}
+	echo "[$package]($repo/tree/$commit${sub:+/$sub}) at ${commit:0:7}"
 	echo
 	echo "| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |"
 	echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"

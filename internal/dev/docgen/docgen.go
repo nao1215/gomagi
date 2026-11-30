@@ -97,11 +97,15 @@ func Sync(root, rel string) (string, error) {
 // for sections kept in a file of their own.
 func Section(root, name string) (string, error) {
 	switch name {
-	case "features", "speed":
-		// One table for the README and the website, kept next to the
-		// scripts that measure it.
-		b, err := os.ReadFile(filepath.Join(root, "bench", "compare", name+".md")) // #nosec G304 -- a file of this repository
-		return string(b), err
+	case "features", "speed", "features-brief", "speed-brief":
+		// The tables are kept next to the scripts that measure them. The
+		// website shows them whole; the README takes the brief form.
+		base, brief := strings.CutSuffix(name, "-brief")
+		b, err := os.ReadFile(filepath.Join(root, "bench", "compare", base+".md")) // #nosec G304 -- a file of this repository
+		if err != nil || !brief {
+			return string(b), err
+		}
+		return briefly(base, string(b)), nil
 	case "flags":
 		flags, err := Flags()
 		if err != nil {
@@ -122,6 +126,26 @@ func Section(root, name string) (string, error) {
 		return b.String(), nil
 	}
 	return "", fmt.Errorf("no generated section %q", name)
+}
+
+// footnoteRE matches a footnote reference, such as " [^cache]".
+var footnoteRE = regexp.MustCompile(` \[\^[a-z]+\]`)
+
+// briefly shortens a comparison for the README: the features table without
+// its footnotes and notes, the speed tables without the paragraph on how
+// they were measured.
+func briefly(name, text string) string {
+	if name == "speed" {
+		_, rest, _ := strings.Cut(text, "\n\n")
+		return rest
+	}
+	var b strings.Builder
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.HasPrefix(line, "|") {
+			b.WriteString(footnoteRE.ReplaceAllString(line, "") + "\n")
+		}
+	}
+	return b.String()
 }
 
 // Flag is one flag of gomagi run as its help describes it.

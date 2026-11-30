@@ -119,3 +119,15 @@ func TestOutputOfAFailingRun(t *testing.T) {
 		t.Error("Output of a module whose tests fail succeeded")
 	}
 }
+
+func TestBrieflyDropsTheNotesTheREADMELeavesToTheWebsite(t *testing.T) {
+	t.Parallel()
+	features := "| a | b |\n|---|---|\n| x | yes [^why] |\n\n[^why]: Because.\n\nChecked on a day.\n"
+	if got, want := briefly("features", features), "| a | b |\n|---|---|\n| x | yes |\n"; got != want {
+		t.Errorf("briefly(features) = %q, want %q", got, want)
+	}
+	speed := "Measured on a day.\n\nFaster.\n\n| t |\n"
+	if got, want := briefly("speed", speed), "Faster.\n\n| t |\n"; got != want {
+		t.Errorf("briefly(speed) = %q, want %q", got, want)
+	}
+}

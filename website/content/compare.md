@@ -7,11 +7,11 @@ toc: true
 ## Speed
 
 <!-- BEGIN GENERATED: speed -->
-Measured with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh) on 2026-12-01: AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, 32 threads, go1.26.4 or the newer toolchain a module's go.mod selects, four workers per tool, one run at a time. Score is killed / (killed + lived) for every tool; Left running counts the processes a run left behind. A timed-out mutant counts toward no score, so a tool whose mutants mostly time out, as gremlins does on imaging and jose, scores only the few that finished.
+Measured on 2026-12-01 with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh): AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, 32 threads, go1.26.4, four workers per tool, one run at a time.
 
-On these packages gomagi ran 2 to 6 times as fast as gremlins and 6 to 36 times as fast as go-mutesting, with the whole-suite recheck on.
+On these packages gomagi ran 2 to 6 times as fast as gremlins and 6 to 36 times as fast as go-mutesting.
 
-github.com/nao1215/imaging
+[github.com/nao1215/imaging](https://github.com/nao1215/imaging/tree/ef8bef5f1a49010be465d109964dbef5de37fc68) at ef8bef5
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -22,7 +22,7 @@ github.com/nao1215/imaging
 | go-mutesting 2.10.46 | 9m38s | 4844 | 119 ms | 4169 | 631 | 0 | 0 | 86.9% | 0 |
 | go-mutesting 2.10.46 with --per-test | 4m35s | 4844 | 57 ms | 4169 | 623 | 0 | 8 | 87.0% | 0 |
 
-github.com/nao1215/jose/internal/cmd
+[github.com/nao1215/jose/internal/cmd](https://github.com/nao1215/jose/tree/3cc5388acfa992235102c282af1498c00fd9a22d/internal/cmd) at 3cc5388
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -33,7 +33,7 @@ github.com/nao1215/jose/internal/cmd
 | go-mutesting 2.10.46 | 11m18s | 1248 | 543 ms | 947 | 291 | 0 | 0 | 76.5% | 0 |
 | go-mutesting 2.10.46 with --per-test | 8m42s | 1248 | 418 ms | 947 | 177 | 0 | 114 | 84.3% | 0 |
 
-github.com/nao1215/sqly/shell
+[github.com/nao1215/sqly/shell](https://github.com/nao1215/sqly/tree/ff4b9622dd4e9c84f0e2c0df37ac35cbff916981/shell) at ff4b962
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -45,6 +45,8 @@ github.com/nao1215/sqly/shell
 | go-mutesting 2.10.46 with --per-test | 17m27s | 3847 | 272 ms | 2688 | 808 | 0 | 328 | 76.9% | 0 |
 
 <!-- END GENERATED: speed -->
+
+Each tool ran the mutation testing of one package with its default mutants and four parallel workers. Score is killed / (killed + lived) for every tool, computed from each tool's own report. A timed-out mutant counts toward no score, so a tool whose mutants mostly time out, as gremlins does on imaging and jose, scores only the few that finished. Left running counts the processes a run left behind. gomagi checks every mutant the covering tests let live against the whole suite unless `--covering-only` is given; the rows with that flag show what the check costs.
 
 ## Features
 
