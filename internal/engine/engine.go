@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -223,6 +224,16 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	sharedErr := r.buildShared(ctx, u)
 	if err := errors.Join(<-coverErr, sharedErr); err != nil {
 		return res, err
+	}
+	if _, err := os.Stat(u.coverBin); errors.Is(err, fs.ErrNotExist) {
+		// go test -c writes no binary for a package without test files.
+		r.say("%s: no test files; %d mutants not covered\n", p.ImportPath, mutant.Count(u.sites))
+		for i := range u.sites {
+			for _, m := range u.sites[i].Mutants {
+				res.Mutants = append(res.Mutants, newResult(&u.sites[i], m, NotCovered))
+			}
+		}
+		return res, nil
 	}
 	dirs, err := r.runDirs(p)
 	if err != nil {
@@ -581,9 +592,10 @@ func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant
 		names = append(names, u.tests[t])
 		budget += u.duration[t]
 	}
+	covering := "^(" + strings.Join(names, "|") + ")$"
 	selected, err := gotool.Execute(ctx, gotool.Run{
 		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
-		Args: []string{"-test.run", "^(" + strings.Join(names, "|") + ")$", "-test.failfast", "-test.count=1"},
+		Args: []string{"-test.run", covering, "-test.failfast", "-test.count=1"},
 	})
 	if err != nil {
 		return res, err
@@ -591,9 +603,11 @@ func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant
 	if outcome(&res, selected) || r.opts.SkipSuite {
 		return res, nil
 	}
+	// The covering tests just passed with this mutant; the rest of the suite
+	// is what can still kill it.
 	suite, err := gotool.Execute(ctx, gotool.Run{
 		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit,
-		Args: []string{"-test.failfast", "-test.count=1"},
+		Args: []string{"-test.skip", covering, "-test.failfast", "-test.count=1"},
 	})
 	if err != nil {
 		return res, err

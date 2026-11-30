@@ -22,8 +22,8 @@ func TestLintFindsEveryRule(t *testing.T) {
 	}
 	want := []string{
 		"extra_test.go:1: [test-file] no extra.go next to it; name a test file after the source file it tests",
-		"main.go:29: [duplicate] lines 29-36 repeat main.go:16-23; share one implementation",
-		"main.go:41: [dead] no command reaches onlyTested; remove it",
+		"main.go:44: [duplicate] lines 44-51 repeat main.go:31-38; share one implementation",
+		"main.go:56: [dead] no command reaches onlyTested; remove it",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("findings:\n got %q\nwant %q", got, want)

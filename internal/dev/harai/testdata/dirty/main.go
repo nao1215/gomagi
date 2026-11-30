@@ -2,13 +2,28 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"strings"
 )
 
 func main() {
+	register(flag.CommandLine)
 	fmt.Println(first(os.Args), second(os.Args))
+}
+
+// register is a list of calls that differ only in their arguments, which
+// harai does not report as duplication.
+func register(fs *flag.FlagSet) {
+	fs.Int("alpha", 1, "the first flag of the declarative list")
+	fs.Int("beta", 2, "the second flag of the declarative list")
+	fs.Int("gamma", 3, "the third flag of the declarative list")
+	fs.Int("delta", 4, "the fourth flag of the declarative list")
+	fs.Int("epsilon", 5, "the fifth flag of the declarative list")
+	fs.Int("zeta", 6, "the sixth flag of the declarative list")
+	fs.Int("eta", 7, "the seventh flag of the declarative list")
+	fs.Int("theta", 8, "the eighth flag of the declarative list")
 }
 
 func first(args []string) int {

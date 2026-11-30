@@ -70,6 +70,9 @@ func (d *duplicates) file(root, path string) error {
 	rel := relative(root, path)
 	for _, list := range statementLists(file) {
 		for i := 0; i+d.opts.Statements <= len(list); i++ {
+			if onlyCalls(list[i : i+d.opts.Statements]) {
+				continue
+			}
 			first, last := list[i], list[i+d.opts.Statements-1]
 			key, n := normalize(fset, src, first.Pos(), last.End())
 			if n < d.opts.Tokens {
@@ -96,6 +99,18 @@ func (d *duplicates) window(key string, w window) {
 		Check: Duplicate, File: w.file, Line: w.startLine,
 		Message: fmt.Sprintf("lines %d-%d repeat %s:%d-%d; share one implementation", w.startLine, w.endLine, earlier.file, earlier.startLine, earlier.endLine),
 	})
+}
+
+// onlyCalls reports whether every statement is a bare call. A run of calls
+// that differ only in their arguments, such as flag definitions, is a
+// declarative list rather than logic to share.
+func onlyCalls(stmts []ast.Stmt) bool {
+	for _, st := range stmts {
+		if _, ok := st.(*ast.ExprStmt); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // extends reports whether w continues a duplicate already reported between

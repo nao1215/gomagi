@@ -23,6 +23,7 @@ components:
   gotool: { in: internal/gotool }
   coverage: { in: internal/coverage }
   workdir: { in: internal/workdir }
+  diff: { in: internal/diff }
   harai: { in: internal/dev/harai }
   haraiMain: { in: cmd/internal/harai }
 commonComponents: []
@@ -30,7 +31,7 @@ deps:
   main:
     mayDependOn: [cli]
   cli:
-    mayDependOn: [engine, report]
+    mayDependOn: [engine, report, diff]
   report:
     mayDependOn: [engine]
   engine:

@@ -88,6 +88,31 @@ scenarios:
           stderr:
             contains: "example.com/calc: verified 5 mutants against separate builds, 0 disagree"
 
+  - name: --diff mutates only the lines changed since a revision
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          shell: true
+          cwd: calc
+          command: >-
+            git init -q && git add . &&
+            git -c user.name=gomagi -c user.email=gomagi@example.com commit -qm base &&
+            printf '\nfunc Twice(v int) int {\n\treturn v * 2\n}\n' >> calc.go
+      - assert:
+          exit_code: 0
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --diff HEAD .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 0, Lived: 0, Not covered: 1"
+          stderr:
+            contains: "example.com/calc: 1 mutants (0 rebuilt one at a time), 9 tests"
+
   - name: an unknown --confirm value is a usage error
     steps:
       - run:

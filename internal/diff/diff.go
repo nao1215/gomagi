@@ -1,0 +1,113 @@
+// Package diff reads which lines of which files changed since a git
+// revision, so a run can mutate only the code a pull request touches.
+package diff
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Lines holds the changed line ranges of each file, by absolute path.
+type Lines map[string][]Range
+
+// Range is an inclusive range of added or changed lines in the new file.
+type Range struct {
+	Start int
+	End   int
+}
+
+// Contains reports whether line of file changed.
+func (l Lines) Contains(file string, line int) bool {
+	for _, r := range l[filepath.Clean(file)] {
+		if r.Start <= line && line <= r.End {
+			return true
+		}
+	}
+	return false
+}
+
+// Since returns the lines that differ between base and the working tree of
+// the git repository that holds dir. Deleted lines have no place in the new
+// file and are not reported; untracked files are not part of the diff.
+func Since(ctx context.Context, dir, base string) (Lines, error) {
+	top, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return nil, err
+	}
+	// Zero context lines keep every change its own hunk with exact bounds.
+	out, err := git(ctx, dir, "diff", "--unified=0", "--no-color", "--no-ext-diff", base, "--")
+	if err != nil {
+		return nil, err
+	}
+	return Parse(out, strings.TrimSpace(string(top)))
+}
+
+// Parse reads a unified diff with zero context lines. Paths in the diff are
+// relative to root.
+func Parse(out []byte, root string) (Lines, error) {
+	lines := Lines{}
+	var file string
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	for sc.Scan() {
+		text := sc.Text()
+		switch {
+		case strings.HasPrefix(text, "+++ "):
+			file = ""
+			if name, ok := strings.CutPrefix(text, "+++ b/"); ok {
+				file = filepath.Join(root, filepath.FromSlash(name))
+			}
+		case strings.HasPrefix(text, "@@ ") && file != "":
+			r, err := hunk(text)
+			if err != nil {
+				return nil, err
+			}
+			if r.End >= r.Start {
+				lines[file] = append(lines[file], r)
+			}
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read diff: %w", err)
+	}
+	return lines, nil
+}
+
+// hunk reads the new-file range of "@@ -a,b +c,d @@": lines c to c+d-1,
+// where a missing d means 1 and d = 0 means a pure deletion.
+func hunk(header string) (Range, error) {
+	fields := strings.Fields(header)
+	if len(fields) < 3 || !strings.HasPrefix(fields[2], "+") {
+		return Range{}, fmt.Errorf("read diff: malformed hunk %q", header)
+	}
+	start, count, hasCount := strings.Cut(strings.TrimPrefix(fields[2], "+"), ",")
+	first, err := strconv.Atoi(start)
+	if err != nil {
+		return Range{}, fmt.Errorf("read diff: malformed hunk %q", header)
+	}
+	n := 1
+	if hasCount {
+		if n, err = strconv.Atoi(count); err != nil {
+			return Range{}, fmt.Errorf("read diff: malformed hunk %q", header)
+		}
+	}
+	return Range{Start: first, End: first + n - 1}, nil
+}
+
+func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git subcommands and the revision the user named.
+	cmd.Dir = dir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}

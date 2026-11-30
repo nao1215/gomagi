@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/nao1215/gomagi/internal/diff"
 	"github.com/nao1215/gomagi/internal/engine"
 	"github.com/nao1215/gomagi/internal/report"
 )
@@ -72,6 +73,7 @@ type runFlags struct {
 	memory    uint64
 	verify    int
 	confirm   string
+	diff      string
 }
 
 func newRunFlags(out io.Writer) *runFlags {
@@ -83,6 +85,7 @@ func newRunFlags(out io.Writer) *runFlags {
 	f.fs.StringVar(&f.output, "output", "", "also write a JSON report to this file")
 	f.fs.Float64Var(&f.threshold, "threshold-efficacy", 0, "exit 3 when test efficacy is below this percentage")
 	f.fs.StringVar(&f.confirm, "confirm", "suite", `how a mutant the covering tests let live is confirmed: "suite" runs every test, "covering" trusts the covering tests`)
+	f.fs.StringVar(&f.diff, "diff", "", "mutate only the lines changed since this git revision, such as origin/main")
 	f.fs.IntVar(&f.verify, "verify", 0, "per package, compile this many switched mutants on their own and fail if an outcome differs")
 	f.fs.Uint64Var(&f.memory, "memory-limit", 4096, "stop a test process whose resident memory passes this many MiB (Linux), 0 for no limit; such a mutant counts as killed")
 	f.fs.Usage = func() {
@@ -106,40 +109,62 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if f.confirm != "suite" && f.confirm != "covering" {
 		return diagnose(stderr, ExitUsage, fmt.Sprintf("--confirm must be suite or covering, not %q", f.confirm))
 	}
+	opts, err := f.options(ctx, stderr)
+	if err != nil {
+		return diagnose(stderr, ExitFailure, err.Error())
+	}
+	start := time.Now()
+	pkgs, err := engine.Run(ctx, opts)
+	if _, mismatch := errors.AsType[*engine.MismatchError](err); err != nil && !mismatch {
+		return diagnose(stderr, ExitFailure, err.Error())
+	}
+	if err := f.report(stdout, opts.Dir, pkgs, time.Since(start)); err != nil {
+		return diagnose(stderr, ExitFailure, err.Error())
+	}
+	if err != nil {
+		return diagnose(stderr, ExitFailure, err.Error())
+	}
+	if eff := report.Count(pkgs).Efficacy(); f.threshold > 0 && eff < f.threshold {
+		return diagnose(stderr, ExitThreshold, fmt.Sprintf("test efficacy %.2f%% is below %.2f%%", eff, f.threshold))
+	}
+	return ExitOK
+}
+
+// options turns the parsed flags into engine options for the current
+// directory, reading the git diff when --diff names a revision.
+func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Options, error) {
 	patterns := f.fs.Args()
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}
 	dir, err := os.Getwd()
 	if err != nil {
-		return diagnose(stderr, ExitFailure, err.Error())
+		return engine.Options{}, fmt.Errorf("working directory: %w", err)
 	}
-	start := time.Now()
-	pkgs, err := engine.Run(ctx, engine.Options{
+	opts := engine.Options{
 		Dir: dir, Patterns: patterns, Tags: f.tags,
-		Workers: max(1, f.workers), TimeoutCoefficient: f.timeout, Progress: stderr,
+		Workers: max(1, f.workers), TimeoutCoefficient: f.timeout, Progress: progress,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.confirm == "covering",
-	})
-	if _, mismatch := errors.AsType[*engine.MismatchError](err); err != nil && !mismatch {
-		return diagnose(stderr, ExitFailure, err.Error())
 	}
-	verifyErr := err
-	elapsed := time.Since(start)
-	if err := report.Text(stdout, dir, pkgs, elapsed); err != nil {
-		return diagnose(stderr, ExitFailure, err.Error())
-	}
-	if f.output != "" {
-		if err := writeJSON(f.output, dir, pkgs, elapsed); err != nil {
-			return diagnose(stderr, ExitFailure, err.Error())
+	if f.diff != "" {
+		changed, err := diff.Since(ctx, dir, f.diff)
+		if err != nil {
+			return engine.Options{}, err
 		}
+		opts.Include = changed.Contains
 	}
-	if verifyErr != nil {
-		return diagnose(stderr, ExitFailure, verifyErr.Error())
+	return opts, nil
+}
+
+// report writes the summary to stdout and, with --output, the JSON report.
+func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, elapsed time.Duration) error {
+	if err := report.Text(stdout, dir, pkgs, elapsed); err != nil {
+		return err
 	}
-	if eff := report.Count(pkgs).Efficacy(); f.threshold > 0 && eff < f.threshold {
-		return diagnose(stderr, ExitThreshold, fmt.Sprintf("test efficacy %.2f%% is below %.2f%%", eff, f.threshold))
+	if f.output == "" {
+		return nil
 	}
-	return ExitOK
+	return writeJSON(f.output, dir, pkgs, elapsed)
 }
 
 // diagnose writes "gomagi: msg" to w and returns code. When the message
