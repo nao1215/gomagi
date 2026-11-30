@@ -49,6 +49,14 @@ const (
 	NotViable Status = "NOT VIABLE"
 )
 
+// Shard selects one of Count equal parts of the mutants, numbered from 1.
+// The parts follow the import paths and source order of the mutants, so
+// runs over the same code select the same mutants.
+type Shard struct {
+	Index int
+	Count int
+}
+
 // Options configures Run.
 type Options struct {
 	// Dir is the directory package patterns are resolved from.
@@ -75,6 +83,9 @@ type Options struct {
 	// Verify is how many switched mutants per package are compiled again on
 	// their own to check that the shared binary gave the same outcome.
 	Verify int
+	// Shard, when Count is set, keeps every Count-th mutant starting at the
+	// Index-th, so Count runs with Index 1 to Count share the work.
+	Shard Shard
 	// MemoryLimit caps the address space of each test process in bytes on
 	// Linux; 0 means no cap.
 	MemoryLimit uint64
@@ -149,6 +160,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
+	slices.SortFunc(pkgs, func(a, b load.Package) int { return strings.Compare(a.ImportPath, b.ImportPath) })
 	tmp, err := os.MkdirTemp("", "gomagi-")
 	if err != nil {
 		return nil, fmt.Errorf("create work directory: %w", err)
@@ -177,6 +189,8 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 type runner struct {
 	opts Options
 	tmp  string
+	// seen counts the mutants passed to the shard so far, across packages.
+	seen int
 	// sayMu guards sayErr; progress lines come from several workers.
 	sayMu  sync.Mutex
 	sayErr error
@@ -222,7 +236,7 @@ type unit struct {
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
-	u := &unit{pkg: p, sites: r.included(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}}
+	u := &unit{pkg: p, sites: r.shard(r.included(p.Sites)), lines: lineStarts(p.Sources), original: map[string]string{}}
 	if mutant.Count(u.sites) == 0 {
 		r.say("%s: no mutants\n", p.ImportPath)
 		return res, nil
@@ -282,6 +296,28 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	res.Mutants = mutants
 	res.Mutation = time.Since(start)
 	return res, err
+}
+
+// shard keeps the mutants of sites that fall in Options.Shard.
+func (r *runner) shard(sites []mutant.Site) []mutant.Site {
+	if r.opts.Shard.Count == 0 {
+		return sites
+	}
+	var out []mutant.Site
+	for _, s := range sites {
+		var kept []mutant.Mutant
+		for _, m := range s.Mutants {
+			if r.seen%r.opts.Shard.Count == r.opts.Shard.Index-1 {
+				kept = append(kept, m)
+			}
+			r.seen++
+		}
+		if len(kept) > 0 {
+			s.Mutants = kept
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (r *runner) included(sites []mutant.Site) []mutant.Site {

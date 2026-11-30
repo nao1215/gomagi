@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +53,7 @@ tests whose coverage reaches it.
   --tags TAG,...            build tags
   --output FILE             also write a JSON report to FILE
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
+  --shard K/N               run only the K-th of N equal parts of the mutants, for N parallel CI jobs
   --verify N                per package, compile N switched mutants on their own and fail when an
                             outcome differs
   --threshold-efficacy P    exit 3 when test efficacy is below P percent
@@ -91,6 +93,7 @@ type runFlags struct {
 	diff      string
 	matrix    bool
 	operators string
+	shard     string
 	patterns  []string
 }
 
@@ -118,6 +121,7 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.BoolVar(&f.matrix, "matrix", false, "")
 	fs.IntVar(&f.verify, "verify", 0, "")
 	fs.Uint64Var(&f.memory, "memory-limit", 4096, "")
+	fs.StringVar(&f.shard, "shard", "", "")
 	if err := singleDash(fs, args); err != nil {
 		return nil, err
 	}
@@ -196,16 +200,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return diagnose(stderr, ExitUsage, err.Error())
 	}
-	if f.confirm != "suite" && f.confirm != "covering" {
-		return diagnose(stderr, ExitUsage, fmt.Sprintf("--confirm must be suite or covering, not %q", f.confirm))
-	}
-	if f.operators != "default" && f.operators != "all" {
-		return diagnose(stderr, ExitUsage, fmt.Sprintf("--operators must be default or all, not %q", f.operators))
+	shard, err := f.check()
+	if err != nil {
+		return diagnose(stderr, ExitUsage, err.Error())
 	}
 	opts, err := f.options(ctx, stderr)
 	if err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
+	opts.Shard = shard
 	start := time.Now()
 	pkgs, err := engine.Run(ctx, opts)
 	if err != nil && len(pkgs) == 0 {
@@ -222,6 +225,26 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return diagnose(stderr, ExitThreshold, fmt.Sprintf("test efficacy %.2f%% is below %.2f%%", eff, f.threshold))
 	}
 	return ExitOK
+}
+
+// check validates the flags that take one of a few words or a K/N pair.
+func (f *runFlags) check() (engine.Shard, error) {
+	if f.confirm != "suite" && f.confirm != "covering" {
+		return engine.Shard{}, fmt.Errorf("--confirm must be suite or covering, not %q", f.confirm)
+	}
+	if f.operators != "default" && f.operators != "all" {
+		return engine.Shard{}, fmt.Errorf("--operators must be default or all, not %q", f.operators)
+	}
+	if f.shard == "" {
+		return engine.Shard{}, nil
+	}
+	k, n, _ := strings.Cut(f.shard, "/")
+	index, errK := strconv.Atoi(k)
+	count, errN := strconv.Atoi(n)
+	if errK != nil || errN != nil || index < 1 || index > count {
+		return engine.Shard{}, fmt.Errorf("--shard must be K/N with K from 1 to N, not %q", f.shard)
+	}
+	return engine.Shard{Index: index, Count: count}, nil
 }
 
 var operators = map[string]mutant.Operators{"default": mutant.DefaultOperators, "all": mutant.AllOperators}

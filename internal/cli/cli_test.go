@@ -34,6 +34,9 @@ func TestRunCommands(t *testing.T) {
 		{"a value given to a switch", []string{"run", "--matrix=yes"}, ExitUsage, "", "gomagi: --matrix has an invalid value; see gomagi --help\n"},
 		{"run --help", []string{"run", "--help"}, ExitOK, "  --confirm suite|covering", ""},
 		{"an unknown --confirm", []string{"run", "--confirm", "maybe"}, ExitUsage, "", "gomagi: --confirm must be suite or covering, not \"maybe\"\n"},
+		{"--shard of a part past the count", []string{"run", "--shard", "5/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"5/4\"\n"},
+		{"--shard without a count", []string{"run", "--shard", "2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"2\"\n"},
+		{"--shard counted from 0", []string{"run", "--shard=0/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"0/4\"\n"},
 		{"a flag after a package", []string{"run", ".", "--confirm=maybe"}, ExitUsage, "", "gomagi: --confirm must be suite or covering, not \"maybe\"\n"},
 	}
 	for _, c := range cases {

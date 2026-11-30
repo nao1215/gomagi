@@ -15,5 +15,6 @@ All notable changes to this project are documented in this file. The format is b
 - `--matrix` runs every covering test of a mutant and reports, per test, how many mutants it kills and how many no other test kills.
 - A package that cannot be mutated, such as one whose tests already fail, is reported after the packages that finished instead of stopping the run.
 - `--operators all` adds the other six gremlins kinds: logical, loop-control, assignment, removed self-assignment, bitwise and bitwise-assignment mutants.
+- `--shard K/N` runs only the K-th of N equal parts of the mutants, so N CI jobs share one run; the parts follow import paths and source order, and together they hold every mutant once.
 - A `//gomagi:ignore` comment at the end of a line keeps gomagi from mutating that line, and in the doc comment of a function it keeps gomagi from mutating the function.
 - A mutant that runs far more often than its line runs without it stops its own test process as an endless loop, and one that holds more memory than `--memory-limit` stops it as killed, without waiting for the time limit.

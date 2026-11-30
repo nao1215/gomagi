@@ -167,6 +167,45 @@ func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 	}
 }
 
+func TestRunShardsSplitTheMutants(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(shard Shard) map[string]Status {
+		t.Helper()
+		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: shard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]Status{}
+		for _, p := range pkgs {
+			for _, m := range p.Mutants {
+				got[place(m)+" "+m.To] = m.Status
+			}
+		}
+		return got
+	}
+	whole := run(Shard{})
+	union := map[string]Status{}
+	for k := 1; k <= 3; k++ {
+		part := run(Shard{Index: k, Count: 3})
+		if len(part) == 0 || len(part) == len(whole) {
+			t.Errorf("shard %d/3 holds %d of %d mutants", k, len(part), len(whole))
+		}
+		for m, status := range part {
+			if _, twice := union[m]; twice {
+				t.Errorf("%s is in two shards", m)
+			}
+			union[m] = status
+		}
+	}
+	if !reflect.DeepEqual(union, whole) {
+		t.Errorf("the shards together give\n%v\nwant\n%v", union, whole)
+	}
+}
+
 func TestBatches(t *testing.T) {
 	t.Parallel()
 	ms := time.Millisecond

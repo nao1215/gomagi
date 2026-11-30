@@ -261,3 +261,25 @@ scenarios:
           stderr:
             equals: |
               gomagi: --workers needs a value; see gomagi --help
+
+  - name: the shards of a run hold every mutant once
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --shard 1/2 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 11, Lived: 0, Not covered: 1\nTimed out: 1, Not viable: 0"
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --shard 2/2 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 9, Lived: 2, Not covered: 1\nTimed out: 0, Not viable: 0"
