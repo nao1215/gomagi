@@ -114,6 +114,31 @@ scenarios:
           stderr:
             contains: "example.com/calc: 1 mutants (0 rebuilt one at a time), 9 tests"
 
+  - name: --min-score passes a change that leaves no mutant to score
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          shell: true
+          cwd: calc
+          command: >-
+            git init -q && git add . &&
+            git -c user.name=gomagi -c user.email=gomagi@example.com commit -qm base &&
+            printf 'Notes.\n' > README.md
+      - assert:
+          exit_code: 0
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --diff HEAD --min-score 80 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 0, Lived: 0, Not covered: 0"
+          stderr:
+            contains: "no mutant was killed or lived; --min-score has nothing to judge"
+
   - name: a package whose tests already fail is reported after the others finish
     steps:
       - fixture: {file: mixed/go.mod, from: ../../testdata/mixed/go.mod}

@@ -9,7 +9,7 @@ All notable changes to this project are documented in this file. The format is b
 - `gomagi run` mutates the packages named by go package patterns with eleven kinds of mutant: arithmetic, conditional boundary and negation, increment/decrement, unary negation, logical, loop control, assignment, removed self-assignment, bitwise and bitwise assignment.
 - One test binary per package holds every switchable mutant; each mutant runs only the tests whose coverage reaches it, fastest first, and a mutant those tests let live runs against the rest of the suite before it is reported as lived (`--covering-only` skips that step).
 - Sites that cannot be switched at run time, such as constant declarations, are compiled one mutant at a time; `--verify N` compiles N switched mutants per package the same way and fails the run when an outcome differs.
-- A memory limit per test process (`--memory-limit`), a time limit of ten times the unmutated duration of the tests a mutant runs, and `--min-score` for CI gates on the mutation score, killed / (killed + lived).
+- A memory limit per test process (`--memory-limit`), a time limit of ten times the unmutated duration of the tests a mutant runs, and `--min-score` for CI gates on the mutation score, killed / (killed + lived); a run with no killed or lived mutant, such as `--diff` on a change without Go code, passes the gate.
 - A JSON report (`--output`) that keeps the gremlins field names and adds the killing tests, rebuilt mutants and memory-limit kills.
 - `--output` writes a self-contained HTML page instead of JSON when the file name ends in `.html`: the totals, then each file with the lines that hold mutants, their source and the outcome of each mutant.
 - `--diff REV` mutates only the lines changed since a git revision.

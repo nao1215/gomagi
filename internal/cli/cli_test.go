@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nao1215/gomagi/internal/report"
 )
 
 func TestRunCommands(t *testing.T) {
@@ -172,5 +174,31 @@ func TestRunDefaultsToEveryPackage(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "example.com/order: 1 mutants") {
 		t.Errorf("./... did not reach the package:\n%s", stderr.String())
+	}
+}
+
+func TestJudge(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		minScore float64
+		totals   report.Totals
+		code     int
+		stderr   string
+	}{
+		{"no threshold", 0, report.Totals{Lived: 1}, ExitOK, ""},
+		{"nothing to judge", 80, report.Totals{NotCovered: 3}, ExitOK, "nothing to judge"},
+		{"at the threshold", 50, report.Totals{Killed: 1, Lived: 1}, ExitOK, ""},
+		{"below the threshold", 51, report.Totals{Killed: 1, Lived: 1}, ExitThreshold, "mutation score 50.00% is below --min-score 51.00%"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var stderr bytes.Buffer
+			f := &runFlags{minScore: c.minScore}
+			if code := f.judge(&stderr, c.totals); code != c.code || !strings.Contains(stderr.String(), c.stderr) {
+				t.Errorf("judge = %d, %q; want %d with %q", code, stderr.String(), c.code, c.stderr)
+			}
+		})
 	}
 }
