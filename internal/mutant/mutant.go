@@ -254,6 +254,10 @@ func (f *finder) mapElement(x ast.Expr) bool {
 }
 
 func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
+	// A union of a type constraint, such as int | float64, is no operation.
+	if f.info.Types[n].IsType() {
+		return Site{}, false
+	}
 	var s Site
 	switch n.Op {
 	case token.ADD, token.SUB, token.MUL, token.QUO, token.REM:
