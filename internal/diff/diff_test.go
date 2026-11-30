@@ -96,7 +96,7 @@ func TestSinceThroughASymlink(t *testing.T) {
 	repo := t.TempDir()
 	gitIn := func(args ...string) {
 		t.Helper()
-		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=gomagi", "-c", "user.email=gomagi@example.com"}, args...)...)
+		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=gomagi", "-c", "user.email=gomagi@example.com"}, args...)...) // #nosec G204 -- git with the arguments of this test
 		cmd.Dir = repo
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
