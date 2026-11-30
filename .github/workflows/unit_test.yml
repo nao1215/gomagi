@@ -43,7 +43,9 @@ jobs:
     name: Command E2E (${{ matrix.os }})
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # Windows has its own process and path handling in gotool (no process
+        # group, TMP and TEMP instead of TMPDIR), so it runs the specs too.
+        os: [ubuntu-latest, macos-latest, windows-latest]
       fail-fast: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -58,5 +60,9 @@ jobs:
         uses: nao1215/setup-atago@5c563dcd9d85e114f8abe8bbdcd058e51de09efb # v0.1.3
         with:
           version: v0.29.1
+      # make is not on the Windows runner image; this is the e2e target spelled out.
       - name: Run atago specs against the built command
-        run: make e2e
+        shell: bash
+        run: |
+          go build -trimpath -o "gomagi$(go env GOEXE)" ./cmd/gomagi
+          GOMAGI="$PWD/gomagi$(go env GOEXE)" atago run --ci e2e/atago
