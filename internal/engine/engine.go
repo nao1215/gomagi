@@ -753,6 +753,9 @@ type Mismatch struct {
 	Shared   Status
 	Rebuilt  Status
 	Mutation string
+	// SharedKilledBy and RebuiltKilledBy name the failing tests of each run.
+	SharedKilledBy  []string
+	RebuiltKilledBy []string
 }
 
 // MismatchError reports the mutants that --verify found disagreeing. The
@@ -767,9 +770,17 @@ func (e *MismatchError) Error() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%d of %d verified mutants disagree with a separate build:", len(e.Mismatches), e.Checked)
 	for _, m := range e.Mismatches {
-		fmt.Fprintf(&b, "\n  %s:%d %s: shared %s, rebuilt %s", m.File, m.Line, m.Mutation, m.Shared, m.Rebuilt)
+		fmt.Fprintf(&b, "\n  %s:%d %s: shared %s%s, rebuilt %s%s", m.File, m.Line, m.Mutation, m.Shared, by(m.SharedKilledBy), m.Rebuilt, by(m.RebuiltKilledBy))
 	}
 	return b.String()
+}
+
+// by names the tests that failed a run, or nothing when none did.
+func by(tests []string) string {
+	if len(tests) == 0 {
+		return ""
+	}
+	return " by " + strings.Join(tests, ", ")
 }
 
 // verify compiles up to Options.Verify switched mutants one at a time, spread
@@ -807,6 +818,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 			e.Mismatches = append(e.Mismatches, Mismatch{
 				ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
 				Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
+				SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
 			})
 		}
 	}
@@ -937,15 +949,20 @@ func batches(tests []int, duration []time.Duration) [][]int {
 	return out
 }
 
-// sameOutcome reports whether two runs of one mutant agree. A mutant that
-// runs away is stopped by whichever guard trips first: the shared binary
-// counts its runs, a separate build has only the time and memory limits.
+// sameOutcome reports whether two runs of one mutant agree: the same
+// status, or both detected. A mutant that loops is stopped by whichever
+// guard trips first, and the guards differ: the shared binary counts the
+// mutant's runs, while a separate build runs on until a test's own deadline
+// fails it, its memory limit or its clock, which allows for the start of a
+// new executable. What --verify checks is that switching keeps a mutant's
+// effect, which a lived mutant on one side and a detected one on the other
+// would deny.
 func sameOutcome(a, b Mutant) bool {
-	return a.Status == b.Status || (runaway(a) && runaway(b))
+	return a.Status == b.Status || (detected(a) && detected(b))
 }
 
-func runaway(m Mutant) bool {
-	return m.Status == TimedOut || m.OutOfMemory
+func detected(m Mutant) bool {
+	return m.Status == Killed || m.Status == TimedOut
 }
 
 // outcome records a run that ended the mutant and reports whether it did.

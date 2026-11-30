@@ -490,3 +490,29 @@ func TestLimitGivesAFreshBinaryMoreTimeToStart(t *testing.T) {
 		t.Errorf("limit(single) = %s, want %s", got, want)
 	}
 }
+
+func TestSameOutcome(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		a, b Mutant
+		want bool
+	}{
+		{"both lived", Mutant{Status: Lived}, Mutant{Status: Lived}, true},
+		{"lived and killed", Mutant{Status: Lived}, Mutant{Status: Killed}, false},
+		{"lived and timed out", Mutant{Status: Lived}, Mutant{Status: TimedOut}, false},
+		// The shared binary stops an endless loop by counting; a separate
+		// build runs on until a test's own deadline fails it, or its clock.
+		{"timed out and killed", Mutant{Status: TimedOut}, Mutant{Status: Killed}, true},
+		{"killed by memory and timed out", Mutant{Status: Killed, OutOfMemory: true}, Mutant{Status: TimedOut}, true},
+		{"not viable and killed", Mutant{Status: NotViable}, Mutant{Status: Killed}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := sameOutcome(c.a, c.b); got != c.want {
+				t.Errorf("sameOutcome(%s, %s) = %t, want %t", c.a.Status, c.b.Status, got, c.want)
+			}
+		})
+	}
+}
