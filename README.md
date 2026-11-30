@@ -79,7 +79,6 @@ gomagi run [flags] [packages]
 | `--confirm` | `suite` | `suite` runs the rest of the suite for a mutant the covering tests let live; `covering` trusts the covering tests |
 | `--matrix` | false | run every covering test of a mutant, list all killing tests in the report, and print how many mutants each test kills and how many no other test kills |
 | `--verify` | 0 | per package, compile this many switched mutants on their own and fail if an outcome differs |
-| `--timeout-coefficient` | 10 | multiplier on the unmutated test time before a mutant counts as timed out |
 | `--memory-limit` | 4096 | stop a mutant whose test process holds more than this many MiB, 0 for no limit; the mutant counts as killed |
 | `--diff` | | mutate only the lines changed since this git revision, such as `origin/main` |
 | `--operators` | `default` | `default` for the five kinds gremlins enables by default, `all` for every kind in the table below |

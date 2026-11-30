@@ -55,7 +55,6 @@ tests whose coverage reaches it.
   --verify N                per package, compile N switched mutants on their own and fail when an
                             outcome differs
   --threshold-efficacy P    exit 3 when test efficacy is below P percent
-  --timeout-coefficient K   a mutant times out after K times its tests' unmutated time (default 10)
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
   --version                 print the version
@@ -83,7 +82,6 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 type runFlags struct {
 	workers   int
-	timeout   float64
 	tags      string
 	output    string
 	threshold float64
@@ -111,7 +109,6 @@ func parseRun(args []string) (*runFlags, error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&f.workers, "workers", runtime.NumCPU()/2, "")
-	fs.Float64Var(&f.timeout, "timeout-coefficient", 10, "")
 	fs.StringVar(&f.tags, "tags", "", "")
 	fs.StringVar(&f.operators, "operators", "default", "")
 	fs.StringVar(&f.output, "output", "", "")
@@ -242,7 +239,7 @@ func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Opti
 	}
 	opts := engine.Options{
 		Dir: dir, Patterns: patterns, Tags: f.tags, Operators: operators[f.operators],
-		Workers: max(1, f.workers), TimeoutCoefficient: f.timeout, Progress: progress,
+		Workers: max(1, f.workers), Progress: progress,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.confirm == "covering", Matrix: f.matrix,
 	}
 	if f.diff != "" {

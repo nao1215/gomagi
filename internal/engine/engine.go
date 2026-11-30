@@ -61,9 +61,6 @@ type Options struct {
 	Operators mutant.Operators
 	// Workers is how many test binaries run at the same time.
 	Workers int
-	// TimeoutCoefficient multiplies the time the selected tests took without
-	// a mutant to get the limit for a run with one.
-	TimeoutCoefficient float64
 	// Include, when set, keeps only the sites it accepts by file and line.
 	Include func(file string, line int) bool
 	// Progress receives one line per phase; nil discards it.
@@ -125,6 +122,11 @@ type Package struct {
 // startTimeout bounds runs whose length is not yet known.
 const startTimeout = 10 * time.Minute
 
+// timeoutFactor multiplies the time the selected tests took without a
+// mutant to get the limit for a run with one. The limit only catches a
+// mutant that blocks: one that loops stops itself by its run count.
+const timeoutFactor = 10
+
 // slack is added to every computed time limit, so process start-up and a
 // busy machine are not mistaken for an endless loop.
 const slack = 2 * time.Second
@@ -139,9 +141,6 @@ const maxRewriteAttempts = 16
 func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Workers < 1 {
 		o.Workers = 1
-	}
-	if o.TimeoutCoefficient <= 0 {
-		o.TimeoutCoefficient = 10
 	}
 	if o.Progress == nil {
 		o.Progress = io.Discard
@@ -782,7 +781,7 @@ func hitLimit(runs int64) int64 {
 }
 
 func (r *runner) limit(d time.Duration) time.Duration {
-	return time.Duration(float64(d)*r.opts.TimeoutCoefficient) + slack
+	return d*timeoutFactor + slack
 }
 
 // buildSingle compiles the package with only m applied, on worker w's own
