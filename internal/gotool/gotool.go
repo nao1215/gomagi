@@ -183,7 +183,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) //nolint:gosec // r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
-	removeTemp, err := privateTemp(cmd, r.TempRoot)
+	tmp, removeTemp, err := privateTemp(cmd, r.TempRoot)
 	if err != nil {
 		return Result{}, fmt.Errorf("create a temporary directory for %s: %w", r.Bin, err)
 	}
@@ -215,8 +215,8 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	<-watched
 	// A test may leave a child process behind, and a mutant may keep one
 	// from ever ending; none may outlive the run.
-	if groupErr := killGroup(cmd); groupErr != nil {
-		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, groupErr)
+	if err := stopLeftovers(cmd, tmp); err != nil {
+		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
 	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: ")}
 	if killErr != nil {
@@ -266,19 +266,33 @@ func inherited() []string {
 	return env
 }
 
+// stopLeftovers kills what cmd left running: its process group, and, by
+// their temporary directory tmp, children that moved to a group of their own.
+func stopLeftovers(cmd *exec.Cmd, tmp string) error {
+	if err := killGroup(cmd); err != nil {
+		return err
+	}
+	if tmp == "" {
+		return nil
+	}
+	return killStrays("TMPDIR=" + tmp)
+}
+
 // privateTemp makes a new directory under root the temporary directory of
-// cmd and returns what removes it; with no root it changes nothing.
-func privateTemp(cmd *exec.Cmd, root string) (func(), error) {
+// cmd and returns it and what removes it; with no root it changes nothing.
+// The directory also names the processes the run started, wherever they
+// moved.
+func privateTemp(cmd *exec.Cmd, root string) (string, func(), error) {
 	if root == "" {
-		return func() {}, nil
+		return "", func() {}, nil
 	}
 	tmp, err := os.MkdirTemp(root, "")
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	// TMPDIR is os.TempDir on Unix; TMP and TEMP on Windows.
 	cmd.Env = append(cmd.Env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
-	return func() {
+	return tmp, func() {
 		// Best effort: a test may leave files it made read-only, and the
 		// whole root goes when gomagi ends.
 		os.RemoveAll(tmp) //nolint:errcheck // best effort, as above.
