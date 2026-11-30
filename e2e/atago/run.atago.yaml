@@ -24,12 +24,12 @@ scenarios:
               LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
               LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
 
-              Killed: 20, Lived: 2, Not covered: 2
+              Killed: 22, Lived: 2, Not covered: 2
               Timed out: 1, Not viable: 0
-              Test efficacy: 90.91%
-              Mutator coverage: 92.00%
+              Mutation score: 91.67%
+              Mutant coverage: 92.59%
           stderr:
-            contains: "example.com/calc: 25 mutants (1 rebuilt one at a time), 9 tests"
+            contains: "example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests"
 
   - name: the JSON report keeps the gremlins fields and names the killing test
     steps:
@@ -58,21 +58,21 @@ scenarios:
             path: calc/report.json
             json:
               path: "$.mutants_killed"
-              equals: 20
+              equals: 22
 
-  - name: an efficacy below the threshold exits 3
+  - name: a mutation score below --min-score exits 3
     steps:
       - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
       - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
       - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
-          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --threshold-efficacy 95 .
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --min-score 95 .
           cwd: calc
           timeout: 120s
       - assert:
           exit_code: 3
           stderr:
-            contains: "gomagi: test efficacy 90.91% is below 95.00%"
+            contains: "gomagi: mutation score 91.67% is below --min-score 95.00%"
 
   - name: verification compiles switched mutants on their own and agrees
     steps:
@@ -131,13 +131,13 @@ scenarios:
           stderr:
             contains: "gomagi: example.com/mixed/bad: the tests fail before any mutation (failing: TestHalf)"
 
-  - name: --operators all adds the logical, loop-control, assignment and bitwise kinds
+  - name: every run includes the logical, loop-control, assignment and bitwise kinds
     steps:
       - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
       - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
       - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
       - run:
-          command: ${env:GOMAGI} run --workers 2 --operators all --output report.json .
+          command: ${env:GOMAGI} run --workers 2 --output report.json .
           cwd: ops
           timeout: 120s
       - assert:
@@ -163,41 +163,17 @@ scenarios:
                 invert_negatives: 1
                 remove_self_assignments: 6
 
-  - name: the default operators leave those kinds out
-    steps:
-      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
-      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
-      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
-      - run:
-          command: ${env:GOMAGI} run --workers 2 .
-          cwd: ops
-          timeout: 120s
-      - assert:
-          exit_code: 0
-          stderr:
-            contains: "example.com/ops: 6 mutants"
-
-  - name: an unknown --operators value is a usage error
+  - name: an unknown flag is a usage error
     steps:
       - run:
-          command: ${env:GOMAGI} run --operators some .
-      - assert:
-          exit_code: 2
-          stderr:
-            equals: |
-              gomagi: --operators must be default or all, not "some"
-
-  - name: an unknown --confirm value is a usage error
-    steps:
-      - run:
-          command: ${env:GOMAGI} run --confirm maybe .
+          command: ${env:GOMAGI} run --operators all .
       - assert:
           exit_code: 2
           stdout:
             empty: true
           stderr:
             equals: |
-              gomagi: --confirm must be suite or covering, not "maybe"
+              gomagi: unknown flag --operators; see gomagi --help
 
   - name: an unknown command is a usage error
     steps:
@@ -227,18 +203,18 @@ scenarios:
           stdout:
             contains:
               - "Usage: gomagi run [flags] [packages]"
-              - "  --confirm suite|covering"
+              - "  --covering-only"
               - "  --memory-limit MIB"
 
   - name: a flag after the packages is read as a flag
     steps:
       - run:
-          command: ${env:GOMAGI} run . --operators some
+          command: ${env:GOMAGI} run . --shard 3/2
       - assert:
           exit_code: 2
           stderr:
             equals: |
-              gomagi: --operators must be default or all, not "some"
+              gomagi: --shard must be K/N with K from 1 to N, not "3/2"
 
   - name: a flag written with one dash is a usage error
     steps:
@@ -274,7 +250,7 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 11, Lived: 0, Not covered: 1\nTimed out: 1, Not viable: 0"
+            contains: "Killed: 12, Lived: 0, Not covered: 1\nTimed out: 1, Not viable: 0"
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 2/2 .
           cwd: calc
@@ -282,7 +258,7 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 9, Lived: 2, Not covered: 1\nTimed out: 0, Not viable: 0"
+            contains: "Killed: 10, Lived: 2, Not covered: 1\nTimed out: 0, Not viable: 0"
 
   - name: an .html output is a page with the lived mutants and their source
     steps:
@@ -299,5 +275,5 @@ scenarios:
             path: calc/report.html
             contains:
               - "<title>gomagi report</title>"
-              - "<summary><code>calc.go</code>: 2 lived of 25</summary>"
+              - "<summary><code>calc.go</code>: 2 lived of 27</summary>"
               - '<td class="lived">LIVED</td>'

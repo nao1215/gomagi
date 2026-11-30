@@ -1,0 +1,25 @@
+{
+  "schema_version": "1",
+  "failed": [
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--operators all adds the logical, loop-control, assignment and bitwise kinds"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "an efficacy below the threshold exits 3"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "an unknown --confirm value is a usage error"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "an unknown --operators value is a usage error"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the default operators leave those kinds out"
+    }
+  ]
+}

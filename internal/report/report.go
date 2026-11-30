@@ -33,8 +33,10 @@ func (t Totals) Executed() int {
 	return t.Killed + t.Lived + t.NotViable
 }
 
-// Efficacy is killed / (killed + lived) in percent, as gremlins reports it.
-func (t Totals) Efficacy() float64 {
+// Score is the mutation score: killed / (killed + lived) in percent. A
+// mutant no test reaches does not count; Coverage reports those. The JSON
+// report names it test_efficacy, as gremlins does.
+func (t Totals) Score() float64 {
 	if t.Killed+t.Lived == 0 {
 		return 0
 	}
@@ -87,8 +89,8 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 		}
 	}
 	t := Count(pkgs)
-	_, err := fmt.Fprintf(w, "\nKilled: %d, Lived: %d, Not covered: %d\nTimed out: %d, Not viable: %d\nTest efficacy: %.2f%%\nMutator coverage: %.2f%%\nElapsed: %s\n",
-		t.Killed, t.Lived, t.NotCovered, t.TimedOut, t.NotViable, t.Efficacy(), t.Coverage(), elapsed.Round(time.Millisecond))
+	_, err := fmt.Fprintf(w, "\nKilled: %d, Lived: %d, Not covered: %d\nTimed out: %d, Not viable: %d\nMutation score: %.2f%%\nMutant coverage: %.2f%%\nElapsed: %s\n",
+		t.Killed, t.Lived, t.NotCovered, t.TimedOut, t.NotViable, t.Score(), t.Coverage(), elapsed.Round(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
@@ -138,7 +140,7 @@ func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	t := Count(pkgs)
 	r := jsonReport{
 		MutantsTotal: t.Executed(), Statistics: map[string]int{},
-		TestEfficacy: t.Efficacy(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
+		TestEfficacy: t.Score(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
 	}
 	files := map[string]*jsonFile{}
 	for _, p := range pkgs {

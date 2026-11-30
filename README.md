@@ -21,7 +21,7 @@ gomagi runs mutation testing on Go packages: it changes one operator at a time (
 |---|---|---|---|
 | gremlins v0.6.0 | 1,034 | 20m35s | 9,994 s |
 | gomagi | 970 | 3m06s | 795 s |
-| gomagi `--confirm covering` | 970 | 46s | 162 s |
+| gomagi `--covering-only` | 970 | 46s | 162 s |
 
 Measured on [sqly](https://github.com/nao1215/sqly) at c3d3a27 (982 mutants of gomagi, 454 tests) on an AMD Ryzen AI Max+ 395 with Go 1.26.11. On the 982 mutants both tools produce, gomagi agrees with every gremlins kill except 5 that it reports as timed out, and kills one mutant gremlins reports as lived. gremlins also counts 150 mutants gomagi does not make: string concatenations, which do not compile and which gremlins reports as killed, and a second, identical mutant for every binary minus. gomagi runs 83 mutants gremlins reports as not covered, because coverage profiles leave out `case` conditions and `for` post statements.
 
@@ -76,18 +76,17 @@ gomagi run [flags] [packages]
 | Flag | Default | Meaning |
 |---|---|---|
 | `--workers` | half the CPUs | test binaries run at the same time |
-| `--confirm` | `suite` | `suite` runs the rest of the suite for a mutant the covering tests let live; `covering` trusts the covering tests |
+| `--covering-only` | false | report a mutant the covering tests let live as lived without running the rest of the suite |
 | `--matrix` | false | run every covering test of a mutant, list all killing tests in the report, and print how many mutants each test kills and how many no other test kills |
 | `--verify` | 0 | per package, compile this many switched mutants on their own and fail if an outcome differs |
 | `--memory-limit` | 4096 | stop a mutant whose test process holds more than this many MiB, 0 for no limit; the mutant counts as killed |
 | `--shard` | | `K/N` runs only the K-th of N equal parts of the mutants, for N parallel CI jobs |
 | `--diff` | | mutate only the lines changed since this git revision, such as `origin/main` |
-| `--operators` | `default` | `default` for the five kinds gremlins enables by default, `all` for every kind in the table below |
 | `--tags` | | comma-separated build tags |
 | `--output` | | also write a report to this file: HTML when it ends in `.html`, JSON otherwise |
-| `--threshold-efficacy` | 0 | exit 3 when test efficacy is below this percentage |
+| `--min-score` | 0 | exit 3 when the mutation score is below this percentage |
 
-Flags take two dashes and may come before, between or after the packages; `--` ends them. Exit codes: 0 success, 1 failure, 2 invalid command line, 3 below `--threshold-efficacy`.
+Flags take two dashes and may come before, between or after the packages; `--` ends them. Exit codes: 0 success, 1 failure, 2 invalid command line, 3 below `--min-score`.
 
 The JSON report keeps the fields of the gremlins report with their meaning (`go_module`, `files[].mutations[].status`, `test_efficacy`, `mutants_total`, `mutator_statistics`), so scripts written for gremlins read it unchanged. File names are relative to the directory gomagi runs in. It adds `killed_by` (the tests that failed), `rebuilt`, `suite_only`, `out_of_memory` and per-package timings.
 

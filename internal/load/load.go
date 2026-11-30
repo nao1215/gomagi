@@ -36,9 +36,9 @@ type Package struct {
 var ErrNoPackages = errors.New("no packages matched")
 
 // Packages loads the packages that patterns name, resolved from dir, with
-// the given build tags (comma separated, may be empty), and finds the
-// mutants of the kinds ops selects.
-func Packages(dir string, patterns []string, tags string, ops mutant.Operators) ([]Package, error) {
+// the given build tags (comma separated, may be empty), and finds their
+// mutants.
+func Packages(dir string, patterns []string, tags string) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
@@ -65,7 +65,7 @@ func Packages(dir string, patterns []string, tags string, ops mutant.Operators) 
 		if len(p.GoFiles) == 0 {
 			continue
 		}
-		pkg, err := convert(p, ops)
+		pkg, err := convert(p)
 		if err != nil {
 			return nil, err
 		}
@@ -77,7 +77,7 @@ func Packages(dir string, patterns []string, tags string, ops mutant.Operators) 
 	return out, nil
 }
 
-func convert(p *packages.Package, ops mutant.Operators) (Package, error) {
+func convert(p *packages.Package) (Package, error) {
 	sources := make(map[string][]byte, len(p.GoFiles))
 	for _, f := range p.GoFiles {
 		b, err := os.ReadFile(f) //nolint:gosec // f is a file of a package the user named.
@@ -91,7 +91,7 @@ func convert(p *packages.Package, ops mutant.Operators) (Package, error) {
 	if p.Module != nil && p.Module.Dir != "" {
 		moduleDir, modulePath = p.Module.Dir, p.Module.Path
 	}
-	sites := mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, ops)
+	sites := mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types)
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,

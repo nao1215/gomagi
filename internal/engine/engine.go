@@ -65,8 +65,6 @@ type Options struct {
 	Patterns []string
 	// Tags are build tags, comma separated.
 	Tags string
-	// Operators selects the mutation kinds.
-	Operators mutant.Operators
 	// Workers is how many test binaries run at the same time.
 	Workers int
 	// Include, when set, keeps only the sites it accepts by file and line.
@@ -156,7 +154,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Progress == nil {
 		o.Progress = io.Discard
 	}
-	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags, o.Operators)
+	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags)
 	if err != nil {
 		return nil, err
 	}

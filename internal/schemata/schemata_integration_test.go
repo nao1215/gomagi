@@ -251,7 +251,7 @@ func findSites(t *rapid.T, src string, generated map[int]*expr) []mutant.Site {
 		t.Fatal(err)
 	}
 	var sites []mutant.Site
-	for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.AllOperators) {
+	for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg) {
 		if _, ok := generated[s.OpOffset]; ok {
 			sites = append(sites, s)
 		}

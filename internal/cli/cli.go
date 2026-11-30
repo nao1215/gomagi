@@ -16,7 +16,6 @@ import (
 
 	"github.com/nao1215/gomagi/internal/diff"
 	"github.com/nao1215/gomagi/internal/engine"
-	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -45,10 +44,9 @@ binary per package holds every mutant behind a run-time switch, and each mutant 
 tests whose coverage reaches it.
 
   --workers N               test binaries run at the same time (default: half the CPUs)
-  --confirm suite|covering  how a mutant the covering tests let live is confirmed: suite runs the
-                            rest of the tests (default), covering trusts the covering tests
-  --operators default|all   default runs the five gremlins default kinds; all adds the logical,
-                            loop-control, assignment and bitwise kinds
+  --covering-only           report a mutant the covering tests let live as lived without running the
+                            rest of the tests; faster, but misses kills by tests whose coverage is not
+                            recorded, such as tests that run a built binary
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
@@ -56,14 +54,14 @@ tests whose coverage reaches it.
   --shard K/N               run only the K-th of N equal parts of the mutants, for N parallel CI jobs
   --verify N                per package, compile N switched mutants on their own and fail when an
                             outcome differs
-  --threshold-efficacy P    exit 3 when test efficacy is below P percent
+  --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
   --version                 print the version
   --help                    print this help
 
 Flags may come before, between or after the packages; -- ends the flags.
-Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --threshold-efficacy.
+Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --min-score.
 `
 
 // Run executes the command line args and returns the exit code.
@@ -83,18 +81,17 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 type runFlags struct {
-	workers   int
-	tags      string
-	output    string
-	threshold float64
-	memory    uint64
-	verify    int
-	confirm   string
-	diff      string
-	matrix    bool
-	operators string
-	shard     string
-	patterns  []string
+	workers      int
+	tags         string
+	output       string
+	minScore     float64
+	memory       uint64
+	verify       int
+	coveringOnly bool
+	diff         string
+	matrix       bool
+	shard        string
+	patterns     []string
 }
 
 // usageError is a mistake in the command line; it exits with ExitUsage.
@@ -113,10 +110,9 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.SetOutput(io.Discard)
 	fs.IntVar(&f.workers, "workers", runtime.NumCPU()/2, "")
 	fs.StringVar(&f.tags, "tags", "", "")
-	fs.StringVar(&f.operators, "operators", "default", "")
 	fs.StringVar(&f.output, "output", "", "")
-	fs.Float64Var(&f.threshold, "threshold-efficacy", 0, "")
-	fs.StringVar(&f.confirm, "confirm", "suite", "")
+	fs.Float64Var(&f.minScore, "min-score", 0, "")
+	fs.BoolVar(&f.coveringOnly, "covering-only", false, "")
 	fs.StringVar(&f.diff, "diff", "", "")
 	fs.BoolVar(&f.matrix, "matrix", false, "")
 	fs.IntVar(&f.verify, "verify", 0, "")
@@ -221,20 +217,14 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
-	if eff := report.Count(pkgs).Efficacy(); f.threshold > 0 && eff < f.threshold {
-		return diagnose(stderr, ExitThreshold, fmt.Sprintf("test efficacy %.2f%% is below %.2f%%", eff, f.threshold))
+	if score := report.Count(pkgs).Score(); f.minScore > 0 && score < f.minScore {
+		return diagnose(stderr, ExitThreshold, fmt.Sprintf("mutation score %.2f%% is below --min-score %.2f%%", score, f.minScore))
 	}
 	return ExitOK
 }
 
-// check validates the flags that take one of a few words or a K/N pair.
+// check validates --shard, which takes a K/N pair.
 func (f *runFlags) check() (engine.Shard, error) {
-	if f.confirm != "suite" && f.confirm != "covering" {
-		return engine.Shard{}, fmt.Errorf("--confirm must be suite or covering, not %q", f.confirm)
-	}
-	if f.operators != "default" && f.operators != "all" {
-		return engine.Shard{}, fmt.Errorf("--operators must be default or all, not %q", f.operators)
-	}
 	if f.shard == "" {
 		return engine.Shard{}, nil
 	}
@@ -246,8 +236,6 @@ func (f *runFlags) check() (engine.Shard, error) {
 	}
 	return engine.Shard{Index: index, Count: count}, nil
 }
-
-var operators = map[string]mutant.Operators{"default": mutant.DefaultOperators, "all": mutant.AllOperators}
 
 // options turns the parsed flags into engine options for the current
 // directory, reading the git diff when --diff names a revision.
@@ -261,9 +249,9 @@ func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Opti
 		return engine.Options{}, fmt.Errorf("working directory: %w", err)
 	}
 	opts := engine.Options{
-		Dir: dir, Patterns: patterns, Tags: f.tags, Operators: operators[f.operators],
+		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), Progress: progress,
-		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.confirm == "covering", Matrix: f.matrix,
+		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, Matrix: f.matrix,
 	}
 	if f.diff != "" {
 		changed, err := diff.Since(ctx, dir, f.diff)

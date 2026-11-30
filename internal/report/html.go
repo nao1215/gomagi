@@ -28,7 +28,7 @@ type htmlLine struct {
 
 type htmlReport struct {
 	Totals
-	Efficacy float64
+	Score    float64
 	Coverage float64
 	Elapsed  string
 	Files    []htmlFile
@@ -40,7 +40,7 @@ type htmlReport struct {
 // read is listed without its text.
 func HTML(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration, read func(string) ([]byte, error)) error {
 	t := Count(pkgs)
-	r := htmlReport{Totals: t, Efficacy: t.Efficacy(), Coverage: t.Coverage(), Elapsed: elapsed.Round(time.Millisecond).String()}
+	r := htmlReport{Totals: t, Score: t.Score(), Coverage: t.Coverage(), Elapsed: elapsed.Round(time.Millisecond).String()}
 	byFile := map[string][]engine.Mutant{}
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {
@@ -122,7 +122,7 @@ pre { margin: 0; white-space: pre-wrap; }
 <h1>gomagi report</h1>
 <table class="totals">
 <tr><td>Killed {{.Killed}}</td><td class="lived">Lived {{.Lived}}</td><td>Not covered {{.NotCovered}}</td><td>Timed out {{.TimedOut}}</td><td>Not viable {{.NotViable}}</td></tr>
-<tr><td colspan="2">Test efficacy {{printf "%.2f" .Efficacy}}%</td><td colspan="2">Mutator coverage {{printf "%.2f" .Coverage}}%</td><td>Elapsed {{.Elapsed}}</td></tr>
+<tr><td colspan="2">Mutation score {{printf "%.2f" .Score}}%</td><td colspan="2">Mutant coverage {{printf "%.2f" .Coverage}}%</td><td>Elapsed {{.Elapsed}}</td></tr>
 </table>
 {{range .Files}}
 <details{{if .Lived}} open{{end}}>

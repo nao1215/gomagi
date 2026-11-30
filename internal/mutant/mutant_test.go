@@ -13,11 +13,6 @@ import (
 
 func find(t *testing.T, src string) []Site {
 	t.Helper()
-	return findOps(t, src, AllOperators)
-}
-
-func findOps(t *testing.T, src string, ops Operators) []Site {
-	t.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "p.go", src, parser.ParseComments)
 	if err != nil {
@@ -29,7 +24,7 @@ func findOps(t *testing.T, src string, ops Operators) []Site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Find(fset, []*ast.File{file}, info, pkg, ops)
+	return Find(fset, []*ast.File{file}, info, pkg)
 }
 
 func TestFind(t *testing.T) {
@@ -95,9 +90,6 @@ func TestFindSkips(t *testing.T) {
 		if sites := find(t, src); len(sites) != 0 {
 			t.Errorf("found %d sites in %q, want none", len(sites), src)
 		}
-	}
-	if sites := findOps(t, "package p\nfunc f(a, b bool, x int) bool { x += 1; return a && b }", DefaultOperators); len(sites) != 0 {
-		t.Errorf("the default operators found %d sites in logical and assignment code, want none", len(sites))
 	}
 }
 

@@ -23,7 +23,7 @@ pre { margin: 0; white-space: pre-wrap; }
 <h1>gomagi report</h1>
 <table class="totals">
 <tr><td>Killed 2</td><td class="lived">Lived 1</td><td>Not covered 1</td><td>Timed out 0</td><td>Not viable 0</td></tr>
-<tr><td colspan="2">Test efficacy 66.67%</td><td colspan="2">Mutator coverage 75.00%</td><td>Elapsed 1.5s</td></tr>
+<tr><td colspan="2">Mutation score 66.67%</td><td colspan="2">Mutant coverage 75.00%</td><td>Elapsed 1.5s</td></tr>
 </table>
 
 <details open>

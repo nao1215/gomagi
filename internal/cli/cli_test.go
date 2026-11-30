@@ -25,7 +25,7 @@ func TestRunCommands(t *testing.T) {
 		{"no command prints usage", nil, ExitUsage, "", "Usage: gomagi run [flags] [packages]"},
 		{"version", []string{"version"}, ExitOK, "gomagi devel\n", ""},
 		{"--version", []string{"--version"}, ExitOK, "gomagi devel\n", ""},
-		{"help lists the run flags", []string{"help"}, ExitOK, "  --threshold-efficacy P", ""},
+		{"help lists the run flags", []string{"help"}, ExitOK, "  --min-score P", ""},
 		{"--help", []string{"--help"}, ExitOK, "  --workers N", ""},
 		{"an unknown command", []string{"mutate"}, ExitUsage, "", "gomagi: unknown command \"mutate\"; see gomagi --help\n"},
 		{"an unknown flag", []string{"run", "--nope"}, ExitUsage, "", "gomagi: unknown flag --nope; see gomagi --help\n"},
@@ -33,12 +33,12 @@ func TestRunCommands(t *testing.T) {
 		{"a flag without its value", []string{"run", "--workers"}, ExitUsage, "", "gomagi: --workers needs a value; see gomagi --help\n"},
 		{"a flag with an invalid value", []string{"run", "--workers=many"}, ExitUsage, "", "gomagi: --workers has an invalid value; see gomagi --help\n"},
 		{"a value given to a switch", []string{"run", "--matrix=yes"}, ExitUsage, "", "gomagi: --matrix has an invalid value; see gomagi --help\n"},
-		{"run --help", []string{"run", "--help"}, ExitOK, "  --confirm suite|covering", ""},
-		{"an unknown --confirm", []string{"run", "--confirm", "maybe"}, ExitUsage, "", "gomagi: --confirm must be suite or covering, not \"maybe\"\n"},
+		{"run --help", []string{"run", "--help"}, ExitOK, "  --covering-only", ""},
+		{"a removed flag", []string{"run", "--operators", "all"}, ExitUsage, "", "gomagi: unknown flag --operators; see gomagi --help\n"},
 		{"--shard of a part past the count", []string{"run", "--shard", "5/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"5/4\"\n"},
 		{"--shard without a count", []string{"run", "--shard", "2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"2\"\n"},
 		{"--shard counted from 0", []string{"run", "--shard=0/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"0/4\"\n"},
-		{"a flag after a package", []string{"run", ".", "--confirm=maybe"}, ExitUsage, "", "gomagi: --confirm must be suite or covering, not \"maybe\"\n"},
+		{"a flag after a package", []string{"run", ".", "--shard=9/2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"9/2\"\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -101,11 +101,11 @@ func TestRunOnFixture(t *testing.T) {
 	t.Chdir(dir)
 	report := filepath.Join(t.TempDir(), "report.json")
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), []string{"run", "--workers", "2", "--memory-limit", "256", "--threshold-efficacy", "95", "--matrix", "--output", report, "."}, &stdout, &stderr)
+	code := Run(context.Background(), []string{"run", "--workers", "2", "--memory-limit", "256", "--min-score", "95", "--matrix", "--output", report, "."}, &stdout, &stderr)
 	if code != ExitThreshold {
 		t.Fatalf("code = %d, want %d\nstderr: %s", code, ExitThreshold, stderr.String())
 	}
-	for _, want := range []string{"Killed: 20, Lived: 2, Not covered: 2", "Kills by test (example.com/calc):"} {
+	for _, want := range []string{"Killed: 22, Lived: 2, Not covered: 2", "Kills by test (example.com/calc):"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
@@ -117,7 +117,7 @@ func TestRunOnFixture(t *testing.T) {
 	var r struct {
 		Killed int `json:"mutants_killed"`
 	}
-	if err := json.Unmarshal(b, &r); err != nil || r.Killed != 20 {
+	if err := json.Unmarshal(b, &r); err != nil || r.Killed != 22 {
 		t.Errorf("report killed = %d, %v", r.Killed, err)
 	}
 }
@@ -125,7 +125,7 @@ func TestRunOnFixture(t *testing.T) {
 // FuzzParseRun checks that any command line either is rejected or yields
 // packages that were all on it, in order.
 func FuzzParseRun(f *testing.F) {
-	f.Add("--workers\x002\x00./a\x00--confirm=covering\x00--\x00--b")
+	f.Add("--workers\x002\x00./a\x00--covering-only\x00--\x00--b")
 	f.Add("-workers=2\x00.")
 	f.Add("--shard\x001/2\x00--matrix\x00./...")
 	f.Fuzz(func(t *testing.T, line string) {

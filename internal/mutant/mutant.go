@@ -39,17 +39,6 @@ const (
 	InvertBitwiseAssignments Kind = "INVERT_BITWISE_ASSIGNMENTS"
 )
 
-// Operators selects which kinds Find produces.
-type Operators int
-
-const (
-	// DefaultOperators are the five kinds gremlins enables by default:
-	// arithmetic, both conditional kinds, increment/decrement and negation.
-	DefaultOperators Operators = iota
-	// AllOperators adds logical, loop-control, assignment and bitwise kinds.
-	AllOperators
-)
-
 // Shape is how a site is rewritten so that one compiled binary can switch
 // between the original and each of its mutants at run time.
 type Shape int
@@ -132,13 +121,13 @@ type Site struct {
 
 // Find returns the sites of every file in files, in source order, with
 // mutant IDs numbered from 1. Generated files and cgo files are skipped.
-func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package, ops Operators) []Site {
+func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package) []Site {
 	var sites []Site
 	for _, file := range files {
 		if ast.IsGenerated(file) || importsC(file) {
 			continue
 		}
-		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), all: ops == AllOperators}
+		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info)}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
@@ -223,7 +212,6 @@ func Count(sites []Site) int {
 }
 
 type finder struct {
-	all   bool
 	fset  *token.FileSet
 	info  *types.Info
 	pkg   *types.Package
@@ -249,13 +237,9 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		s.Fallback = f.mapElement(n.X)
 		return s, true
 	case *ast.AssignStmt:
-		if f.all {
-			return f.assign(n)
-		}
+		return f.assign(n)
 	case *ast.BranchStmt:
-		if f.all {
-			return f.branch(n, stack)
-		}
+		return f.branch(n, stack)
 	}
 	return Site{}, false
 }
@@ -287,12 +271,9 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	case token.EQL, token.NEQ:
 		return f.boolean(n, stack, ShapeEquality, Mutant{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}), true
 	case token.LAND, token.LOR:
-		if !f.all {
-			return Site{}, false
-		}
 		return f.boolean(n, stack, ShapeLogical, Mutant{Kind: InvertLogical, From: n.Op, To: logicalSwap[n.Op]}), true
 	case token.AND, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR:
-		if !f.all || !integer(f.info.TypeOf(n.X)) {
+		if !integer(f.info.TypeOf(n.X)) {
 			return Site{}, false
 		}
 		s = f.newSite(ShapeBitwise, n.Op, n.Pos(), n.End(), n.OpPos)

@@ -26,7 +26,7 @@ func rewrite(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.AllOperators)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
 	out := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)
 	return string(out["/p/p.go"])
 }
@@ -132,7 +132,7 @@ func TestRewriteLeavesASiteWhoseMutantsDoNotCompile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.AllOperators)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
 	// load marks the mutant of the negated minimum as not viable: +9223372036854775808
 	// overflows int64, and so would the switched call.
 	sites[0].Mutants[0].NotViable = true

@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/nao1215/gomagi/internal/mutant"
 )
 
 func TestFoldedMutantsThatDoNotCompileAreNotViable(t *testing.T) {
@@ -34,7 +32,7 @@ func Offset() int {
 			t.Fatal(err)
 		}
 	}
-	pkgs, err := Packages(dir, []string{"."}, "", mutant.DefaultOperators)
+	pkgs, err := Packages(dir, []string{"."}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

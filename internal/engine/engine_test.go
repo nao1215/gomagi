@@ -29,7 +29,7 @@ func TestRunOnFixture(t *testing.T) {
 		counts[m.Status]++
 		byPlace[place(m)] = m
 	}
-	want := map[Status]int{Killed: 20, Lived: 2, NotCovered: 2, TimedOut: 1}
+	want := map[Status]int{Killed: 22, Lived: 2, NotCovered: 2, TimedOut: 1}
 	for status, n := range want {
 		if counts[status] != n {
 			t.Errorf("%s: got %d, want %d (all: %v)", status, counts[status], n, counts)

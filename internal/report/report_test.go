@@ -31,13 +31,13 @@ func TestCount(t *testing.T) {
 	if got != want {
 		t.Fatalf("Count = %+v, want %+v", got, want)
 	}
-	if e := got.Efficacy(); e < 66.66 || e > 66.67 {
-		t.Errorf("Efficacy = %v, want 66.67", e)
+	if e := got.Score(); e < 66.66 || e > 66.67 {
+		t.Errorf("Score = %v, want 66.67", e)
 	}
 	if c := got.Coverage(); c != 75 {
 		t.Errorf("Coverage = %v, want 75", c)
 	}
-	if (Totals{}).Efficacy() != 0 || (Totals{}).Coverage() != 0 {
+	if (Totals{}).Score() != 0 || (Totals{}).Coverage() != 0 {
 		t.Error("an empty run must report 0, not NaN")
 	}
 }
@@ -49,7 +49,7 @@ func TestText(t *testing.T) {
 	if err := Text(&b, root, results(root), 1500*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
-	want := "LIVED CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <=\n\nKilled: 2, Lived: 1, Not covered: 1\nTimed out: 0, Not viable: 0\nTest efficacy: 66.67%\nMutator coverage: 75.00%\nElapsed: 1.5s\n"
+	want := "LIVED CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <=\n\nKilled: 2, Lived: 1, Not covered: 1\nTimed out: 0, Not viable: 0\nMutation score: 66.67%\nMutant coverage: 75.00%\nElapsed: 1.5s\n"
 	if b.String() != want {
 		t.Errorf("Text:\n%s\nwant:\n%s", b.String(), want)
 	}
