@@ -311,3 +311,124 @@ scenarios:
           exit_code: 0
           stderr:
             not_contains: from the cache
+
+  - name: --matrix names how many mutants each test kills
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --matrix .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Kills by test (example.com/calc):"
+            matches: 'TestSum +5 killed, +5 only by this test'
+
+  - name: a file a mutant writes into the package directory is removed and named
+    steps:
+      - fixture: {file: litter/go.mod, from: ../../testdata/litter/go.mod}
+      - fixture: {file: litter/litter.go, from: ../../testdata/litter/litter.go}
+      - fixture: {file: litter/litter_test.go, from: ../../testdata/litter/litter_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: litter
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains: "example.com/litter: the mutants wrote into the package directory; removed gomagi-litter.txt, restored nothing"
+          file:
+            path: litter/gomagi-litter.txt
+            exists: false
+
+  - name: the mutants of a package without tests are not covered
+    steps:
+      - fixture: {file: notests/go.mod, from: ../../testdata/notests/go.mod}
+      - fixture: {file: notests/notests.go, from: ../../testdata/notests/notests.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: notests
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 0, Lived: 0, Not covered: 1"
+          stderr:
+            contains: "example.com/notests: no test files; 1 mutants not covered"
+
+  - name: the mutants of a package whose tests collide run one at a time
+    steps:
+      - fixture: {file: collide/go.mod, from: ../../testdata/collide/go.mod}
+      - fixture: {file: collide/collide.go, from: ../../testdata/collide/collide.go}
+      - fixture: {file: collide/collide_test.go, from: ../../testdata/collide/collide_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 4 .
+          cwd: collide
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 1, Not covered: 0"
+          stderr:
+            contains: "passed alone; its mutants run one at a time"
+
+  - name: the whole-suite run keeps the tests an order-dependent test needs
+    steps:
+      - fixture: {file: dependent/go.mod, from: ../../testdata/dependent/go.mod}
+      - fixture: {file: dependent/dependent.go, from: ../../testdata/dependent/dependent.go}
+      - fixture: {file: dependent/dependent_test.go, from: ../../testdata/dependent/dependent_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: dependent
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: |
+              LIVED ARITHMETIC_BASE dependent.go:15:33 / -> *
+
+              Killed: 0, Lived: 1, Not covered: 0
+          stderr:
+            contains: "TestAfterPrepare fails when run alone; it is used only in whole-suite runs"
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --covering-only .
+          cwd: dependent
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 0, Lived: 1, Not covered: 0"
+
+  - name: the gomagi:ignore directive leaves a line and a function unmutated
+    steps:
+      - fixture: {file: ignore/go.mod, from: ../../testdata/ignore/go.mod}
+      - fixture: {file: ignore/ignore.go, from: ../../testdata/ignore/ignore.go}
+      - fixture: {file: ignore/ignore_test.go, from: ../../testdata/ignore/ignore_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --output report.json .
+          cwd: ignore
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains: "example.com/ignore: 1 mutants"
+          file:
+            path: ignore/report.json
+            contains: '"line": 6'
+      - assert:
+          file:
+            path: ignore/report.json
+            not_contains: ['"line": 10', '"line": 16']
+
+  - name: an invalid --shard is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --shard 3/2 .
+          timeout: 30s
+      - assert:
+          exit_code: 2
+          stderr:
+            contains: "--shard"
