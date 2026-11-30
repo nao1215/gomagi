@@ -23,7 +23,14 @@ type Totals struct {
 	NotCovered int `json:"mutants_not_covered"`
 	TimedOut   int `json:"mutants_timed_out"`
 	NotViable  int `json:"mutants_not_viable"`
-	Total      int `json:"mutants_total"`
+	// Total counts every mutant, whatever its outcome.
+	Total int `json:"-"`
+}
+
+// Executed counts the mutants gremlins reports as mutants_total: those that
+// compiled and ran to a verdict, plus those that did not compile.
+func (t Totals) Executed() int {
+	return t.Killed + t.Lived + t.NotViable
 }
 
 // Efficacy is killed / (killed + lived) in percent, as gremlins reports it.
@@ -89,11 +96,14 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 }
 
 type jsonReport struct {
-	Files        []jsonFile    `json:"files"`
-	TestEfficacy float64       `json:"test_efficacy"`
-	Coverage     float64       `json:"mutations_coverage"`
-	ElapsedTime  float64       `json:"elapsed_time"`
-	Packages     []jsonPackage `json:"packages"`
+	GoModule     string         `json:"go_module"`
+	MutantsTotal int            `json:"mutants_total"`
+	Statistics   map[string]int `json:"mutator_statistics"`
+	Files        []jsonFile     `json:"files"`
+	TestEfficacy float64        `json:"test_efficacy"`
+	Coverage     float64        `json:"mutations_coverage"`
+	ElapsedTime  float64        `json:"elapsed_time"`
+	Packages     []jsonPackage  `json:"packages"`
 	Totals
 }
 
@@ -126,9 +136,15 @@ type jsonPackage struct {
 // JSON writes the results in the gremlins report layout plus gomagi's fields.
 func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration) error {
 	t := Count(pkgs)
-	r := jsonReport{TestEfficacy: t.Efficacy(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t}
+	r := jsonReport{
+		MutantsTotal: t.Executed(), Statistics: map[string]int{},
+		TestEfficacy: t.Efficacy(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
+	}
 	files := map[string]*jsonFile{}
 	for _, p := range pkgs {
+		if r.GoModule == "" {
+			r.GoModule = p.Module
+		}
 		r.Packages = append(r.Packages, jsonPackage{
 			ImportPath: p.ImportPath, Tests: p.Tests,
 			Build: p.Build.Seconds(), Coverage: p.Coverage.Seconds(), Mutation: p.Mutation.Seconds(),
@@ -140,6 +156,7 @@ func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 				f = &jsonFile{Name: name}
 				files[name] = f
 			}
+			r.Statistics[strings.ToLower(string(m.Kind))]++
 			f.Mutations = append(f.Mutations, jsonMutation{
 				Type: string(m.Kind), Status: string(m.Status), Line: m.Line, Column: m.Column,
 				From: m.From, To: m.To, KilledBy: m.KilledBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly, OutOfMemory: m.OutOfMemory,

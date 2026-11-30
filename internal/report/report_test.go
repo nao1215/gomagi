@@ -14,7 +14,7 @@ import (
 func results(root string) []engine.Package {
 	file := filepath.Join(root, "calc", "calc.go")
 	return []engine.Package{{
-		ImportPath: "example.com/calc", Tests: 3, Build: time.Second,
+		ImportPath: "example.com/calc", Module: "example.com/calc", Tests: 3, Build: time.Second,
 		Mutants: []engine.Mutant{
 			{ID: 1, Kind: mutant.ConditionalsBoundary, File: file, Line: 3, Column: 7, From: "<", To: "<=", Status: engine.Lived},
 			{ID: 2, Kind: mutant.ConditionalsNegation, File: file, Line: 3, Column: 7, From: "<", To: ">=", Status: engine.Killed, KilledBy: []string{"TestClamp"}},
@@ -71,9 +71,12 @@ func TestJSON(t *testing.T) {
 				OutOfMemory bool     `json:"out_of_memory"`
 			} `json:"mutations"`
 		} `json:"files"`
-		Killed   int     `json:"mutants_killed"`
-		Efficacy float64 `json:"test_efficacy"`
-		Packages []struct {
+		Killed     int            `json:"mutants_killed"`
+		GoModule   string         `json:"go_module"`
+		Total      int            `json:"mutants_total"`
+		Statistics map[string]int `json:"mutator_statistics"`
+		Efficacy   float64        `json:"test_efficacy"`
+		Packages   []struct {
 			ImportPath string  `json:"import_path"`
 			Build      float64 `json:"build_seconds"`
 		} `json:"packages"`
@@ -87,6 +90,9 @@ func TestJSON(t *testing.T) {
 	m := got.Files[0].Mutations
 	if m[1].KilledBy[0] != "TestClamp" || !m[3].OutOfMemory || m[2].Status != "NOT COVERED" {
 		t.Errorf("mutations = %+v", m)
+	}
+	if got.GoModule != "example.com/calc" || got.Total != 3 || got.Statistics["conditionals_boundary"] != 1 || got.Statistics["arithmetic_base"] != 1 {
+		t.Errorf("gremlins fields = module %q, total %d, statistics %v", got.GoModule, got.Total, got.Statistics)
 	}
 	if got.Killed != 2 || got.Packages[0].ImportPath != "example.com/calc" || got.Packages[0].Build != 1 {
 		t.Errorf("totals = %+v", got)

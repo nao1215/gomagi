@@ -107,8 +107,10 @@ type Mutant struct {
 // Package is the result for one package.
 type Package struct {
 	ImportPath string
-	Dir        string
-	Tests      int
+	// Module is the path of the module that holds the package.
+	Module string
+	Dir    string
+	Tests  int
 	// TestNames are the top-level tests, examples and fuzz targets of the
 	// package, in the order the test binary lists them.
 	TestNames []string
@@ -213,7 +215,7 @@ type unit struct {
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
-	res := Package{ImportPath: p.ImportPath, Dir: p.Dir}
+	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
 	u := &unit{pkg: p, sites: r.included(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}}
 	if mutant.Count(u.sites) == 0 {
 		r.say("%s: no mutants\n", p.ImportPath)

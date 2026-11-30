@@ -24,6 +24,8 @@ type Package struct {
 	Dir string
 	// ModuleDir is the absolute root of the module that holds the package.
 	ModuleDir string
+	// ModulePath is the path of that module, empty outside a module.
+	ModulePath string
 	// Sources holds the content of every non-test Go file, by absolute path.
 	Sources map[string][]byte
 	// Sites are the mutation sites, with mutant IDs numbered from 1.
@@ -84,14 +86,16 @@ func convert(p *packages.Package) (Package, error) {
 		sources[f] = b
 	}
 	moduleDir := filepath.Dir(p.GoFiles[0])
+	modulePath := ""
 	if p.Module != nil && p.Module.Dir != "" {
-		moduleDir = p.Module.Dir
+		moduleDir, modulePath = p.Module.Dir, p.Module.Path
 	}
 	return Package{
 		ImportPath: p.PkgPath,
 		Name:       p.Name,
 		Dir:        filepath.Dir(p.GoFiles[0]),
 		ModuleDir:  moduleDir,
+		ModulePath: modulePath,
 		Sources:    sources,
 		Sites:      mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types),
 	}, nil

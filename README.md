@@ -81,7 +81,7 @@ gomagi run [flags] [packages]
 
 Exit codes: 0 success, 1 failure, 2 invalid command line, 3 below `--threshold-efficacy`.
 
-The JSON report keeps the field names of the gremlins report (`files[].mutations[].status`, `test_efficacy`, `mutants_killed`), so scripts written for gremlins read it unchanged. It adds `killed_by` (the tests that failed), `rebuilt`, `suite_only`, `out_of_memory` and per-package timings.
+The JSON report keeps the fields of the gremlins report with their meaning (`go_module`, `files[].mutations[].status`, `test_efficacy`, `mutants_total`, `mutator_statistics`), so scripts written for gremlins read it unchanged. File names are relative to the directory gomagi runs in. It adds `killed_by` (the tests that failed), `rebuilt`, `suite_only`, `out_of_memory` and per-package timings.
 
 ## Mutants
 
