@@ -11,6 +11,12 @@ gomagi needs Go 1.26.9 or later, the version that builds it, and the `go` comman
 go install github.com/nao1215/gomagi/cmd/gomagi@latest
 ```
 
+## With Homebrew
+
+```sh
+brew install --cask nao1215/tap/gomagi
+```
+
 ## From a release
 
 Each [release](https://github.com/nao1215/gomagi/releases) has archives for Linux, macOS and Windows on amd64 and arm64, and deb, rpm and apk packages. Every archive carries the license texts of the modules linked into the binary under `THIRD_PARTY_LICENSES`.

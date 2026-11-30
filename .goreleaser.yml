@@ -56,6 +56,27 @@ nfpms:
 checksum:
   name_template: "checksums.txt"
 
+# On a tag, publish a cask to the shared nao1215/homebrew-tap with a
+# tap-scoped token. A snapshot build (--snapshot) skips publishing and needs
+# no token.
+homebrew_casks:
+  - name: gomagi
+    repository:
+      owner: nao1215
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    directory: Casks
+    homepage: "https://github.com/nao1215/gomagi"
+    description: "Mutation testing for Go, fast enough for every pull request"
+    # The binary is not signed or notarized; without this, Gatekeeper blocks
+    # the cask-installed binary as from an unverified developer.
+    hooks:
+      post:
+        install_steps: |
+          if system_command("/usr/bin/xattr", args: ["-h"]).exit_status == 0
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/gomagi"]
+          end
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
