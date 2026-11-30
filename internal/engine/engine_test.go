@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 )
 
 func TestRunOnFixture(t *testing.T) {
@@ -61,4 +63,50 @@ func TestRunOnFixture(t *testing.T) {
 
 func place(m Mutant) string {
 	return fmt.Sprintf("%d:%d %s", m.Line, m.Column, m.Kind)
+}
+
+func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 {
+		t.Fatalf("got %d packages, want 1 package with 1 mutant", len(pkgs))
+	}
+	m := pkgs[0].Mutants[0]
+	// Both tests kill the mutant and TestSlow is declared first; only
+	// running TestFast on its own first leaves TestSlow unrun.
+	if m.Status != Killed || len(m.KilledBy) != 1 || m.KilledBy[0] != "TestFast" {
+		t.Errorf("got %s killed by %v, want killed by [TestFast]", m.Status, m.KilledBy)
+	}
+}
+
+func TestBatches(t *testing.T) {
+	t.Parallel()
+	ms := time.Millisecond
+	cases := []struct {
+		name     string
+		tests    []int
+		duration []time.Duration
+		want     [][]int
+	}{
+		{"no tests", nil, nil, nil},
+		{"one test", []int{0}, []time.Duration{5 * ms}, [][]int{{0}}},
+		{"equal tests double", []int{0, 1, 2, 3, 4, 5, 6, 7}, []time.Duration{ms, ms, ms, ms, ms, ms, ms, ms}, [][]int{{0}, {1}, {2, 3}, {4, 5, 6, 7}}},
+		{"a slow test runs alone after the fast ones", []int{2, 0, 1}, []time.Duration{2 * ms, 3 * ms, ms}, [][]int{{2}, {0}, {1}}},
+		{"fast tests gather until they match the time spent", []int{0, 1, 2, 3}, []time.Duration{10 * ms, 10 * ms, 2 * ms, 2 * ms}, [][]int{{0}, {1}, {2, 3}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := batches(c.tests, c.duration); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
 }

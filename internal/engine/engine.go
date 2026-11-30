@@ -590,23 +590,29 @@ func (r *runner) rebuilt(ctx context.Context, u *unit, w int, j job) (Mutant, er
 // evaluate runs the tests that cover j's site against bin, fastest first,
 // and the whole suite when they all pass.
 func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string) (Mutant, error) {
-	var names []string
-	var budget time.Duration
-	for _, t := range u.covering[j.site] {
-		names = append(names, u.tests[t])
-		budget += u.duration[t]
+	groups := [][]int{u.covering[j.site]}
+	if !r.opts.Matrix {
+		// A test binary runs the tests -test.run selects in source order,
+		// so the order by duration needs separate runs.
+		groups = batches(u.covering[j.site], u.duration)
 	}
-	covering := "^(" + strings.Join(names, "|") + ")$"
-	selected, err := gotool.Execute(ctx, gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
-		Args: r.selectedArgs(covering),
-	})
-	if err != nil {
-		return res, err
+	for _, g := range groups {
+		selected, budget := u.pattern(g)
+		run, err := gotool.Execute(ctx, gotool.Run{
+			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
+			Args: r.selectedArgs(selected),
+		})
+		if err != nil {
+			return res, err
+		}
+		if outcome(&res, run) {
+			return res, nil
+		}
 	}
-	if outcome(&res, selected) || r.opts.SkipSuite {
+	if r.opts.SkipSuite {
 		return res, nil
 	}
+	covering, _ := u.pattern(u.covering[j.site])
 	// The covering tests just passed with this mutant; the rest of the suite
 	// is what can still kill it.
 	suite, err := gotool.Execute(ctx, gotool.Run{
@@ -620,6 +626,39 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 		res.SuiteOnly = true
 	}
 	return res, nil
+}
+
+// pattern is the -test.run expression that selects exactly the tests at
+// indexes, and the time they took together without a mutant.
+func (u *unit) pattern(indexes []int) (string, time.Duration) {
+	names := make([]string, len(indexes))
+	var took time.Duration
+	for k, t := range indexes {
+		names[k] = u.tests[t]
+		took += u.duration[t]
+	}
+	return "^(" + strings.Join(names, "|") + ")$", took
+}
+
+// batches splits tests, ordered fastest first, into runs whose time roughly
+// doubles: the fastest test alone, then tests until a run takes as long as
+// every run before it. A mutant a fast test kills never waits for the slow
+// tests, and a mutant that lives costs only a few more processes.
+func batches(tests []int, duration []time.Duration) [][]int {
+	var out [][]int
+	var spent time.Duration
+	for start := 0; start < len(tests); {
+		end := start + 1
+		took := duration[tests[start]]
+		for end < len(tests) && took < spent {
+			took += duration[tests[end]]
+			end++
+		}
+		out = append(out, tests[start:end])
+		spent += took
+		start = end
+	}
+	return out
 }
 
 // selectedArgs are the test binary flags that run the covering tests.
