@@ -80,7 +80,7 @@ func Packages(dir string, patterns []string, tags string) ([]Package, error) {
 func convert(p *packages.Package) (Package, error) {
 	sources := make(map[string][]byte, len(p.GoFiles))
 	for _, f := range p.GoFiles {
-		b, err := os.ReadFile(f) //nolint:gosec // f is a file of a package the user named.
+		b, err := os.ReadFile(f) // #nosec G304 -- f is a file of a package the user named.
 		if err != nil {
 			return Package{}, fmt.Errorf("read %s: %w", f, err)
 		}

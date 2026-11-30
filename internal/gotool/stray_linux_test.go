@@ -26,7 +26,7 @@ func TestExecuteKillsAChildThatLeftTheGroup(t *testing.T) {
 	if _, err := Execute(context.Background(), Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second, TempRoot: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(filepath.Join(dir, "pid")) //nolint:gosec // a file this test's script wrote.
+	b, err := os.ReadFile(filepath.Join(dir, "pid")) // #nosec G304 -- a file this test's script wrote.
 	if err != nil {
 		t.Fatal(err)
 	}

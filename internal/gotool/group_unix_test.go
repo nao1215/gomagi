@@ -31,7 +31,7 @@ func TestExecuteLeavesNoChildProcess(t *testing.T) {
 			if _, err := Execute(context.Background(), Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", c.script}, Timeout: c.timeout}); err != nil {
 				t.Fatal(err)
 			}
-			b, err := os.ReadFile(filepath.Join(dir, "pid")) //nolint:gosec // a file this test's script wrote.
+			b, err := os.ReadFile(filepath.Join(dir, "pid")) // #nosec G304 -- a file this test's script wrote.
 			if err != nil {
 				t.Fatal(err)
 			}

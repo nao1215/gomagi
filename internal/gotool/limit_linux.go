@@ -23,7 +23,7 @@ func watchMemory(ctx context.Context, pid int, limit uint64, exceeded func()) {
 		return
 	}
 	path := "/proc/" + strconv.Itoa(pid) + "/statm"
-	page := uint64(os.Getpagesize()) //nolint:gosec // the page size is positive.
+	page := uint64(os.Getpagesize()) // #nosec G115 -- the page size is positive.
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 	for {
@@ -32,7 +32,7 @@ func watchMemory(ctx context.Context, pid int, limit uint64, exceeded func()) {
 			return
 		case <-ticker.C:
 		}
-		b, err := os.ReadFile(path) //nolint:gosec // a /proc file of a process gomagi started.
+		b, err := os.ReadFile(path) // #nosec G304 -- a /proc file of a process gomagi started.
 		if err != nil {
 			return
 		}

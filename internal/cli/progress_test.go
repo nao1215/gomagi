@@ -115,3 +115,22 @@ func TestNewProgressWritesLinesToAPipe(t *testing.T) {
 		t.Error("a buffer is not a terminal; want lines")
 	}
 }
+
+// TestColumns sets COLUMNS, so it does not run in parallel.
+func TestColumns(t *testing.T) {
+	cases := []struct {
+		env  string
+		want int
+	}{
+		{"", 80},
+		{"120", 120},
+		{"10", 80},
+		{"wide", 80},
+	}
+	for _, c := range cases {
+		t.Setenv("COLUMNS", c.env)
+		if got := columns(); got != c.want {
+			t.Errorf("COLUMNS=%q: columns() = %d, want %d", c.env, got, c.want)
+		}
+	}
+}

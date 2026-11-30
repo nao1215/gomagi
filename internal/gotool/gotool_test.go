@@ -1,9 +1,11 @@
 package gotool
 
 import (
+	"context"
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestParseCompileErrors(t *testing.T) {
@@ -53,5 +55,21 @@ func TestLimitedBufferKeepsTheStart(t *testing.T) {
 	}
 	if got := string(b.Bytes()); got != "abcd" {
 		t.Errorf("kept %q, want %q", got, "abcd")
+	}
+}
+
+func TestBuildErrorShowsTheCompilerOutput(t *testing.T) {
+	t.Parallel()
+	e := &BuildError{Output: "p.go:3:1: syntax error"}
+	if e.Error() != "build failed:\np.go:3:1: syntax error" {
+		t.Errorf("Error() = %q", e.Error())
+	}
+}
+
+func TestExecuteReportsABinaryThatCannotStart(t *testing.T) {
+	t.Parallel()
+	_, err := Execute(context.Background(), Run{Bin: filepath.Join(t.TempDir(), "missing"), Dir: t.TempDir(), Timeout: time.Second, TempRoot: t.TempDir()})
+	if err == nil {
+		t.Error("Execute of a missing binary succeeded")
 	}
 }

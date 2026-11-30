@@ -21,4 +21,4 @@ jobs:
           persist-credentials: false
       - uses: securego/gosec@d33c626dee2cdb3ecf02a6944cd2c48b98ac4abb # v2.30.0 post-release action image fix
         with:
-          args: '-tests ./...'
+          args: '-tests -exclude-dir=testdata ./...'

@@ -220,11 +220,11 @@ func TestRunPutsBackWhatMutantsWrite(t *testing.T) {
 	// A copy, so a failure cannot leave a file in the repository.
 	dir := t.TempDir()
 	for _, name := range []string{"go.mod", "litter.go", "litter_test.go"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "litter", name)) //nolint:gosec // a fixture of this repository.
+		b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "litter", name)) // #nosec G304 -- a fixture of this repository.
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil { //nolint:gosec // G703: name is one of the fixed names above.
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil { // #nosec G703 -- G703: name is one of the fixed names above.
 			t.Fatal(err)
 		}
 	}
@@ -246,6 +246,99 @@ func TestRunPutsBackWhatMutantsWrite(t *testing.T) {
 	want := map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestListOrNone(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		paths []string
+		want  string
+	}{
+		{nil, "nothing"},
+		{[]string{"a"}, "a"},
+		{[]string{"a", "b", "c"}, "a, b, c"},
+		{[]string{"a", "b", "c", "d", "e"}, "a, b, c and 2 more"},
+	}
+	for _, c := range cases {
+		if got := listOrNone(c.paths); got != c.want {
+			t.Errorf("listOrNone(%q) = %q, want %q", c.paths, got, c.want)
+		}
+	}
+}
+
+func TestReportUndone(t *testing.T) {
+	t.Parallel()
+	var progress notes
+	r := &runner{opts: Options{Observer: &progress}}
+	r.reportUndone("example.com/p", undone{})
+	r.reportUndone("example.com/p", undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
+	want := "example.com/p: the mutants wrote into the package directory; removed out.txt, restored nothing\n" +
+		"example.com/p: the mutants changed p.go; gomagi left them as they are"
+	if progress.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", progress.String(), want)
+	}
+}
+
+func TestMismatchErrorNamesEachMutant(t *testing.T) {
+	t.Parallel()
+	e := &MismatchError{Checked: 5, Mismatches: []Mismatch{{File: "/m/p.go", Line: 7, Mutation: "< -> <=", Shared: Lived, Rebuilt: Killed}}}
+	want := "1 of 5 verified mutants disagree with a separate build:\n  /m/p.go:7 < -> <=: shared LIVED, rebuilt KILLED"
+	if e.Error() != want {
+		t.Errorf("got %q, want %q", e.Error(), want)
+	}
+}
+
+func TestRunWithoutAnObserverDiscardsProgress(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunOnFixtureShapes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		fixture string
+		shard   Shard
+		want    map[Status]int
+		note    string
+	}{
+		{"a package without test files has every mutant not covered", "notests", Shard{}, map[Status]int{NotCovered: 1}, "example.com/notests: no test files; 1 mutants not covered"},
+		{"a test that passes only after another one is used only in whole-suite runs", "together", Shard{}, map[Status]int{Killed: 1}, "example.com/together: TestAfterPrepare fails when run alone; it is used only in whole-suite runs"},
+		{"a mutant that overflows a constant is not viable", "minint", Shard{}, map[Status]int{NotViable: 1}, ""},
+		{"a shard with none of a package's mutants skips it", "order", Shard{Index: 2, Count: 2}, map[Status]int{}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", c.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var progress notes
+			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: c.shard, Observer: &progress})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[Status]int{}
+			for _, p := range pkgs {
+				for _, m := range p.Mutants {
+					got[m.Status]++
+				}
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+			if !strings.Contains(progress.String(), c.note) {
+				t.Errorf("the progress lacks %q:\n%s", c.note, progress.String())
+			}
+		})
 	}
 }
 

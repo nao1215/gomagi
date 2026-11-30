@@ -20,7 +20,7 @@ func write(t *testing.T, path, content string) {
 
 func read(t *testing.T, path string) string {
 	t.Helper()
-	b, err := os.ReadFile(path) //nolint:gosec // a file this test wrote.
+	b, err := os.ReadFile(path) // #nosec G304 -- a file this test wrote.
 	if err != nil {
 		return "<missing>"
 	}

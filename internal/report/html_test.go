@@ -32,7 +32,7 @@ func TestHTML(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want, err := os.ReadFile(golden) //nolint:gosec // a fixed file of this package.
+	want, err := os.ReadFile(golden) // #nosec G304 -- a fixed file of this package.
 	if err != nil {
 		t.Fatal(err)
 	}

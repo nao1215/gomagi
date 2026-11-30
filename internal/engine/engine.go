@@ -566,7 +566,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		r.note("%s: %s fails when run alone; it is used only in whole-suite runs", u.pkg.ImportPath, u.tests[i])
 		return false, nil
 	}
-	b, err := os.ReadFile(profile) //nolint:gosec // the profile path is inside gomagi's work directory.
+	b, err := os.ReadFile(profile) // #nosec G304 -- the profile path is inside gomagi's work directory.
 	if err != nil {
 		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
 	}

@@ -101,7 +101,7 @@ func hunk(header string) (Range, error) {
 }
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // fixed git subcommands and the revision the user named.
+	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands and the revision the user named.
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

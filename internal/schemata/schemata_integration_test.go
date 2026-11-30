@@ -281,7 +281,7 @@ func build(t *rapid.T, src string, sites []mutant.Site) string {
 		}
 	}
 	bin := filepath.Join(dir, "p")
-	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", bin, ".") //nolint:gosec // bin is inside this test's temporary directory.
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", bin, ".") // #nosec G204 -- bin is inside this test's temporary directory.
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("the rewritten program does not build: %v\n%s\n%s", err, out, rewritten)

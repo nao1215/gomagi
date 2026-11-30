@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunCommands(t *testing.T) {
@@ -112,7 +113,7 @@ func TestRunOnFixture(t *testing.T) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
 	}
-	b, err := os.ReadFile(report) //nolint:gosec // a file this test wrote.
+	b, err := os.ReadFile(report) // #nosec G304 -- a file this test wrote.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,4 +146,31 @@ func FuzzParseRun(f *testing.F) {
 			rest = rest[i+1:]
 		}
 	})
+}
+
+func TestWriteReportToAMissingDirectory(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"report.json", "report.html"} {
+		path := filepath.Join(t.TempDir(), "missing", name)
+		if err := writeReport(path, t.TempDir(), nil, time.Second); err == nil {
+			t.Errorf("writeReport(%s) succeeded", path)
+		}
+	}
+}
+
+// TestRunDefaultsToEveryPackage changes the working directory, so it does
+// not run in parallel with the other tests of the package.
+func TestRunDefaultsToEveryPackage(t *testing.T) {
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"run", "--workers", "1", "--tags", "unused"}, &stdout, &stderr); code != ExitOK {
+		t.Fatalf("code = %d\nstderr: %s", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "example.com/order: 1 mutants") {
+		t.Errorf("./... did not reach the package:\n%s", stderr.String())
+	}
 }

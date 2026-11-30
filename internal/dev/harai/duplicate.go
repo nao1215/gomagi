@@ -58,7 +58,7 @@ type duplicates struct {
 }
 
 func (d *duplicates) file(root, path string) error {
-	src, err := os.ReadFile(path) //nolint:gosec // a source file of the module under check.
+	src, err := os.ReadFile(path) // #nosec G304 -- a source file of the module under check.
 	if err != nil {
 		return fmt.Errorf("read %s: %w", path, err)
 	}

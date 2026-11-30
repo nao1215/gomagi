@@ -189,12 +189,12 @@ func isGo(rel string) bool {
 }
 
 func copyFile(from, to string, perm fs.FileMode) error {
-	in, err := os.Open(from) //nolint:gosec // a file of the package gomagi runs, or gomagi's own copy of one.
+	in, err := os.Open(from) // #nosec G304 -- a file of the package gomagi runs, or gomagi's own copy of one.
 	if err != nil {
 		return err
 	}
 	defer in.Close()                                                      //nolint:errcheck // read only; the copy's own close is checked.
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm) //nolint:gosec // see above.
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm) // #nosec G304 -- see above.
 	if err != nil {
 		return err
 	}

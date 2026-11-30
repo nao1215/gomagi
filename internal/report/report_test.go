@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -120,5 +121,50 @@ func TestMatrix(t *testing.T) {
 		"  TestNothing                                 0 killed,    0 only by this test\n"
 	if b.String() != want {
 		t.Errorf("Matrix:\n%q\nwant:\n%q", b.String(), want)
+	}
+}
+
+// failingWriter fails every write, like a closed stdout.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+
+func TestReportsFailOnAClosedWriter(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	read := func(string) ([]byte, error) { return nil, errors.New("unreadable") }
+	writers := map[string]func() error{
+		"Text":   func() error { return Text(failingWriter{}, root, results(root), time.Second) },
+		"JSON":   func() error { return JSON(failingWriter{}, root, results(root), time.Second) },
+		"Matrix": func() error { return Matrix(failingWriter{}, results(root)) },
+		"HTML":   func() error { return HTML(failingWriter{}, root, results(root), time.Second, read) },
+	}
+	for name, write := range writers {
+		if err := write(); err == nil {
+			t.Errorf("%s to a closed writer succeeded", name)
+		}
+	}
+}
+
+func TestJSONSortsFilesAndCountsNotViable(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	pkgs := results(root)
+	pkgs[0].Mutants = append(pkgs[0].Mutants, engine.Mutant{ID: 5, Kind: mutant.ArithmeticBase, File: filepath.Join(root, "calc", "a.go"), Line: 1, Column: 1, From: "+", To: "-", Status: engine.NotViable})
+	var b bytes.Buffer
+	if err := JSON(&b, root, pkgs, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Files []struct {
+			Name string `json:"file_name"`
+		} `json:"files"`
+		NotViable int `json:"mutants_not_viable"`
+	}
+	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Files) != 2 || got.Files[0].Name != "calc/a.go" || got.Files[1].Name != "calc/calc.go" || got.NotViable != 1 {
+		t.Errorf("files %+v, not viable %d", got.Files, got.NotViable)
 	}
 }

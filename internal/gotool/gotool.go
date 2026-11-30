@@ -82,7 +82,7 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 		args = append(args, "-tags", o.Tags)
 	}
 	args = append(args, o.ImportPath)
-	cmd := exec.CommandContext(ctx, "go", args...) //nolint:gosec // the arguments are gomagi's own flags and the package the user named.
+	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
 	cmd.Dir = o.ModuleDir
 	out, err := cmd.CombinedOutput()
 	if err == nil {
@@ -180,7 +180,7 @@ const maxOutput = 1 << 20
 func Execute(ctx context.Context, r Run) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) //nolint:gosec // r.Bin is a test binary gomagi compiled.
+	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
 	tmp, removeTemp, err := privateTemp(cmd, r.TempRoot)
@@ -293,9 +293,12 @@ func privateTemp(cmd *exec.Cmd, root string) (string, func(), error) {
 	// TMPDIR is os.TempDir on Unix; TMP and TEMP on Windows.
 	cmd.Env = append(cmd.Env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
 	return tmp, func() {
-		// Best effort: a test may leave files it made read-only, and the
-		// whole root goes when gomagi ends.
-		os.RemoveAll(tmp) //nolint:errcheck // best effort, as above.
+		// Best effort: a test may leave files it made read-only, and what
+		// stays goes with gomagi's work directory when the run ends, so a
+		// failure here changes nothing about the run.
+		if err := os.RemoveAll(tmp); err != nil {
+			return
+		}
 	}, nil
 }
 
