@@ -1,0 +1,53 @@
+name: Mutation
+
+# gomagi mutates itself: a pull request mutates the lines it changes, and the
+# weekly run mutates every package and compiles a sample of mutants on their
+# own to check the shared binary.
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**.go'
+      - go.mod
+      - go.sum
+
+env:
+  GOMAXPROCS: '4'
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mutation:
+    name: Mutate gomagi with gomagi
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Build gomagi from this checkout
+        run: go build -o "$RUNNER_TEMP/gomagi" ./cmd/gomagi
+      - name: Mutate the lines this pull request changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --diff "$BASE_SHA" --output mutation.json ./...'
+      - name: Mutate every package
+        if: github.event_name != 'pull_request'
+        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --verify 20 --output mutation.json ./...'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-report
+          path: mutation.json
+          if-no-files-found: ignore

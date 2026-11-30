@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -220,7 +221,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	// The rewriting keeps every line in place, so the unmodified package
 	// built with coverage tells which lines each test runs. It builds while
 	// the rewritten package compiles.
-	u.coverBin = filepath.Join(u.work, "cover.test")
+	u.coverBin = filepath.Join(u.work, executable("cover"))
 	coverErr := make(chan error, 1)
 	go func() {
 		coverErr <- gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
@@ -288,7 +289,7 @@ func (r *runner) included(sites []mutant.Site) []mutant.Site {
 // buildShared compiles the test binary that holds every switchable mutant,
 // moving sites to the one-at-a-time path while the compiler rejects them.
 func (r *runner) buildShared(ctx context.Context, u *unit) error {
-	u.bin = filepath.Join(u.work, "shared.test")
+	u.bin = filepath.Join(u.work, executable("shared"))
 	overlayFile := filepath.Join(u.work, "overlay.json")
 	for range maxRewriteAttempts {
 		overlay, err := r.writeRewrite(u)
@@ -663,7 +664,7 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
 		return "", false, err
 	}
-	bin := filepath.Join(dir, "single.test")
+	bin := filepath.Join(dir, executable("single"))
 	err := gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
 	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
 		return "", false, nil
@@ -736,4 +737,13 @@ func lineStarts(sources map[string][]byte) map[string][]int {
 // lineAt returns the 1-based line holding offset.
 func lineAt(starts []int, offset int) int {
 	return sort.Search(len(starts), func(i int) bool { return starts[i] > offset })
+}
+
+// executable names a test binary. Windows runs a file only when its name
+// ends in an executable extension.
+func executable(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".test.exe"
+	}
+	return name + ".test"
 }
