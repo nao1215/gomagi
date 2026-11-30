@@ -74,7 +74,7 @@ func Sync(root, rel string) (string, error) {
 			errs = append(errs, fmt.Errorf("%s: section %q ends with %q", rel, m[2], m[5]))
 			return block
 		}
-		body, err := Section(m[2])
+		body, err := Section(root, m[2])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
 			return block
@@ -93,9 +93,14 @@ func Sync(root, rel string) (string, error) {
 	return text, errors.Join(errs...)
 }
 
-// Section renders the generated section name.
-func Section(name string) (string, error) {
+// Section renders the generated section name; root is the repository root,
+// for sections kept in a file of their own.
+func Section(root, name string) (string, error) {
 	switch name {
+	case "features":
+		// One table for the README and the website.
+		b, err := os.ReadFile(filepath.Join(root, "bench", "compare", "features.md")) // #nosec G304 -- a file of this repository
+		return string(b), err
 	case "flags":
 		flags, err := Flags()
 		if err != nil {

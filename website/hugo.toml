@@ -49,6 +49,11 @@ pageRef = "/github-actions"
 weight = 60
 
 [[menus.main]]
+name = "Compare"
+pageRef = "/compare"
+weight = 70
+
+[[menus.main]]
 name = "Development"
 pageRef = "/development"
 weight = 80
