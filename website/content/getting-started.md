@@ -53,7 +53,7 @@ func Discount(total int) int {
 }
 ```
 
-Tests with totals of 50 and 200 pass whether the condition is `>= 100` or `> 100`, so gomagi reports `LIVED CONDITIONALS_BOUNDARY ... >= -> >`. A test with a total of exactly 100 kills it, and pins down the boundary the code promises.
+Tests with totals of 50 and 200 pass whether the condition is `>= 100` or `> 100`, so gomagi reports `LIVED CONDITIONALS_BOUNDARY ... >= -> >`. A test with a total of exactly 100 kills it.
 
 Some mutants change nothing a caller can observe. Both lived mutants of `Clamp` above are of that kind:
 

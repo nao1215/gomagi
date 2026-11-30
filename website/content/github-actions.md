@@ -35,7 +35,7 @@ jobs:
           path: gomagi.html
 ```
 
-Pick the floor from a full run of your module rather than a round number: some mutants are equivalent and cannot be killed, so 100 is rarely reachable.
+Set the floor a little below the score of a full run of your module. Equivalent mutants cannot be killed, so 100 is rarely reachable.
 
 ## A full run split across jobs
 
