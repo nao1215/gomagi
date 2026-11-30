@@ -39,18 +39,6 @@ func RuntimePath(dir string) string {
 	return filepath.Join(dir, RuntimeFile)
 }
 
-// Single returns the source of the file holding m with only m applied, as
-// the one-mutant-per-build path compiles it.
-func Single(source []byte, s *mutant.Site, m mutant.Mutant) []byte {
-	from := s.Op.String()
-	var b bytes.Buffer
-	b.Grow(len(source) + 2)
-	b.Write(source[:s.OpOffset])
-	b.WriteString(m.To.String())
-	b.Write(source[s.OpOffset+len(from):])
-	return b.Bytes()
-}
-
 type class int
 
 const (

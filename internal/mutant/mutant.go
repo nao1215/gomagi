@@ -84,6 +84,9 @@ type Mutant struct {
 	Kind Kind
 	From token.Token
 	To   token.Token
+	// NotViable reports that the package does not compile with this mutant,
+	// as found by type-checking it; such a mutant is never run.
+	NotViable bool
 }
 
 // Site is one operator occurrence and the mutants that replace it.
@@ -114,6 +117,11 @@ type Site struct {
 	// example it sits in a constant declaration) and each mutant must be
 	// compiled on its own.
 	Fallback bool
+	// Folded reports that the operands are constants outside a constant
+	// context. The switched binary computes such a site at run time, while
+	// the compiler folds the mutated source and may reject it, for example
+	// a negative constant capacity, so each mutant is type-checked first.
+	Folded bool
 	// Constant reports that the site sits in a constant declaration or an
 	// array length. Coverage never marks such a line, so every test is a
 	// candidate to kill its mutants.
@@ -361,6 +369,7 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		return
 	}
 	s.TypeArg = name
+	s.Folded = true
 }
 
 // typeName spells t as it must appear in this file, or reports false when the
@@ -567,4 +576,14 @@ var bitwiseAssignSwap = map[token.Token]token.Token{
 	token.AND_NOT_ASSIGN: token.AND_ASSIGN,
 	token.SHL_ASSIGN:     token.SHR_ASSIGN,
 	token.SHR_ASSIGN:     token.SHL_ASSIGN,
+}
+
+// Apply returns source with m applied at s: the operator token replaced by
+// the mutant's, as one-at-a-time builds and type checks compile it.
+func Apply(source []byte, s *Site, m Mutant) []byte {
+	from := s.Op.String()
+	out := make([]byte, 0, len(source)+2)
+	out = append(out, source[:s.OpOffset]...)
+	out = append(out, m.To.String()...)
+	return append(out, source[s.OpOffset+len(from):]...)
 }

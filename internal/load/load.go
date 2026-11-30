@@ -91,6 +91,8 @@ func convert(p *packages.Package, ops mutant.Operators) (Package, error) {
 	if p.Module != nil && p.Module.Dir != "" {
 		moduleDir, modulePath = p.Module.Dir, p.Module.Path
 	}
+	sites := mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, ops)
+	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,
 		Name:       p.Name,
@@ -98,6 +100,6 @@ func convert(p *packages.Package, ops mutant.Operators) (Package, error) {
 		ModuleDir:  moduleDir,
 		ModulePath: modulePath,
 		Sources:    sources,
-		Sites:      mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, ops),
+		Sites:      sites,
 	}, nil
 }

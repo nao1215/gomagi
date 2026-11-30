@@ -6,6 +6,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"strings"
 	"testing"
 )
 
@@ -107,5 +108,15 @@ func TestAnchor(t *testing.T) {
 		if line, ok := want[s.Line]; ok && s.AnchorLine != line {
 			t.Errorf("site on line %d anchors at line %d, want %d", s.Line, s.AnchorLine, line)
 		}
+	}
+}
+
+func TestApply(t *testing.T) {
+	t.Parallel()
+	src := []byte("package p\n\nconst n = 4 * 25\n")
+	site := Site{Op: token.MUL, OpOffset: strings.Index(string(src), "*")}
+	got := Apply(src, &site, Mutant{From: token.MUL, To: token.QUO})
+	if want := "package p\n\nconst n = 4 / 25\n"; string(got) != want {
+		t.Errorf("Apply = %q, want %q", got, want)
 	}
 }

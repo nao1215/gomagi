@@ -169,13 +169,3 @@ func f(a, b int, c celsius, d time.Duration, xs []int, m map[string]int, s strin
 		t.Errorf("rewriting changed the number of lines:\n%s", got)
 	}
 }
-
-func TestSingle(t *testing.T) {
-	t.Parallel()
-	src := []byte("package p\n\nconst n = 4 * 25\n")
-	site := mutant.Site{Op: token.MUL, OpOffset: strings.Index(string(src), "*")}
-	got := Single(src, &site, mutant.Mutant{From: token.MUL, To: token.QUO})
-	if want := "package p\n\nconst n = 4 / 25\n"; string(got) != want {
-		t.Errorf("Single = %q, want %q", got, want)
-	}
-}

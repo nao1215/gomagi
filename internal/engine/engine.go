@@ -457,6 +457,10 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 	for s := range u.sites {
 		site := &u.sites[s]
 		for _, m := range site.Mutants {
+			if m.NotViable {
+				results = append(results, newResult(site, m, NotViable))
+				continue
+			}
 			if len(u.covering[s]) == 0 {
 				results = append(results, newResult(site, m, NotCovered))
 				continue
@@ -684,7 +688,7 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 		return "", false, fmt.Errorf("create worker directory: %w", err)
 	}
 	src := filepath.Join(dir, filepath.Base(site.File))
-	if err := os.WriteFile(src, schemata.Single(u.pkg.Sources[site.File], site, m), 0o600); err != nil {
+	if err := os.WriteFile(src, mutant.Apply(u.pkg.Sources[site.File], site, m), 0o600); err != nil {
 		return "", false, fmt.Errorf("write mutant source: %w", err)
 	}
 	overlayFile := filepath.Join(dir, "overlay.json")
