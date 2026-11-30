@@ -41,7 +41,11 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 		return nil, err
 	}
 	// Zero context lines keep every change its own hunk with exact bounds.
-	out, err := git(ctx, dir, "diff", "--unified=0", "--no-color", "--no-ext-diff", base, "--")
+	// The prefixes and unquoted paths Parse reads are set here, whatever the
+	// user's git configuration says, and --end-of-options keeps a revision
+	// that starts with a dash from being read as an option.
+	out, err := git(ctx, dir, "-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff",
+		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base, "--")
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +83,20 @@ func spelledLike(dir, top string) (string, error) {
 	return root, nil
 }
 
+// newPath returns the path of the new file named in a +++ line, without its
+// b/ prefix. git quotes a path with a tab, a quote or a newline in it, with
+// the escapes of a Go string literal; /dev/null names no file.
+func newPath(name string) (string, bool) {
+	if strings.HasPrefix(name, `"`) {
+		unquoted, err := strconv.Unquote(name)
+		if err != nil {
+			return "", false
+		}
+		name = unquoted
+	}
+	return strings.CutPrefix(name, "b/")
+}
+
 // Parse reads a unified diff with zero context lines. Paths in the diff are
 // relative to root.
 func Parse(out []byte, root string) (Lines, error) {
@@ -91,7 +109,7 @@ func Parse(out []byte, root string) (Lines, error) {
 		switch {
 		case strings.HasPrefix(text, "+++ "):
 			file = ""
-			if name, ok := strings.CutPrefix(text, "+++ b/"); ok {
+			if name, ok := newPath(strings.TrimPrefix(text, "+++ ")); ok {
 				file = filepath.Join(root, filepath.FromSlash(name))
 			}
 		case strings.HasPrefix(text, "@@ ") && file != "":
@@ -138,7 +156,7 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return out, nil
 }

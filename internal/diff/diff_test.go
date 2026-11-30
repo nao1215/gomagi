@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -85,38 +87,57 @@ func FuzzParse(f *testing.F) {
 	})
 }
 
+// repo commits files, by slash path, to a new git repository with the
+// extra config entries, then appends a line to each file. It returns the
+// repository directory.
+func repo(t *testing.T, config []string, files ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	dir := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=gomagi", "-c", "user.email=gomagi@example.com"}, args...)...) // #nosec G204 -- git with the arguments of this test
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range files {
+		write(name, "package a\n")
+	}
+	gitIn("init", "-q")
+	for _, entry := range config {
+		key, value, _ := strings.Cut(entry, "=")
+		gitIn("config", key, value)
+	}
+	gitIn("add", ".")
+	gitIn("commit", "-qm", "base")
+	for _, name := range files {
+		write(name, "package a\n\nvar x = 1\n")
+	}
+	return dir
+}
+
 // TestSinceThroughASymlink reaches the repository through a symbolic link,
 // as /var reaches /private/var on macOS: git names the real directory, and
 // the changed lines must still be found under the path the caller used.
 func TestSinceThroughASymlink(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git is not installed")
-	}
-	repo := t.TempDir()
-	gitIn := func(args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=gomagi", "-c", "user.email=gomagi@example.com"}, args...)...) // #nosec G204 -- git with the arguments of this test
-		cmd.Dir = repo
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-	}
-	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(repo, "sub", "a.go")
-	if err := os.WriteFile(file, []byte("package a\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gitIn("init", "-q")
-	gitIn("add", ".")
-	gitIn("commit", "-qm", "base")
-	if err := os.WriteFile(file, []byte("package a\n\nvar x = 1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	dir := repo(t, nil, "sub/a.go")
 	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(repo, link); err != nil {
+	if err := os.Symlink(dir, link); err != nil {
 		t.Skipf("cannot make a symbolic link here: %v", err)
 	}
 	lines, err := Since(context.Background(), filepath.Join(link, "sub"), "HEAD")
@@ -125,5 +146,50 @@ func TestSinceThroughASymlink(t *testing.T) {
 	}
 	if !lines.Contains(filepath.Join(link, "sub", "a.go"), 3) {
 		t.Errorf("line 3 of a.go through the link is not reported as changed: %v", lines)
+	}
+}
+
+// TestSinceIgnoresTheUsersDiffSettings: settings that change the prefixes or
+// quote the paths of git diff output used to leave every file unmatched, so
+// --diff mutated nothing.
+func TestSinceIgnoresTheUsersDiffSettings(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		config []string
+		file   string
+	}{
+		{"mnemonic prefixes", []string{"diff.mnemonicPrefix=true"}, "a.go"},
+		{"no prefixes", []string{"diff.noprefix=true"}, "a.go"},
+		{"a quoted non-ASCII path", []string{"core.quotePath=true"}, "\u00e9t\u00e9.go"},
+		{"a path git quotes always", nil, "tab\there.go"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" && strings.Contains(c.file, "\t") {
+				t.Skip("Windows file names cannot hold a tab")
+			}
+			dir := repo(t, c.config, c.file)
+			lines, err := Since(context.Background(), dir, "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !lines.Contains(filepath.Join(dir, c.file), 3) {
+				t.Errorf("line 3 of %s is not reported as changed: %v", c.file, lines)
+			}
+		})
+	}
+}
+
+func TestSinceReadsARevisionThatLooksLikeAnOption(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, nil, "a.go")
+	out := filepath.Join(dir, "written")
+	if _, err := Since(context.Background(), dir, "--output="+out); err == nil {
+		t.Error("a revision that looks like an option was accepted")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("git read the revision as an option and wrote %s", out)
 	}
 }
