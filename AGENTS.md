@@ -25,6 +25,7 @@ The rewriting splices text into the original source and must keep every line num
 - `make lint` runs golangci-lint, the complexity limits, the architecture rules, `go mod tidy -diff` and `go tool harai`.
 - `make coverage` writes `cover.out` from the unit tests and the E2E specs combined.
 - `make mutation` runs gomagi on its own packages.
+- After editing a workflow, `python3 scripts/lock_actions.py` regenerates `.github/workflows/actions.lock` (needs `gh extension install github/gh-actions-lock`); CI fails when it is stale.
 
 ## Rules
 
