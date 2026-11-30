@@ -12,7 +12,7 @@ Each package owns one job, and dependencies point downward in this list. `.go-ar
 - `internal/engine` orchestrates one run: build, coverage, mutation, verification.
 - `internal/load` loads packages with types; `internal/mutant` finds sites and mutants; `internal/schemata` rewrites sources so one binary holds every mutant.
 - `internal/gotool` runs the go command and test binaries; `internal/coverage` reads coverage profiles; `internal/diff` reads which lines changed since a git revision.
-- Test binaries run in the package directory, as under `go test`: the rewritten sources reach the compiler through an overlay, so nothing in the module is copied or changed.
+- Test binaries run in the package directory, as under `go test`: the rewritten sources reach the compiler through an overlay, so nothing in the module is copied or changed. What mutants write there is undone by the guard in `engine/guard.go`.
 - `internal/dev/harai` and `cmd/internal/harai` are maintainer checks, never imported by the command.
 
 Go-specific knowledge lives in `load`, `mutant`, `schemata`, `gotool` and `coverage`. Keep it there: support for another language would add sibling packages, not branches inside `engine`, `report` or `cli`.

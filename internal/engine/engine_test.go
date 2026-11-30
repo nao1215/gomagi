@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -211,6 +212,40 @@ func TestRunShardsSplitTheMutants(t *testing.T) {
 	}
 	if !reflect.DeepEqual(union, whole) {
 		t.Errorf("the shards together give\n%v\nwant\n%v", union, whole)
+	}
+}
+
+func TestRunPutsBackWhatMutantsWrite(t *testing.T) {
+	t.Parallel()
+	// A copy, so a failure cannot leave a file in the repository.
+	dir := t.TempDir()
+	for _, name := range []string{"go.mod", "litter.go", "litter_test.go"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "litter", name)) //nolint:gosec // a fixture of this repository.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil { //nolint:gosec // G703: name is one of the fixed names above.
+			t.Fatal(err)
+		}
+	}
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "gomagi-litter.txt")); !os.IsNotExist(err) {
+		t.Errorf("the file a mutant wrote is still in the package directory: %v", err)
+	}
+	if !strings.Contains(progress.String(), "removed gomagi-litter.txt, restored nothing") {
+		t.Errorf("the progress does not name the removed file:\n%s", progress.String())
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

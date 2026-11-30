@@ -331,10 +331,43 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	})
 
 	start = time.Now()
+	backup := filepath.Join(u.work, "backup")
+	if err := os.MkdirAll(backup, 0o750); err != nil {
+		return res, fmt.Errorf("create backup directory: %w", err)
+	}
+	g, err := snapshot(p.Dir, backup)
+	if err != nil {
+		return res, err
+	}
 	mutants, err := r.mutate(ctx, u)
 	res.Mutants = mutants
 	res.Mutation = time.Since(start)
-	return res, err
+	undone, undoErr := g.undo()
+	r.reportUndone(p.ImportPath, undone)
+	return res, errors.Join(err, undoErr)
+}
+
+// reportUndone notes what the mutants of a package wrote into its directory
+// and what gomagi did about it.
+func (r *runner) reportUndone(importPath string, u undone) {
+	if n := len(u.Removed) + len(u.Restored); n > 0 {
+		r.note("%s: the mutants wrote into the package directory; removed %s, restored %s",
+			importPath, listOrNone(u.Removed), listOrNone(u.Restored))
+	}
+	if len(u.Kept) > 0 {
+		r.note("%s: the mutants changed %s; gomagi left them as they are", importPath, strings.Join(u.Kept, ", "))
+	}
+}
+
+// listOrNone joins paths, naming at most three of them.
+func listOrNone(paths []string) string {
+	switch {
+	case len(paths) == 0:
+		return "nothing"
+	case len(paths) > 3:
+		return strings.Join(paths[:3], ", ") + fmt.Sprintf(" and %d more", len(paths)-3)
+	}
+	return strings.Join(paths, ", ")
 }
 
 // shard keeps the mutants of sites that fall in Options.Shard.
