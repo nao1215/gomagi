@@ -87,7 +87,7 @@ gomagi run [flags] [packages]
 | `--output` | | also write a JSON report to this file |
 | `--threshold-efficacy` | 0 | exit 3 when test efficacy is below this percentage |
 
-Exit codes: 0 success, 1 failure, 2 invalid command line, 3 below `--threshold-efficacy`.
+Flags take two dashes and may come before, between or after the packages; `--` ends them. Exit codes: 0 success, 1 failure, 2 invalid command line, 3 below `--threshold-efficacy`.
 
 The JSON report keeps the fields of the gremlins report with their meaning (`go_module`, `files[].mutations[].status`, `test_efficacy`, `mutants_total`, `mutator_statistics`), so scripts written for gremlins read it unchanged. File names are relative to the directory gomagi runs in. It adds `killed_by` (the tests that failed), `rebuilt`, `suite_only`, `out_of_memory` and per-package timings.
 

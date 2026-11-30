@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/diff"
@@ -34,15 +35,34 @@ const (
 // Version is the gomagi version, set at build time.
 var Version = "devel"
 
-const usage = `gomagi runs mutation testing on Go packages.
+const usage = `Usage: gomagi run [flags] [packages]
+       gomagi --version
+       gomagi --help
 
-Usage:
-  gomagi run [flags] [packages]
-  gomagi version
+Runs mutation testing on the go packages the patterns name, ./... when none is given. One test
+binary per package holds every mutant behind a run-time switch, and each mutant runs only the
+tests whose coverage reaches it.
 
-Packages are go package patterns such as ./... (the default) or ./shell.
+  --workers N               test binaries run at the same time (default: half the CPUs)
+  --confirm suite|covering  how a mutant the covering tests let live is confirmed: suite runs the
+                            rest of the tests (default), covering trusts the covering tests
+  --operators default|all   default runs the five gremlins default kinds; all adds the logical,
+                            loop-control, assignment and bitwise kinds
+  --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
+  --tags TAG,...            build tags
+  --output FILE             also write a JSON report to FILE
+  --matrix                  run every covering test of a mutant and report which tests kill which mutants
+  --verify N                per package, compile N switched mutants on their own and fail when an
+                            outcome differs
+  --threshold-efficacy P    exit 3 when test efficacy is below P percent
+  --timeout-coefficient K   a mutant times out after K times its tests' unmutated time (default 10)
+  --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
+                            mutant counts as killed (default 4096)
+  --version                 print the version
+  --help                    print this help
 
-Flags of run:
+Flags may come before, between or after the packages; -- ends the flags.
+Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --threshold-efficacy.
 `
 
 // Run executes the command line args and returns the exit code.
@@ -53,19 +73,15 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "run":
 		return run(ctx, args[1:], stdout, stderr)
-	case "version":
+	case "version", "--version":
 		return exitAfter(printTo(stdout, "gomagi "+Version+"\n"), ExitOK)
-	case "-h", "--help", "help":
-		f := newRunFlags(stdout)
-		f.fs.Usage()
-		return exitAfter(f.usageErr, ExitOK)
+	case "help", "--help", "-h":
+		return exitAfter(printTo(stdout, usage), ExitOK)
 	}
-	return diagnose(stderr, ExitUsage, fmt.Sprintf("unknown command %q; run gomagi help", args[0]))
+	return diagnose(stderr, ExitUsage, fmt.Sprintf("unknown command %q; see gomagi --help", args[0]))
 }
 
 type runFlags struct {
-	fs        *flag.FlagSet
-	usageErr  error
 	workers   int
 	timeout   float64
 	tags      string
@@ -77,39 +93,111 @@ type runFlags struct {
 	diff      string
 	matrix    bool
 	operators string
+	patterns  []string
 }
 
-func newRunFlags(out io.Writer) *runFlags {
-	f := &runFlags{fs: flag.NewFlagSet("run", flag.ContinueOnError)}
-	f.fs.SetOutput(out)
-	f.fs.IntVar(&f.workers, "workers", runtime.NumCPU()/2, "test binaries run at the same time")
-	f.fs.Float64Var(&f.timeout, "timeout-coefficient", 10, "multiplier on the unmutated test time before a mutant counts as timed out")
-	f.fs.StringVar(&f.tags, "tags", "", "comma-separated build tags")
-	f.fs.StringVar(&f.operators, "operators", "default", `"default" for the five gremlins default kinds, "all" to add logical, loop-control, assignment and bitwise kinds`)
-	f.fs.StringVar(&f.output, "output", "", "also write a JSON report to this file")
-	f.fs.Float64Var(&f.threshold, "threshold-efficacy", 0, "exit 3 when test efficacy is below this percentage")
-	f.fs.StringVar(&f.confirm, "confirm", "suite", `how a mutant the covering tests let live is confirmed: "suite" runs every test, "covering" trusts the covering tests`)
-	f.fs.StringVar(&f.diff, "diff", "", "mutate only the lines changed since this git revision, such as origin/main")
-	f.fs.BoolVar(&f.matrix, "matrix", false, "run every covering test of a mutant and report which tests kill which mutants")
-	f.fs.IntVar(&f.verify, "verify", 0, "per package, compile this many switched mutants on their own and fail if an outcome differs")
-	f.fs.Uint64Var(&f.memory, "memory-limit", 4096, "stop a mutant whose test process holds more than this many MiB, 0 for no limit; such a mutant counts as killed")
-	f.fs.Usage = func() {
-		if _, err := fmt.Fprint(f.fs.Output(), usage); err != nil {
-			f.usageErr = err
-			return
-		}
-		f.fs.PrintDefaults()
+// usageError is a mistake in the command line; it exits with ExitUsage.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+const seeHelp = "; see gomagi --help"
+
+// parseRun reads the flags and packages of run. As in GNU tools, flags are
+// written with two dashes and may come before, between or after the
+// packages until "--", after which every argument is a package.
+func parseRun(args []string) (*runFlags, error) {
+	f := &runFlags{}
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	fs.IntVar(&f.workers, "workers", runtime.NumCPU()/2, "")
+	fs.Float64Var(&f.timeout, "timeout-coefficient", 10, "")
+	fs.StringVar(&f.tags, "tags", "", "")
+	fs.StringVar(&f.operators, "operators", "default", "")
+	fs.StringVar(&f.output, "output", "", "")
+	fs.Float64Var(&f.threshold, "threshold-efficacy", 0, "")
+	fs.StringVar(&f.confirm, "confirm", "suite", "")
+	fs.StringVar(&f.diff, "diff", "", "")
+	fs.BoolVar(&f.matrix, "matrix", false, "")
+	fs.IntVar(&f.verify, "verify", 0, "")
+	fs.Uint64Var(&f.memory, "memory-limit", 4096, "")
+	if err := singleDash(fs, args); err != nil {
+		return nil, err
 	}
-	return f
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, flagError(err)
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return f, nil
+		}
+		if len(rest) < len(args) && args[len(args)-len(rest)-1] == "--" {
+			f.patterns = append(f.patterns, rest...)
+			return f, nil
+		}
+		f.patterns = append(f.patterns, rest[0])
+		args = rest[1:]
+	}
+}
+
+// singleDash rejects a flag written with one dash, which the flag package
+// would accept, so that only the two-dash spelling of the help works.
+func singleDash(fs *flag.FlagSet, args []string) error {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			return nil
+		case arg == "-h":
+			continue
+		case strings.HasPrefix(arg, "--"):
+			// The value of a flag that takes one may start with a dash.
+			if fl := fs.Lookup(strings.TrimPrefix(arg, "--")); fl != nil && !isSwitch(fl) {
+				i++
+			}
+		case len(arg) > 1 && arg[0] == '-':
+			name, _, _ := strings.Cut(arg[1:], "=")
+			return usageError(fmt.Sprintf("unknown flag %s; flags start with --, as in --%s%s", arg, name, seeHelp))
+		}
+	}
+	return nil
+}
+
+func isSwitch(fl *flag.Flag) bool {
+	b, ok := fl.Value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+
+// flagError turns an error of the flag package, which names flags with one
+// dash, into a gomagi diagnostic.
+func flagError(err error) error {
+	if errors.Is(err, flag.ErrHelp) {
+		return err
+	}
+	text := err.Error()
+	if name, ok := strings.CutPrefix(text, "flag provided but not defined: -"); ok {
+		// singleDash already rejected the one-dash spelling.
+		return usageError("unknown flag --" + name + seeHelp)
+	}
+	if name, ok := strings.CutPrefix(text, "flag needs an argument: -"); ok {
+		return usageError("--" + name + " needs a value" + seeHelp)
+	}
+	// invalid value "x" for flag -name: ..., or invalid boolean value "x" for -name: ...
+	if _, after, ok := strings.Cut(text, " for "); ok {
+		name, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimPrefix(after, "flag "), "-"), ":")
+		return usageError("--" + name + " has an invalid value" + seeHelp)
+	}
+	return usageError(text + seeHelp)
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	f := newRunFlags(stderr)
-	if err := f.fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return exitAfter(f.usageErr, ExitOK)
-		}
-		return ExitUsage
+	f, err := parseRun(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return exitAfter(printTo(stdout, usage), ExitOK)
+	}
+	if err != nil {
+		return diagnose(stderr, ExitUsage, err.Error())
 	}
 	if f.confirm != "suite" && f.confirm != "covering" {
 		return diagnose(stderr, ExitUsage, fmt.Sprintf("--confirm must be suite or covering, not %q", f.confirm))
@@ -144,7 +232,7 @@ var operators = map[string]mutant.Operators{"default": mutant.DefaultOperators, 
 // options turns the parsed flags into engine options for the current
 // directory, reading the git diff when --diff names a revision.
 func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Options, error) {
-	patterns := f.fs.Args()
+	patterns := f.patterns
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
 	}

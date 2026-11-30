@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -20,13 +21,20 @@ func TestRunCommands(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{"no command prints usage", nil, ExitUsage, "", "Usage:\n  gomagi run"},
+		{"no command prints usage", nil, ExitUsage, "", "Usage: gomagi run [flags] [packages]"},
 		{"version", []string{"version"}, ExitOK, "gomagi devel\n", ""},
-		{"help lists the run flags", []string{"help"}, ExitOK, "-threshold-efficacy", ""},
-		{"an unknown command", []string{"mutate"}, ExitUsage, "", "gomagi: unknown command \"mutate\"; run gomagi help\n"},
-		{"an unknown flag", []string{"run", "--nope"}, ExitUsage, "", "flag provided but not defined: -nope"},
-		{"run --help", []string{"run", "--help"}, ExitOK, "", "-confirm"},
+		{"--version", []string{"--version"}, ExitOK, "gomagi devel\n", ""},
+		{"help lists the run flags", []string{"help"}, ExitOK, "  --threshold-efficacy P", ""},
+		{"--help", []string{"--help"}, ExitOK, "  --workers N", ""},
+		{"an unknown command", []string{"mutate"}, ExitUsage, "", "gomagi: unknown command \"mutate\"; see gomagi --help\n"},
+		{"an unknown flag", []string{"run", "--nope"}, ExitUsage, "", "gomagi: unknown flag --nope; see gomagi --help\n"},
+		{"a single-dash flag", []string{"run", "-workers", "2"}, ExitUsage, "", "gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help\n"},
+		{"a flag without its value", []string{"run", "--workers"}, ExitUsage, "", "gomagi: --workers needs a value; see gomagi --help\n"},
+		{"a flag with an invalid value", []string{"run", "--workers=many"}, ExitUsage, "", "gomagi: --workers has an invalid value; see gomagi --help\n"},
+		{"a value given to a switch", []string{"run", "--matrix=yes"}, ExitUsage, "", "gomagi: --matrix has an invalid value; see gomagi --help\n"},
+		{"run --help", []string{"run", "--help"}, ExitOK, "  --confirm suite|covering", ""},
 		{"an unknown --confirm", []string{"run", "--confirm", "maybe"}, ExitUsage, "", "gomagi: --confirm must be suite or covering, not \"maybe\"\n"},
+		{"a flag after a package", []string{"run", ".", "--confirm=maybe"}, ExitUsage, "", "gomagi: --confirm must be suite or covering, not \"maybe\"\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -35,6 +43,33 @@ func TestRunCommands(t *testing.T) {
 			code := Run(context.Background(), c.args, &stdout, &stderr)
 			if code != c.code || !strings.Contains(stdout.String(), c.stdout) || !strings.Contains(stderr.String(), c.stderr) {
 				t.Errorf("Run(%q) = %d\nstdout %q\nstderr %q\nwant %d, stdout containing %q, stderr containing %q", c.args, code, stdout.String(), stderr.String(), c.code, c.stdout, c.stderr)
+			}
+		})
+	}
+}
+
+func TestParseRunTakesFlagsAnywhere(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		args     []string
+		workers  int
+		patterns []string
+	}{
+		{"flags before the packages", []string{"--workers", "3", "./a", "./b"}, 3, []string{"./a", "./b"}},
+		{"flags between and after the packages", []string{"./a", "--workers=3", "./b"}, 3, []string{"./a", "./b"}},
+		{"-- ends the flags", []string{"--workers", "3", "--", "--workers"}, 3, []string{"--workers"}},
+		{"no packages", []string{"--workers", "3"}, 3, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f, err := parseRun(c.args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if f.workers != c.workers || !reflect.DeepEqual(f.patterns, c.patterns) {
+				t.Errorf("parseRun(%q) = workers %d, packages %q; want %d, %q", c.args, f.workers, f.patterns, c.workers, c.patterns)
 			}
 		})
 	}

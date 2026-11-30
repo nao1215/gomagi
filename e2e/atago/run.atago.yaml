@@ -207,13 +207,57 @@ scenarios:
           exit_code: 2
           stderr:
             equals: |
-              gomagi: unknown command "mutate"; run gomagi help
+              gomagi: unknown command "mutate"; see gomagi --help
 
-  - name: version prints the version
+  - name: --version prints the version
     steps:
       - run:
-          command: ${env:GOMAGI} version
+          command: ${env:GOMAGI} --version
       - assert:
           exit_code: 0
           stdout:
             matches: "^gomagi \\S+\\n$"
+
+  - name: --help lists the flags with two dashes
+    steps:
+      - run:
+          command: ${env:GOMAGI} --help
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "Usage: gomagi run [flags] [packages]"
+              - "  --confirm suite|covering"
+              - "  --memory-limit MIB"
+
+  - name: a flag after the packages is read as a flag
+    steps:
+      - run:
+          command: ${env:GOMAGI} run . --operators some
+      - assert:
+          exit_code: 2
+          stderr:
+            equals: |
+              gomagi: --operators must be default or all, not "some"
+
+  - name: a flag written with one dash is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run -workers 2 .
+      - assert:
+          exit_code: 2
+          stdout:
+            empty: true
+          stderr:
+            equals: |
+              gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help
+
+  - name: a flag without its value is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --workers
+      - assert:
+          exit_code: 2
+          stderr:
+            equals: |
+              gomagi: --workers needs a value; see gomagi --help
