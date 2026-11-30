@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -73,5 +74,34 @@ func TestExecuteReportsABinaryThatCannotStart(t *testing.T) {
 	_, err := Execute(context.Background(), Run{Bin: filepath.Join(t.TempDir(), "missing"), Dir: t.TempDir(), Timeout: time.Second, TempRoot: t.TempDir()})
 	if err == nil {
 		t.Error("Execute of a missing binary succeeded")
+	}
+}
+
+func TestLocalDepsListsTheModuleDirectoriesATestBuilds(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "mixed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/good"}, "example.com/mixed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dir, "good")}; !slices.Equal(got, want) {
+		t.Errorf("LocalDeps = %v, want %v", got, want)
+	}
+	if _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/none", Tags: "x"}, "example.com/mixed"); err == nil {
+		t.Error("LocalDeps of a missing package returned no error")
+	}
+}
+
+func TestEnvNamesTheToolchain(t *testing.T) {
+	t.Parallel()
+	got, err := Env(context.Background(), t.TempDir())
+	if err != nil || !strings.HasPrefix(got, "go1.") {
+		t.Errorf("Env = %q, %v; want the go version first", got, err)
+	}
+	if _, err := Env(context.Background(), filepath.Join(t.TempDir(), "missing")); err == nil {
+		t.Error("Env in a missing directory returned no error")
 	}
 }

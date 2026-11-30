@@ -65,4 +65,4 @@ jobs:
         shell: bash
         run: |
           go build -trimpath -o "gomagi$(go env GOEXE)" ./cmd/gomagi
-          GOMAGI="$PWD/gomagi$(go env GOEXE)" atago run --ci e2e/atago
+          GOCACHE="$(go env GOCACHE)" GOMAGI="$PWD/gomagi$(go env GOEXE)" atago run --ci e2e/atago

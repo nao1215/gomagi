@@ -141,17 +141,24 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 	return os.Chtimes(path, e.mod, e.mod)
 }
 
-// walk calls fn for every file and directory under root that belongs to
-// the package, by slash-separated relative path.
+// walk calls fn for every file and directory under the guarded root that
+// belongs to the package, by slash-separated relative path.
 func (g *guard) walk(fn func(rel string, d fs.DirEntry) error) error {
-	return filepath.WalkDir(g.root, func(path string, d fs.DirEntry, err error) error {
+	return walkPackage(g.root, fn)
+}
+
+// walkPackage calls fn for every file and directory under root that belongs
+// to the package in root, by slash-separated relative path: the package's
+// files and its subdirectories that hold no other package, such as testdata.
+func walkPackage(root string, fn func(rel string, d fs.DirEntry) error) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if path == g.root {
+		if path == root {
 			return nil
 		}
-		rel, err := filepath.Rel(g.root, path)
+		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
 		}

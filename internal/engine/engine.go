@@ -113,6 +113,10 @@ type Options struct {
 	// Verify is how many switched mutants per package are compiled again on
 	// their own to check that the shared binary gave the same outcome.
 	Verify int
+	// CacheDir, when set, holds the results of packages by a hash of
+	// everything that can change them; a package whose hash is stored is
+	// reported from there without building or running anything.
+	CacheDir string
 	// Shard, when Count is set, keeps every Count-th mutant starting at the
 	// Index-th, so Count runs with Index 1 to Count share the work.
 	Shard Shard
@@ -197,6 +201,11 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
 	r := &runner{opts: o, tmp: tmp}
+	if o.CacheDir != "" {
+		if r.self, err = selfHash(); err != nil {
+			return nil, fmt.Errorf("identify gomagi for its cache: %w", err)
+		}
+	}
 	results := make([]Package, 0, len(pkgs))
 	var failures []error
 	for i := range pkgs {
@@ -221,6 +230,8 @@ type runner struct {
 	tmp  string
 	// seen counts the mutants passed to the shard so far, across packages.
 	seen int
+	// self identifies the gomagi executable in cache keys.
+	self string
 	// mu serializes the calls to the observer; mutants finish on several
 	// workers at once.
 	mu sync.Mutex
@@ -279,6 +290,49 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 		r.started(Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
 	}
+	key, cached, ok := r.fromCache(ctx, p, u.sites)
+	if ok {
+		r.replay(u, cached)
+		return cached, nil
+	}
+	res, err := r.run(ctx, p, u, res, index)
+	if key != "" && err == nil {
+		if err := r.storeCached(key, res); err != nil {
+			r.note("%s: could not store the result in the cache: %v", p.ImportPath, err)
+		}
+	}
+	return res, err
+}
+
+// fromCache returns the key of p's result when the cache is on, and the
+// result itself when it is stored.
+func (r *runner) fromCache(ctx context.Context, p *load.Package, sites []mutant.Site) (string, Package, bool) {
+	if r.opts.CacheDir == "" {
+		return "", Package{}, false
+	}
+	key, err := r.cacheKey(ctx, p, sites)
+	if err != nil {
+		r.note("%s: running without the cache: %v", p.ImportPath, err)
+		return "", Package{}, false
+	}
+	cached, ok := r.loadCached(key)
+	if ok {
+		r.note("%s: %d mutants from the cache", p.ImportPath, len(cached.Mutants))
+	}
+	return key, cached, ok
+}
+
+// replay sends a result read from the cache to the observer as if it had
+// just run.
+func (r *runner) replay(u *unit, res Package) {
+	r.started(Start{ImportPath: res.ImportPath, Module: res.Module, Mutants: len(res.Mutants), Tests: res.Tests, Build: res.Build, Coverage: res.Coverage})
+	for _, m := range res.Mutants {
+		r.finished(u, m)
+	}
+}
+
+// run builds, measures and mutates one package.
+func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package, index int) (Package, error) {
 	u.work = filepath.Join(r.tmp, "p"+strconv.Itoa(index))
 	if err := os.MkdirAll(u.work, 0o750); err != nil {
 		return res, fmt.Errorf("create work directory: %w", err)

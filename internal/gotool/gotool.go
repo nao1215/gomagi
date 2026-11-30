@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -339,3 +340,45 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
+
+// LocalDeps returns the directories of the packages of module modulePath
+// that the tests of importPath build, the package's own included, so a
+// change in any of them can be noticed.
+func LocalDeps(ctx context.Context, o BuildOptions, modulePath string) ([]string, error) {
+	args := []string{"list", "-deps", "-test", "-buildvcs=false", "-f", `{{if .Module}}{{.Module.Path}}{{"\t"}}{{.Dir}}{{end}}`}
+	if o.Tags != "" {
+		args = append(args, "-tags", o.Tags)
+	}
+	args = append(args, o.ImportPath)
+	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
+	cmd.Dir = o.ModuleDir
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list -deps %s: %w: %s", o.ImportPath, err, strings.TrimSpace(stderr.String()))
+	}
+	seen := map[string]bool{}
+	var dirs []string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		module, dir, ok := strings.Cut(line, "\t")
+		if ok && module == modulePath && dir != "" && !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs)
+	return dirs, nil
+}
+
+// Env returns the go command's settings that change what a build produces:
+// the Go version, the target platform, experiments, flags and cgo.
+func Env(ctx context.Context, dir string) (string, error) {
+	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION", "GOOS", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("go env: %w", err)
+	}
+	return string(out), nil
+}

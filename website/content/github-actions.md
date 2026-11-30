@@ -57,6 +57,21 @@ jobs:
       - run: gomagi run --shard ${{ matrix.shard }}/4 --output gomagi-${{ matrix.shard }}.json ./...
 ```
 
+## Reusing results between runs
+
+`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, the files of the module's packages its tests build, go.mod, go.sum, the go settings, the mutants selected, the flags that change outcomes and the gomagi binary itself. It is off by default. Keep the directory between workflow runs with actions/cache:
+
+```yaml
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/gomagi
+          key: gomagi-${{ github.sha }}
+          restore-keys: gomagi-
+      - run: gomagi run --cache ./...
+```
+
+A test that reads something outside the module, such as a file in another directory, a network service or an environment variable, can change its outcome without changing the key; leave the cache off for such packages.
+
 ## setup-gomagi inputs
 
 | Input | Default | Meaning |

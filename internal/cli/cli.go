@@ -54,6 +54,8 @@ tests whose coverage reaches it.
   --shard K/N               run only the K-th of N equal parts of the mutants, for N parallel CI jobs
   --verify N                per package, compile N switched mutants on their own and fail when an
                             outcome differs
+  --cache                   reuse the result of a package whose code, tests, go.mod and flags have
+                            not changed since a run with --cache, kept in the user cache directory
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
@@ -91,6 +93,7 @@ type runFlags struct {
 	diff         string
 	matrix       bool
 	shard        string
+	cache        bool
 	patterns     []string
 }
 
@@ -118,6 +121,7 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.IntVar(&f.verify, "verify", 0, "")
 	fs.Uint64Var(&f.memory, "memory-limit", 4096, "")
 	fs.StringVar(&f.shard, "shard", "", "")
+	fs.BoolVar(&f.cache, "cache", false, "")
 	if err := singleDash(fs, args); err != nil {
 		return nil, err
 	}
@@ -261,6 +265,13 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 			return engine.Options{}, err
 		}
 		opts.Include = changed.Contains
+	}
+	if f.cache {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			return engine.Options{}, fmt.Errorf("cache directory: %w", err)
+		}
+		opts.CacheDir = filepath.Join(base, "gomagi")
 	}
 	return opts, nil
 }

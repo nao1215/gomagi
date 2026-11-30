@@ -97,9 +97,10 @@ func Sync(root, rel string) (string, error) {
 // for sections kept in a file of their own.
 func Section(root, name string) (string, error) {
 	switch name {
-	case "features":
-		// One table for the README and the website.
-		b, err := os.ReadFile(filepath.Join(root, "bench", "compare", "features.md")) // #nosec G304 -- a file of this repository
+	case "features", "speed":
+		// One table for the README and the website, kept next to the
+		// scripts that measure it.
+		b, err := os.ReadFile(filepath.Join(root, "bench", "compare", name+".md")) // #nosec G304 -- a file of this repository
 		return string(b), err
 	case "flags":
 		flags, err := Flags()

@@ -14,9 +14,10 @@
 | Fails below a mutation score | yes | yes | yes | yes | yes | yes | partial [^missed] | no |
 | Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
 | Undoes files the mutants wrote into the project | yes [^guard] | partial [^copy] | no | partial [^copy] | partial [^copy] | no | partial [^copy] | partial [^copy] |
-| Reuses the results of a previous run | no | no | no | no | yes | yes | yes | yes |
+| Reuses the results of a previous run | yes [^cache] | no | no | no | yes | yes | yes | yes |
 
 [^const]: gomagi builds a mutant of a constant declaration or an array length on its own.
+[^cache]: Per package, with `--cache`; off by default.
 [^guard]: In the package directory and its subdirectories that hold no other package, such as testdata.
 [^pit]: PIT changes the bytecode of each mutant in memory and swaps it in; nothing is recompiled.
 [^loop]: PIT drops mutants of some loops that would likely never end, before running them.

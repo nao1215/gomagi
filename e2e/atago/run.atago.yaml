@@ -1,7 +1,8 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/v0.29.1/schema/atago.schema.json
 # Black-box behavior of gomagi run on the calc fixture module (testdata/calc):
 # the summary, the JSON report, thresholds, verification and flag errors.
-# make e2e builds gomagi and passes its path in GOMAGI.
+# make e2e builds gomagi and passes its path in GOMAGI, and passes GOCACHE so
+# a scenario that moves the user cache directory keeps the build cache.
 version: "1"
 
 suite:
@@ -277,3 +278,36 @@ scenarios:
               - "<title>gomagi report</title>"
               - "<summary><code>calc.go</code>: 2 lived of 27</summary>"
               - '<td class="lived">LIVED</td>'
+
+  - name: --cache reuses the result of a package that did not change
+    steps:
+      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --cache .
+          cwd: ops
+          env: &cachehome {XDG_CACHE_HOME: "${workdir}/cache", HOME: "${workdir}", LocalAppData: "${workdir}/cache"}
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            not_contains: from the cache
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --cache .
+          cwd: ops
+          env: *cachehome
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            matches: 'example\.com/ops: \d+ mutants from the cache'
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: ops
+          env: *cachehome
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            not_contains: from the cache
