@@ -1,6 +1,6 @@
 module github.com/nao1215/gomagi
 
-go 1.26.0
+go 1.26.9
 
 require (
 	golang.org/x/tools v0.53.0

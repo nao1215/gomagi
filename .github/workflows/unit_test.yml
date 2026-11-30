@@ -19,7 +19,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         # The minimum in go.mod and the newest stable release.
-        go: ["1.26.0", "stable"]
+        go: ["1.26.9", "stable"]
       fail-fast: false
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
