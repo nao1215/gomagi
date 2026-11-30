@@ -11,6 +11,10 @@
 [![tested with atago](https://img.shields.io/badge/tested%20with-atago-7c3aed?logo=data:image/svg%2Bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCI%2BPHBhdGggZmlsbD0iI2ZmZiIgZD0iTTMuNiA0LjIgMTEuOSAxMmwtOC4zIDcuOC0xLjktMi4yTDcuOSAxMiAxLjcgNi40eiIvPjxyZWN0IGZpbGw9IiNmZmYiIHg9IjEyLjYiIHk9IjE3LjIiIHdpZHRoPSI5LjciIGhlaWdodD0iMi44IiByeD0iMS40Ii8%2BPC9zdmc%2B&logoColor=white)](https://github.com/nao1215/atago)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nao1215/gomagi/badge)](https://scorecard.dev/viewer/?uri=github.com/nao1215/gomagi)
 
+<p align="center">
+  <img src="doc/images/logo-small.png" alt="Go gopher holding goma-gi sticks over the gomagi title, with mutants marked killed and lived" width="320">
+</p>
+
 gomagi runs mutation testing on Go packages: it changes one operator at a time (`<` to `<=`, `+` to `-`) and reports the changes your tests do not notice. It is built to be fast enough to run on every pull request.
 
 | sqly `./shell`, 4 workers | Mutants run | Wall time | User CPU time |
@@ -112,3 +116,7 @@ These are the kinds and names of gremlins, which enables the first five by defau
 ## License
 
 [MIT](./LICENSE)
+
+The [Go gopher](https://go.dev/blog/gopher) was designed by [Renee French](https://reneefrench.blogspot.com/) and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Artwork details and license terms are in [image attribution](doc/images/ATTRIBUTION.md).
