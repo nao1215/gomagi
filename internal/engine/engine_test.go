@@ -120,6 +120,36 @@ func TestRunKeepsTheTestsAnOrderDependentTestNeedsInTheSuiteRun(t *testing.T) {
 	}
 }
 
+// TestRunCountsTheIterationsOfALoopHeader: the condition and the post
+// statement of a for loop lie in the block that starts the loop, which runs
+// once per call, so a loop of millions of iterations used to stop itself as
+// endless with a mutant that only adds one.
+func TestRunCountsTheIterationsOfALoopHeader(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "longloop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{
+		"9:16 CONDITIONALS_BOUNDARY": Lived,
+		"9:16 CONDITIONALS_NEGATION": Killed,
+		"9:22 INCREMENT_DECREMENT":   TimedOut,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %s, want %s (all: %v)", k, got[k], w, got)
+		}
+	}
+}
+
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))

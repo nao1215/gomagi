@@ -657,6 +657,11 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		site := &u.sites[s]
 		runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
 		u.runs[s] += runs
+		if site.BodyLine > 0 {
+			// A loop header also runs once per iteration of the body.
+			body := coverage.Pos{Line: site.BodyLine, Column: site.BodyColumn}
+			u.runs[s] += lines.Runs(site.File, body, body)
+		}
 		if site.Constant || runs > 0 {
 			u.covering[s] = append(u.covering[s], i)
 		}

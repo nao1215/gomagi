@@ -1,6 +1,7 @@
 package mutant
 
 import (
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
@@ -166,6 +167,23 @@ func TestAnchor(t *testing.T) {
 	for _, s := range find(t, src) {
 		if line, ok := want[s.Line]; ok && s.AnchorLine != line {
 			t.Errorf("site on line %d anchors at line %d, want %d", s.Line, s.AnchorLine, line)
+		}
+	}
+}
+
+func TestLoopBody(t *testing.T) {
+	t.Parallel()
+	// Line 4 holds the condition and the post statement of a for loop, line
+	// 5 a site in its body, line 7 a site outside any loop header.
+	src := "package p\n\nfunc f(v int) int {\n\tfor i := 0; i < v; i++ {\n\t\tv = v + 1\n\t}\n\treturn v - 1\n}\n"
+	want := map[string][2]int{"4 <": {4, 26}, "4 ++": {4, 26}, "5 +": {0, 0}, "7 -": {0, 0}}
+	got := map[string][2]int{}
+	for _, s := range find(t, src) {
+		got[fmt.Sprintf("%d %s", s.Line, s.Op)] = [2]int{s.BodyLine, s.BodyColumn}
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("site %s: body at %v, want %v (all: %v)", k, got[k], w, got)
 		}
 	}
 }

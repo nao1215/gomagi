@@ -120,6 +120,13 @@ type Site struct {
 	// the statement that holds it does not.
 	AnchorLine   int
 	AnchorColumn int
+	// BodyLine and BodyColumn locate the position just past the opening
+	// brace of the loop body, which only the body's block holds, when
+	// the site is in the condition or the post statement of a for loop, and
+	// are zero otherwise. Those run once per iteration, as the body does,
+	// while the statement at the anchor runs once per entry to the loop.
+	BodyLine   int
+	BodyColumn int
 	// Start and End are byte offsets of the rewritten expression or
 	// statement; OpOffset is the byte offset of the operator token.
 	Start    int
@@ -157,6 +164,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
 				site.AnchorLine, site.AnchorColumn = f.anchor(n, stack)
+				site.BodyLine, site.BodyColumn = f.loopBody(n, stack)
 				site.Func = f.enclosingFunc(stack)
 				sites = append(sites, site)
 			}
@@ -535,6 +543,25 @@ func (f *finder) anchor(n ast.Node, stack []ast.Node) (int, int) {
 	}
 	p := f.fset.Position(n.Pos())
 	return p.Line, p.Column
+}
+
+// loopBody returns the position just past the opening brace of the for
+// loop whose condition or post statement holds n, or zeros. The block before
+// the loop ends at the brace, and the body's block starts there.
+func (f *finder) loopBody(n ast.Node, stack []ast.Node) (int, int) {
+	path := append(slices.Clip(stack), n)
+	for i := len(path) - 2; i >= 0; i-- {
+		loop, ok := path[i].(*ast.ForStmt)
+		if !ok {
+			continue
+		}
+		if child := path[i+1]; child == loop.Cond || child == loop.Post {
+			p := f.fset.Position(loop.Body.Lbrace + 1)
+			return p.Line, p.Column
+		}
+		return 0, 0
+	}
+	return 0, 0
 }
 
 // enclosingFunc returns the byte offsets of the top-level function
