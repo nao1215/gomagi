@@ -32,7 +32,7 @@ func TestCopy(t *testing.T) {
 	if err := Copy(src, dst); err != nil {
 		t.Fatal(err)
 	}
-	if b, err := os.ReadFile(filepath.Join(dst, "pkg", "testdata", "in.txt")); err != nil || string(b) != "fixture" {
+	if b, err := os.ReadFile(filepath.Join(dst, "pkg", "testdata", "in.txt")); err != nil || string(b) != "fixture" { //nolint:gosec // a file of the copy this test made.
 		t.Errorf("copied file = %q, %v", b, err)
 	}
 	if _, err := os.Stat(filepath.Join(dst, ".git")); !os.IsNotExist(err) {
