@@ -402,8 +402,6 @@ func (f *finder) branch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
 	return s, true
 }
 
-// insideLoop reports whether the innermost function around the end of stack
-// has a for statement around it.
 // endsFunction reports whether the loop a continue in stack belongs to is
 // a for without condition and without a break of its own, in a function
 // with results. Such a loop ends the function, which needs no return after
@@ -462,6 +460,8 @@ func hasResults(stack []ast.Node) bool {
 	return false
 }
 
+// insideLoop reports whether the innermost function around the end of stack
+// has a for statement around it.
 func insideLoop(stack []ast.Node) bool {
 	for _, n := range slices.Backward(stack) {
 		switch n.(type) {

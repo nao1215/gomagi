@@ -120,8 +120,9 @@ type Options struct {
 	// Shard, when Count is set, keeps every Count-th mutant starting at the
 	// Index-th, so Count runs with Index 1 to Count share the work.
 	Shard Shard
-	// MemoryLimit caps the address space of each test process in bytes on
-	// Linux; 0 means no cap.
+	// MemoryLimit stops a test process that holds more than this many bytes,
+	// 0 for no limit. On Linux the resident memory of the process is polled;
+	// elsewhere only the Go heap is checked, from inside the test binary.
 	MemoryLimit uint64
 }
 

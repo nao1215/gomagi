@@ -115,3 +115,11 @@ func TestOverlayEnvKeepsGOFLAGSAndQuotesASpace(t *testing.T) {
 		t.Errorf("OverlayEnv = %q, want %q", got, want)
 	}
 }
+
+func TestTestNamesKeepsOnlyNames(t *testing.T) {
+	t.Parallel()
+	out := []byte("TestA\nExampleB\nFuzzC\nBenchmarkD\nsetting up the database\nTestÉté\nok  \texample.com/p\t0.001s\n\n")
+	if got, want := testNames(out), []string{"TestA", "ExampleB", "FuzzC", "TestÉté"}; !slices.Equal(got, want) {
+		t.Errorf("testNames = %q, want %q", got, want)
+	}
+}

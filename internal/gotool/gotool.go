@@ -139,15 +139,22 @@ func ListTests(ctx context.Context, bin, dir string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list tests of %s: %w", bin, err)
 	}
+	return testNames(out), nil
+}
+
+// testNameRE matches a test, example or fuzz target name; a line TestMain
+// printed does not match.
+var testNameRE = regexp.MustCompile(`^(Test|Example|Fuzz)[\p{L}\p{N}_]*$`)
+
+// testNames returns the names -test.list printed, benchmarks left out.
+func testNames(out []byte) []string {
 	var names []string
 	for line := range strings.SplitSeq(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "Benchmark") || strings.HasPrefix(line, "ok ") {
-			continue
+		if line = strings.TrimSpace(line); testNameRE.MatchString(line) {
+			names = append(names, line)
 		}
-		names = append(names, line)
 	}
-	return names, nil
+	return names
 }
 
 // Run is one execution of a test binary.
