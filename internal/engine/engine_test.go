@@ -412,3 +412,14 @@ func TestBatches(t *testing.T) {
 		})
 	}
 }
+
+func TestLimitGivesAFreshBinaryMoreTimeToStart(t *testing.T) {
+	t.Parallel()
+	u := &unit{bin: "shared"}
+	if got, want := u.limit("shared", time.Second), 10*time.Second+slack; got != want {
+		t.Errorf("limit(shared) = %s, want %s", got, want)
+	}
+	if got, want := u.limit("single", time.Second), 10*time.Second+freshSlack; got != want {
+		t.Errorf("limit(single) = %s, want %s", got, want)
+	}
+}

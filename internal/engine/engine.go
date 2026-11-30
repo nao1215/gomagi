@@ -173,8 +173,13 @@ const startTimeout = 10 * time.Minute
 const timeoutFactor = 10
 
 // slack is added to every computed time limit, so process start-up and a
-// busy machine are not mistaken for an endless loop.
-const slack = 2 * time.Second
+// busy machine are not mistaken for an endless loop. A binary compiled for
+// one mutant gets freshSlack instead: the first start of a new executable
+// can take seconds, as when Windows scans it.
+const (
+	slack      = 2 * time.Second
+	freshSlack = 10 * time.Second
+)
 
 // maxRewriteAttempts bounds how often a rewritten package is recompiled after
 // moving the sites a compiler error names to the one-at-a-time path.
@@ -848,7 +853,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	for _, g := range groups {
 		selected, budget := u.pattern(g)
 		run, err := gotool.Execute(ctx, gotool.Run{
-			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 			Args: r.selectedArgs(selected),
 		})
 		if err != nil {
@@ -862,7 +867,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 		return res, nil
 	}
 	suite, err := gotool.Execute(ctx, gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: append(u.rest(j.site), "-test.failfast", "-test.count=1"),
 	})
 	if err != nil {
@@ -975,7 +980,12 @@ func hitLimit(runs int64) int64 {
 	return max(runs*hitFactor, minHits)
 }
 
-func (r *runner) limit(d time.Duration) time.Duration {
+// limit is the time a run of bin may take when the same tests took d
+// without a mutant.
+func (u *unit) limit(bin string, d time.Duration) time.Duration {
+	if bin != u.bin {
+		return d*timeoutFactor + freshSlack
+	}
 	return d*timeoutFactor + slack
 }
 
