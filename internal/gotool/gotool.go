@@ -147,6 +147,11 @@ type Run struct {
 	// Memory stops the test process once its resident memory passes this many
 	// bytes, where the platform lets gomagi read it; 0 means no limit.
 	Memory uint64
+	// TempRoot, when set, holds a new directory that the run uses as its
+	// temporary directory and that is removed afterwards, so that tests
+	// writing one fixed name under os.TempDir in several processes at once
+	// do not collide.
+	TempRoot string
 }
 
 // Result is the outcome of a Run.
@@ -178,6 +183,11 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) //nolint:gosec // r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
+	removeTemp, err := privateTemp(cmd, r.TempRoot)
+	if err != nil {
+		return Result{}, fmt.Errorf("create a temporary directory for %s: %w", r.Bin, err)
+	}
+	defer removeTemp()
 	cmd.WaitDelay = time.Second
 	ownGroup(cmd)
 	out := &limitedBuffer{limit: maxOutput}
@@ -200,7 +210,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 			}
 		})
 	}()
-	err := cmd.Wait()
+	err = cmd.Wait()
 	stopWatch()
 	<-watched
 	// A test may leave a child process behind, and a mutant may keep one
@@ -254,6 +264,25 @@ func inherited() []string {
 		env = append(env, kv)
 	}
 	return env
+}
+
+// privateTemp makes a new directory under root the temporary directory of
+// cmd and returns what removes it; with no root it changes nothing.
+func privateTemp(cmd *exec.Cmd, root string) (func(), error) {
+	if root == "" {
+		return func() {}, nil
+	}
+	tmp, err := os.MkdirTemp(root, "")
+	if err != nil {
+		return nil, err
+	}
+	// TMPDIR is os.TempDir on Unix; TMP and TEMP on Windows.
+	cmd.Env = append(cmd.Env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
+	return func() {
+		// Best effort: a test may leave files it made read-only, and the
+		// whole root goes when gomagi ends.
+		os.RemoveAll(tmp) //nolint:errcheck // best effort, as above.
+	}, nil
 }
 
 // reported lists, once each, the top-level tests of the result lines that

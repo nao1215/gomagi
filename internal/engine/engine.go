@@ -386,7 +386,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.tests = tests
-	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit})
+	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 	if err != nil {
 		return err
 	}
@@ -440,7 +440,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *sync.Mutex, alone bool) (bool, error) {
 	profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
 	res, err := gotool.Execute(ctx, gotool.Run{
-		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata},
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata}, TempRoot: r.tmp,
 		Args: []string{"-test.run", "^" + u.tests[i] + "$", "-test.count=1", "-test.v", "-test.coverprofile", profile},
 	})
 	if err != nil {
@@ -665,7 +665,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	for _, g := range groups {
 		selected, budget := u.pattern(g)
 		run, err := gotool.Execute(ctx, gotool.Run{
-			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
+			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 			Args: r.selectedArgs(selected),
 		})
 		if err != nil {
@@ -682,7 +682,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	// The covering tests just passed with this mutant; the rest of the suite
 	// is what can still kill it.
 	suite, err := gotool.Execute(ctx, gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit,
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: []string{"-test.skip", covering, "-test.failfast", "-test.count=1"},
 	})
 	if err != nil {
