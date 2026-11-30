@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -34,6 +35,9 @@ func TestMain(m *testing.M) {
 	}
 	os.Exit(m.Run())
 }
+
+// exe is the suffix of an executable on this platform.
+var exe = map[bool]string{true: ".exe", false: ""}[runtime.GOOS == "windows"]
 
 // expr is a generated Go expression over the int64 variables a0 to a3.
 type expr struct {
@@ -280,7 +284,7 @@ func build(t *rapid.T, src string, sites []mutant.Site) string {
 			t.Fatal(err)
 		}
 	}
-	bin := filepath.Join(dir, "p")
+	bin := filepath.Join(dir, "p"+exe)
 	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", bin, ".") // #nosec G204 -- bin is inside this test's temporary directory.
 	cmd.Dir = dir
 	if out, err := cmd.CombinedOutput(); err != nil {

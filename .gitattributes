@@ -1,0 +1,5 @@
+# Keep line endings as committed on every platform: golden files and the
+# expected outputs of tests compare bytes.
+* text=auto eol=lf
+*.png binary
+*.gif binary
