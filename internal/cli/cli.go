@@ -51,7 +51,7 @@ tests whose coverage reaches it.
                             loop-control, assignment and bitwise kinds
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
   --tags TAG,...            build tags
-  --output FILE             also write a JSON report to FILE
+  --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
   --shard K/N               run only the K-th of N equal parts of the mutants, for N parallel CI jobs
   --verify N                per package, compile N switched mutants on their own and fail when an
@@ -288,7 +288,7 @@ func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, e
 	if f.output == "" {
 		return nil
 	}
-	return writeJSON(f.output, dir, pkgs, elapsed)
+	return writeReport(f.output, dir, pkgs, elapsed)
 }
 
 // diagnose writes "gomagi: msg" to w and returns code. When the message
@@ -311,12 +311,19 @@ func exitAfter(err error, code int) int {
 	return code
 }
 
-func writeJSON(path, root string, pkgs []engine.Package, elapsed time.Duration) error {
+// writeReport writes the JSON report to path, or the HTML report when path
+// ends in .html.
+func writeReport(path, root string, pkgs []engine.Package, elapsed time.Duration) error {
 	file, err := os.Create(filepath.Clean(path))
 	if err != nil {
 		return fmt.Errorf("create report: %w", err)
 	}
-	if err := report.JSON(file, root, pkgs, elapsed); err != nil {
+	if strings.EqualFold(filepath.Ext(path), ".html") {
+		err = report.HTML(file, root, pkgs, elapsed, os.ReadFile)
+	} else {
+		err = report.JSON(file, root, pkgs, elapsed)
+	}
+	if err != nil {
 		return errors.Join(err, file.Close())
 	}
 	if err := file.Close(); err != nil {

@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 - Sites that cannot be switched at run time, such as constant declarations, are compiled one mutant at a time; `--verify N` compiles N switched mutants per package the same way and fails the run when an outcome differs.
 - A memory limit per test process (`--memory-limit`), a time limit of ten times the unmutated duration of the tests a mutant runs, and `--threshold-efficacy` for CI gates.
 - A JSON report (`--output`) that keeps the gremlins field names and adds the killing tests, rebuilt mutants and memory-limit kills.
+- `--output` writes a self-contained HTML page instead of JSON when the file name ends in `.html`: the totals, then each file with the lines that hold mutants, their source and the outcome of each mutant.
 - `--diff REV` mutates only the lines changed since a git revision.
 - `--matrix` runs every covering test of a mutant and reports, per test, how many mutants it kills and how many no other test kills.
 - A package that cannot be mutated, such as one whose tests already fail, is reported after the packages that finished instead of stopping the run.

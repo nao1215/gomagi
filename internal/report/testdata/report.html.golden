@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gomagi report</title>
+<style>
+:root { color-scheme: light dark; --lived: #c92a2a; --killed: #2b8a3e; --muted: #868e96; }
+body { font: 14px/1.5 system-ui, sans-serif; margin: 2rem auto; max-width: 72rem; padding: 0 1rem; }
+code, pre { font: 13px/1.4 ui-monospace, monospace; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .25rem .5rem; vertical-align: top; }
+.totals td { padding-right: 1.5rem; }
+details { border-top: 1px solid var(--muted); padding: .5rem 0; }
+summary { cursor: pointer; }
+pre { margin: 0; white-space: pre-wrap; }
+.killed { color: var(--killed); }
+.lived { color: var(--lived); font-weight: bold; }
+.timed-out, .not-covered, .not-viable { color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>gomagi report</h1>
+<table class="totals">
+<tr><td>Killed 2</td><td class="lived">Lived 1</td><td>Not covered 1</td><td>Timed out 0</td><td>Not viable 0</td></tr>
+<tr><td colspan="2">Test efficacy 66.67%</td><td colspan="2">Mutator coverage 75.00%</td><td>Elapsed 1.5s</td></tr>
+</table>
+
+<details open>
+<summary><code>calc/calc.go</code>: 1 lived of 4</summary>
+<table>
+
+<tr><td><code>3</code></td><td colspan="3"><pre>func Clamp(n int) int { if n &lt; 0 { return 0 }; return n }</pre></td></tr>
+<tr><td></td><td><code>7: &lt; -&gt; &lt;=</code></td><td class="lived">LIVED</td><td></td></tr>
+<tr><td></td><td><code>7: &lt; -&gt; &gt;=</code></td><td class="killed">KILLED</td><td>TestClamp</td></tr>
+
+<tr><td><code>9</code></td><td colspan="3"><pre>	return a &#43; b // &lt;script&gt;</pre></td></tr>
+<tr><td></td><td><code>3: &#43; -&gt; -</code></td><td class="not-covered">NOT COVERED</td><td></td></tr>
+
+<tr><td><code>12</code></td><td colspan="3"><pre>	for n &gt; 0 { n-- }</pre></td></tr>
+<tr><td></td><td><code>2: -- -&gt; &#43;&#43;</code></td><td class="killed">KILLED</td><td></td></tr>
+
+</table>
+</details>
+
+</body>
+</html>

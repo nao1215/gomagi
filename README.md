@@ -84,7 +84,7 @@ gomagi run [flags] [packages]
 | `--diff` | | mutate only the lines changed since this git revision, such as `origin/main` |
 | `--operators` | `default` | `default` for the five kinds gremlins enables by default, `all` for every kind in the table below |
 | `--tags` | | comma-separated build tags |
-| `--output` | | also write a JSON report to this file |
+| `--output` | | also write a report to this file: HTML when it ends in `.html`, JSON otherwise |
 | `--threshold-efficacy` | 0 | exit 3 when test efficacy is below this percentage |
 
 Flags take two dashes and may come before, between or after the packages; `--` ends them. Exit codes: 0 success, 1 failure, 2 invalid command line, 3 below `--threshold-efficacy`.
