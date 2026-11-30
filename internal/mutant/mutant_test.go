@@ -317,6 +317,20 @@ func grouping(e ast.Expr) string {
 	return fmt.Sprintf("%T", e)
 }
 
+// returned is the expression the first statement of the first function of
+// file returns.
+func returned(t *rapid.T, file *ast.File) ast.Expr {
+	fn, ok := file.Decls[0].(*ast.FuncDecl)
+	if !ok {
+		t.Fatal("the first declaration is not a function")
+	}
+	ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+	if !ok {
+		t.Fatal("the first statement is not a return")
+	}
+	return ret.Results[0]
+}
+
 // TestApplyKeepsTheGroupingOfEveryMutant parses each mutant Apply writes
 // and checks that it groups as the original with one operator replaced.
 func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
@@ -336,7 +350,7 @@ func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
 		if err != nil {
 			t.Skip("the expression does not type-check")
 		}
-		ret := file.Decls[0].(*ast.FuncDecl).Body.List[0].(*ast.ReturnStmt).Results[0]
+		ret := returned(t, file)
 		for _, s := range Find(fset, []*ast.File{file}, info, pkg) {
 			for _, m := range s.Mutants {
 				if !binary(s.Shape) {
@@ -362,7 +376,7 @@ func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the mutant %s -> %s does not parse: %v\n%s", s.Op, m.To, err, Apply([]byte(src), &s, m))
 				}
-				got := grouping(mutated.Decls[0].(*ast.FuncDecl).Body.List[0].(*ast.ReturnStmt).Results[0])
+				got := grouping(returned(t, mutated))
 				if got != want {
 					t.Fatalf("the mutant %s -> %s groups as %s, want %s\n%s", s.Op, m.To, got, want, Apply([]byte(src), &s, m))
 				}

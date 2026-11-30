@@ -762,9 +762,5 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 
 // binary reports whether sites of shape are binary expressions.
 func binary(shape Shape) bool {
-	switch shape {
-	case ShapeOrdered, ShapeEquality, ShapeArithmetic, ShapeLogical, ShapeBitwise:
-		return true
-	}
-	return false
+	return slices.Contains([]Shape{ShapeOrdered, ShapeEquality, ShapeArithmetic, ShapeLogical, ShapeBitwise}, shape)
 }
