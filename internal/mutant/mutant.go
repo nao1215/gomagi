@@ -737,12 +737,34 @@ var bitwiseAssignSwap = map[token.Token]token.Token{
 	token.SHR_ASSIGN:     token.SHL_ASSIGN,
 }
 
-// Apply returns source with m applied at s: the operator token replaced by
-// the mutant's, as one-at-a-time builds and type checks compile it.
+// Apply returns source with m applied at s, as one-at-a-time builds and
+// type checks compile it: the operator token replaced by the mutant's. A
+// binary expression is written as ((x) op (y)), since the new operator may
+// bind more or less tightly than the old one: a || b && c is a || (b && c),
+// not the (a || b) && c that mutating a && b && c means. No line moves.
 func Apply(source []byte, s *Site, m Mutant) []byte {
 	from := s.Op.String()
-	out := make([]byte, 0, len(source)+2)
-	out = append(out, source[:s.OpOffset]...)
-	out = append(out, m.To.String()...)
-	return append(out, source[s.OpOffset+len(from):]...)
+	opEnd := s.OpOffset + len(from)
+	out := make([]byte, 0, len(source)+8)
+	if !binary(s.Shape) {
+		out = append(out, source[:s.OpOffset]...)
+		out = append(out, m.To.String()...)
+		return append(out, source[opEnd:]...)
+	}
+	out = append(out, source[:s.Start]...)
+	out = append(out, "(("...)
+	out = append(out, source[s.Start:s.OpOffset]...)
+	out = append(out, ")"+m.To.String()+"("...)
+	out = append(out, source[opEnd:s.End]...)
+	out = append(out, "))"...)
+	return append(out, source[s.End:]...)
+}
+
+// binary reports whether sites of shape are binary expressions.
+func binary(shape Shape) bool {
+	switch shape {
+	case ShapeOrdered, ShapeEquality, ShapeArithmetic, ShapeLogical, ShapeBitwise:
+		return true
+	}
+	return false
 }

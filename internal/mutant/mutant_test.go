@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func find(t *testing.T, src string) []Site {
@@ -188,12 +190,183 @@ func TestLoopBody(t *testing.T) {
 	}
 }
 
+// TestApply finds the sites of real source and applies one mutant of each,
+// checking the text and that the mutated operator keeps its operands: a
+// bare token swap turned the inner && of a && b && c into a || b && c,
+// which Go reads as a || (b && c).
 func TestApply(t *testing.T) {
 	t.Parallel()
-	src := []byte("package p\n\nconst n = 4 * 25\n")
-	site := Site{Op: token.MUL, OpOffset: strings.Index(string(src), "*")}
-	got := Apply(src, &site, Mutant{From: token.MUL, To: token.QUO})
-	if want := "package p\n\nconst n = 4 / 25\n"; string(got) != want {
+	cases := []struct {
+		name, expr string
+		op         token.Token
+		nth        int
+		to         token.Token
+		want       string
+	}{
+		{"the inner && of a chain", "a && b && c", token.LAND, 0, token.LOR, "((a )||( b)) && c"},
+		{"the outer || of a chain", "a || b || c", token.LOR, 1, token.LAND, "((a || b )&&( c))"},
+		{"a product under a sum", "x + y*z > 0", token.MUL, 0, token.QUO, "x + ((y)/(z)) > 0"},
+		{"a comparison", "x < y && c", token.LSS, 0, token.LEQ, "((x )<=( y)) && c"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package p\n\nfunc f(a, b, c bool, x, y, z int) bool {\n\treturn " + c.expr + "\n}\n"
+			var site *Site
+			n := 0
+			sites := find(t, src)
+			for i := range sites {
+				if sites[i].Op == c.op {
+					if n == c.nth {
+						site = &sites[i]
+					}
+					n++
+				}
+			}
+			if site == nil {
+				t.Fatalf("no site %d of %s in %s", c.nth, c.op, c.expr)
+			}
+			got := string(Apply([]byte(src), site, Mutant{From: c.op, To: c.to}))
+			if want := strings.Replace(src, c.expr, c.want, 1); got != want {
+				t.Errorf("Apply = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestApplyKeepsAConstantDeclarationValid(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nconst n = 4 * 25\n"
+	sites := find(t, src)
+	if len(sites) != 1 {
+		t.Fatalf("got %d sites, want 1", len(sites))
+	}
+	got := Apply([]byte(src), &sites[0], Mutant{From: token.MUL, To: token.QUO})
+	if want := "package p\n\nconst n = ((4 )/( 25))\n"; string(got) != want {
 		t.Errorf("Apply = %q, want %q", got, want)
 	}
+}
+
+// node is a generated expression: a leaf variable or a binary operation.
+type node struct {
+	op   token.Token
+	leaf string
+	x, y *node
+}
+
+var (
+	intLeaves  = []string{"i", "j", "k"}
+	boolLeaves = []string{"p", "q", "r"}
+	intBinOps  = []token.Token{token.ADD, token.SUB, token.MUL, token.QUO, token.REM, token.AND, token.OR, token.XOR, token.SHL, token.SHR}
+	boolBinOps = []token.Token{token.LAND, token.LOR}
+	cmpBinOps  = []token.Token{token.LSS, token.LEQ, token.GTR, token.GEQ, token.EQL, token.NEQ}
+)
+
+func intNode(depth int) *rapid.Generator[*node] {
+	return rapid.Custom(func(t *rapid.T) *node {
+		if depth == 0 || rapid.IntRange(0, 2).Draw(t, "leaf") == 0 {
+			return &node{leaf: rapid.SampledFrom(intLeaves).Draw(t, "v")}
+		}
+		return &node{op: rapid.SampledFrom(intBinOps).Draw(t, "op"), x: intNode(depth-1).Draw(t, "x"), y: intNode(depth-1).Draw(t, "y")}
+	})
+}
+
+func boolNode(depth int) *rapid.Generator[*node] {
+	return rapid.Custom(func(t *rapid.T) *node {
+		switch {
+		case depth == 0 || rapid.IntRange(0, 3).Draw(t, "kind") == 0:
+			return &node{leaf: rapid.SampledFrom(boolLeaves).Draw(t, "v")}
+		case rapid.Bool().Draw(t, "compare"):
+			return &node{op: rapid.SampledFrom(cmpBinOps).Draw(t, "op"), x: intNode(2).Draw(t, "x"), y: intNode(2).Draw(t, "y")}
+		}
+		return &node{op: rapid.SampledFrom(boolBinOps).Draw(t, "op"), x: boolNode(depth-1).Draw(t, "x"), y: boolNode(depth-1).Draw(t, "y")}
+	})
+}
+
+// minimal writes n with only the parentheses Go's precedence needs, as a
+// person writes it; binary operators group to the left.
+func (n *node) minimal(b *strings.Builder, parent int, right bool) {
+	if n.leaf != "" {
+		b.WriteString(n.leaf)
+		return
+	}
+	prec := n.op.Precedence()
+	paren := prec < parent || (prec == parent && right)
+	if paren {
+		b.WriteString("(")
+	}
+	n.x.minimal(b, prec, false)
+	b.WriteString(" " + n.op.String() + " ")
+	n.y.minimal(b, prec, true)
+	if paren {
+		b.WriteString(")")
+	}
+}
+
+// grouping prints an expression fully parenthesized, so two expressions
+// that print alike group alike.
+func grouping(e ast.Expr) string {
+	switch e := e.(type) {
+	case *ast.ParenExpr:
+		return grouping(e.X)
+	case *ast.BinaryExpr:
+		return "(" + grouping(e.X) + " " + e.Op.String() + " " + grouping(e.Y) + ")"
+	case *ast.Ident:
+		return e.Name
+	}
+	return fmt.Sprintf("%T", e)
+}
+
+// TestApplyKeepsTheGroupingOfEveryMutant parses each mutant Apply writes
+// and checks that it groups as the original with one operator replaced.
+func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
+	t.Parallel()
+	rapid.Check(t, func(t *rapid.T) {
+		root := rapid.OneOf(intNode(3), boolNode(3)).Draw(t, "expr")
+		var b strings.Builder
+		root.minimal(&b, 0, false)
+		src := "package p\n\nfunc f(i, j, k int, p, q, r bool) any {\n\treturn " + b.String() + "\n}\n"
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "p.go", src, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+		pkg, err := (&types.Config{Error: func(error) {}}).Check("p", fset, []*ast.File{file}, info)
+		if err != nil {
+			t.Skip("the expression does not type-check")
+		}
+		ret := file.Decls[0].(*ast.FuncDecl).Body.List[0].(*ast.ReturnStmt).Results[0]
+		for _, s := range Find(fset, []*ast.File{file}, info, pkg) {
+			for _, m := range s.Mutants {
+				if !binary(s.Shape) {
+					continue
+				}
+				// The expected grouping: the original tree with the operator
+				// at s replaced, printed before the tree is restored.
+				var target *ast.BinaryExpr
+				ast.Inspect(ret, func(n ast.Node) bool {
+					if be, ok := n.(*ast.BinaryExpr); ok && fset.Position(be.OpPos).Offset == s.OpOffset {
+						target = be
+					}
+					return true
+				})
+				if target == nil {
+					t.Fatalf("no expression at the site's operator\n%s", src)
+				}
+				op := target.Op
+				target.Op = m.To
+				want := grouping(ret)
+				target.Op = op
+				mutated, err := parser.ParseFile(token.NewFileSet(), "p.go", Apply([]byte(src), &s, m), 0)
+				if err != nil {
+					t.Fatalf("the mutant %s -> %s does not parse: %v\n%s", s.Op, m.To, err, Apply([]byte(src), &s, m))
+				}
+				got := grouping(mutated.Decls[0].(*ast.FuncDecl).Body.List[0].(*ast.ReturnStmt).Results[0])
+				if got != want {
+					t.Fatalf("the mutant %s -> %s groups as %s, want %s\n%s", s.Op, m.To, got, want, Apply([]byte(src), &s, m))
+				}
+			}
+		}
+	})
 }

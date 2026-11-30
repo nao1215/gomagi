@@ -172,6 +172,21 @@ func TestRunHandsTheMutantToAGoBuildInATest(t *testing.T) {
 	}
 }
 
+// TestRunVerifiesChainsOfOperators: a separate build swapped the operator
+// token alone, so the inner && of a && b && c became a || b && c, which
+// groups as a || (b && c), and --verify reported a mismatch the shared
+// binary had right.
+func TestRunVerifiesChainsOfOperators(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "chain"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))
