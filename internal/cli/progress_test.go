@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/nao1215/gomagi/internal/engine"
+)
+
+func TestDots(t *testing.T) {
+	t.Parallel()
+	killed := engine.Mutant{Status: engine.Killed}
+	lived := engine.Mutant{Status: engine.Lived}
+	timedOut := engine.Mutant{Status: engine.TimedOut}
+	cases := []struct {
+		name  string
+		color bool
+		run   func(o *dots)
+		want  string
+	}{
+		{
+			name: "a row per package, named within its module",
+			run: func(o *dots) {
+				o.Started(engine.Start{ImportPath: "example.com/m", Module: "example.com/m"})
+				o.Finished("", killed)
+				o.Finished("", lived)
+				o.Started(engine.Start{ImportPath: "example.com/m/shell", Module: "example.com/m"})
+				o.Finished("", timedOut)
+			},
+			want: ". .L\nshell T\n",
+		},
+		{
+			name: "a long row wraps under the first mark",
+			run: func(o *dots) {
+				o.Started(engine.Start{ImportPath: "example.com/m/ab", Module: "example.com/m"})
+				for range 20 {
+					o.Finished("", killed)
+				}
+			},
+			want: "ab ...........\n   .........\n",
+		},
+		{
+			name: "a note closes the row and the marks go on below it",
+			run: func(o *dots) {
+				o.Started(engine.Start{ImportPath: "example.com/m/p", Module: "example.com/m"})
+				o.Finished("", killed)
+				o.Note("example.com/m/p: verified 1 mutants against separate builds, 0 disagree")
+				o.Finished("", lived)
+			},
+			want: "p .\nexample.com/m/p: verified 1 mutants against separate builds, 0 disagree\n  L\n",
+		},
+		{
+			name:  "color marks lived red and timed out yellow",
+			color: true,
+			run: func(o *dots) {
+				o.Started(engine.Start{ImportPath: "example.com/m", Module: "example.com/m"})
+				o.Finished("", killed)
+				o.Finished("", lived)
+				o.Finished("", timedOut)
+			},
+			want: ". .\x1b[1;31mL\x1b[0m\x1b[33mT\x1b[0m\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var b bytes.Buffer
+			o := &dots{writer: writer{w: &b}, width: 14, color: c.color}
+			c.run(o)
+			if err := o.end(); err != nil {
+				t.Fatal(err)
+			}
+			if b.String() != c.want {
+				t.Errorf("got\n%q\nwant\n%q", b.String(), c.want)
+			}
+		})
+	}
+}
+
+func TestLines(t *testing.T) {
+	t.Parallel()
+	var b bytes.Buffer
+	o := &lines{writer{w: &b}}
+	o.Started(engine.Start{ImportPath: "example.com/calc", Mutants: 27, Rebuilt: 1, Tests: 9, Build: 208 * time.Millisecond, Coverage: 11 * time.Millisecond})
+	o.Finished("example.com/calc", engine.Mutant{Status: engine.Lived})
+	o.Note("example.com/calc: verified 5 mutants against separate builds, 0 disagree")
+	if err := o.end(); err != nil {
+		t.Fatal(err)
+	}
+	want := "example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 208ms, coverage 11ms\n" +
+		"example.com/calc: verified 5 mutants against separate builds, 0 disagree\n"
+	if b.String() != want {
+		t.Errorf("got\n%q\nwant\n%q", b.String(), want)
+	}
+}
+
+func TestProgressKeepsTheFirstWriteError(t *testing.T) {
+	t.Parallel()
+	o := &dots{writer: writer{w: failingWriter{}}, width: 80}
+	o.Started(engine.Start{ImportPath: "example.com/m", Module: "example.com/m"})
+	o.Finished("", engine.Mutant{Status: engine.Killed})
+	if err := o.end(); !errors.Is(err, errClosed) {
+		t.Errorf("end() = %v, want the write error", err)
+	}
+}
+
+func TestNewProgressWritesLinesToAPipe(t *testing.T) {
+	t.Parallel()
+	if _, ok := newProgress(&bytes.Buffer{}).(*lines); !ok {
+		t.Error("a buffer is not a terminal; want lines")
+	}
+}

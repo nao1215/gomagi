@@ -200,13 +200,15 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return diagnose(stderr, ExitUsage, err.Error())
 	}
-	opts, err := f.options(ctx, stderr)
+	progress := newProgress(stderr)
+	opts, err := f.options(ctx, progress)
 	if err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
 	opts.Shard = shard
 	start := time.Now()
 	pkgs, err := engine.Run(ctx, opts)
+	err = errors.Join(err, progress.end())
 	if err != nil && len(pkgs) == 0 {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
@@ -239,7 +241,7 @@ func (f *runFlags) check() (engine.Shard, error) {
 
 // options turns the parsed flags into engine options for the current
 // directory, reading the git diff when --diff names a revision.
-func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Options, error) {
+func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engine.Options, error) {
 	patterns := f.patterns
 	if len(patterns) == 0 {
 		patterns = []string{"./..."}
@@ -250,7 +252,7 @@ func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Opti
 	}
 	opts := engine.Options{
 		Dir: dir, Patterns: patterns, Tags: f.tags,
-		Workers: max(1, f.workers), Progress: progress,
+		Workers: max(1, f.workers), Observer: observer,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, Matrix: f.matrix,
 	}
 	if f.diff != "" {

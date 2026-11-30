@@ -82,7 +82,9 @@ func TestParseRunTakesFlagsAnywhere(t *testing.T) {
 // failingWriter fails every write, like a closed stdout.
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("closed") }
+var errClosed = errors.New("closed")
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errClosed }
 
 func TestRunReportsAFailedWrite(t *testing.T) {
 	t.Parallel()

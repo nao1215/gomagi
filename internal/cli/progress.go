@@ -1,0 +1,139 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/nao1215/gomagi/internal/engine"
+)
+
+// progress is an engine.Observer that writes to a stream and keeps the first
+// write error, which run reports after the results.
+type progress interface {
+	engine.Observer
+	// end finishes the output, such as an open row of dots, and returns the
+	// first write error.
+	end() error
+}
+
+// newProgress returns dots when w is a terminal and lines otherwise, so a
+// CI log keeps one line per event.
+func newProgress(w io.Writer) progress {
+	f, ok := w.(*os.File)
+	if !ok {
+		return &lines{writer{w: w}}
+	}
+	info, err := f.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return &lines{writer{w: w}}
+	}
+	return &dots{writer: writer{w: w}, width: columns(), color: os.Getenv("NO_COLOR") == ""}
+}
+
+// columns is the terminal width from COLUMNS, or 80.
+func columns() int {
+	if n, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && n >= 20 {
+		return n
+	}
+	return 80
+}
+
+// writer keeps the first write error of w.
+type writer struct {
+	w   io.Writer
+	err error
+}
+
+func (o *writer) print(s string) {
+	if o.err != nil {
+		return
+	}
+	if _, err := io.WriteString(o.w, s); err != nil {
+		o.err = fmt.Errorf("write progress: %w", err)
+	}
+}
+
+// lines writes one line per package and per note.
+type lines struct{ writer }
+
+func (o *lines) Note(line string) { o.print(line + "\n") }
+
+func (o *lines) Started(s engine.Start) {
+	o.print(fmt.Sprintf("%s: %d mutants (%d rebuilt one at a time), %d tests, build %s, coverage %s\n",
+		s.ImportPath, s.Mutants, s.Rebuilt, s.Tests, s.Build.Round(time.Millisecond), s.Coverage.Round(time.Millisecond)))
+}
+
+func (o *lines) Finished(string, engine.Mutant) {}
+
+func (o *lines) end() error { return o.err }
+
+// dots writes a row per package: its path within the module, then one
+// character per mutant as it finishes, wrapped at the terminal width.
+type dots struct {
+	writer
+	width int
+	color bool
+	// indent is the width of the package column of the open row; col is the
+	// column the next character goes to, 0 when no row is open.
+	indent, col int
+}
+
+// mark is the character for each outcome of a mutant that ran: a dot for a
+// killed one, so the mutants to look at stand out.
+var mark = map[engine.Status]string{
+	engine.Killed: ".", engine.Lived: "L", engine.TimedOut: "T", engine.NotViable: "x", engine.NotCovered: "-",
+}
+
+// paint colors a lived mutant red and a timed-out one yellow.
+var paint = map[engine.Status]string{engine.Lived: "\x1b[1;31m", engine.TimedOut: "\x1b[33m"}
+
+func (o *dots) Note(line string) {
+	o.close()
+	o.print(line + "\n")
+}
+
+func (o *dots) Started(s engine.Start) {
+	o.close()
+	name := strings.TrimPrefix(strings.TrimPrefix(s.ImportPath, s.Module), "/")
+	if name == "" {
+		name = "."
+	}
+	o.print(name + " ")
+	o.indent = len(name) + 1
+	o.col = o.indent
+}
+
+func (o *dots) Finished(_ string, m engine.Mutant) {
+	if o.col == 0 {
+		// A note closed the row; the package's mutants go on below it.
+		o.print(strings.Repeat(" ", o.indent))
+		o.col = o.indent
+	}
+	if o.col >= o.width {
+		o.print("\n" + strings.Repeat(" ", o.indent))
+		o.col = o.indent
+	}
+	c := mark[m.Status]
+	if p, ok := paint[m.Status]; ok && o.color {
+		c = p + c + "\x1b[0m"
+	}
+	o.print(c)
+	o.col++
+}
+
+// close ends the open row.
+func (o *dots) close() {
+	if o.col > 0 {
+		o.print("\n")
+		o.col = 0
+	}
+}
+
+func (o *dots) end() error {
+	o.close()
+	return o.err
+}

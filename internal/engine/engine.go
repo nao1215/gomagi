@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -49,6 +48,38 @@ const (
 	NotViable Status = "NOT VIABLE"
 )
 
+// Observer receives the progress of Run. Run makes one call at a time, even
+// while several mutants run at once.
+type Observer interface {
+	// Note is one line about a package, such as a test that fails alone.
+	Note(line string)
+	// Started reports that the mutants of a package start to run.
+	Started(s Start)
+	// Finished reports a mutant that ran, in the order the runs end. A
+	// mutant that is not covered or does not compile is not run and only
+	// appears in the result.
+	Finished(importPath string, m Mutant)
+}
+
+// Start describes a package whose mutants start to run.
+type Start struct {
+	ImportPath string
+	// Module is the path of the module that holds the package.
+	Module string
+	// Mutants counts the mutants of the package, Rebuilt those compiled one
+	// at a time; Tests counts its top-level tests.
+	Mutants, Rebuilt, Tests int
+	// Build and Coverage are the times the package took to compile and to
+	// have each test's coverage measured.
+	Build, Coverage time.Duration
+}
+
+type discard struct{}
+
+func (discard) Note(string)             {}
+func (discard) Started(Start)           {}
+func (discard) Finished(string, Mutant) {}
+
 // Shard selects one of Count equal parts of the mutants, numbered from 1.
 // The parts follow the import paths and source order of the mutants, so
 // runs over the same code select the same mutants.
@@ -69,8 +100,8 @@ type Options struct {
 	Workers int
 	// Include, when set, keeps only the sites it accepts by file and line.
 	Include func(file string, line int) bool
-	// Progress receives one line per phase; nil discards it.
-	Progress io.Writer
+	// Observer receives the progress; nil discards it.
+	Observer Observer
 	// SkipSuite reports a mutant that the covering tests let live as lived
 	// without running the whole suite. It is faster and can miss a kill by a
 	// test whose coverage was not recorded, such as a child process.
@@ -151,8 +182,8 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Workers < 1 {
 		o.Workers = 1
 	}
-	if o.Progress == nil {
-		o.Progress = io.Discard
+	if o.Observer == nil {
+		o.Observer = discard{}
 	}
 	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags)
 	if err != nil {
@@ -181,7 +212,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 			results = append(results, res)
 		}
 	}
-	return results, errors.Join(append(failures, r.sayErr)...)
+	return results, errors.Join(failures...)
 }
 
 type runner struct {
@@ -189,22 +220,30 @@ type runner struct {
 	tmp  string
 	// seen counts the mutants passed to the shard so far, across packages.
 	seen int
-	// sayMu guards sayErr; progress lines come from several workers.
-	sayMu  sync.Mutex
-	sayErr error
+	// mu serializes the calls to the observer; mutants finish on several
+	// workers at once.
+	mu sync.Mutex
 }
 
-// say writes one progress line and keeps the first write error, which Run
-// returns after the results.
-func (r *runner) say(format string, args ...any) {
-	r.sayMu.Lock()
-	defer r.sayMu.Unlock()
-	if r.sayErr != nil {
-		return
-	}
-	if _, err := fmt.Fprintf(r.opts.Progress, format, args...); err != nil {
-		r.sayErr = fmt.Errorf("write progress: %w", err)
-	}
+// note sends one line about a package to the observer.
+func (r *runner) note(format string, args ...any) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opts.Observer.Note(fmt.Sprintf(format, args...))
+}
+
+// started tells the observer that a package's mutants start to run.
+func (r *runner) started(st Start) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opts.Observer.Started(st)
+}
+
+// finished sends a mutant that ran to the observer.
+func (r *runner) finished(u *unit, m Mutant) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.opts.Observer.Finished(u.pkg.ImportPath, m)
 }
 
 // unit is everything known about one package while it is being mutated.
@@ -236,7 +275,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
 	u := &unit{pkg: p, sites: r.shard(r.included(p.Sites)), lines: lineStarts(p.Sources), original: map[string]string{}}
 	if mutant.Count(u.sites) == 0 {
-		r.say("%s: no mutants\n", p.ImportPath)
+		r.note("%s: no mutants", p.ImportPath)
 		return res, nil
 	}
 	u.work = filepath.Join(r.tmp, "p"+strconv.Itoa(index))
@@ -263,7 +302,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	}
 	if _, err := os.Stat(u.coverBin); errors.Is(err, fs.ErrNotExist) {
 		// go test -c writes no binary for a package without test files.
-		r.say("%s: no test files; %d mutants not covered\n", p.ImportPath, mutant.Count(u.sites))
+		r.note("%s: no test files; %d mutants not covered", p.ImportPath, mutant.Count(u.sites))
 		for i := range u.sites {
 			for _, m := range u.sites[i].Mutants {
 				res.Mutants = append(res.Mutants, newResult(&u.sites[i], m, NotCovered))
@@ -286,8 +325,10 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 			rebuilt += len(u.sites[i].Mutants)
 		}
 	}
-	r.say("%s: %d mutants (%d rebuilt one at a time), %d tests, build %s, coverage %s\n",
-		p.ImportPath, mutant.Count(u.sites), rebuilt, len(u.tests), res.Build.Round(time.Millisecond), res.Coverage.Round(time.Millisecond))
+	r.started(Start{
+		ImportPath: p.ImportPath, Module: p.ModulePath, Mutants: mutant.Count(u.sites), Rebuilt: rebuilt,
+		Tests: len(u.tests), Build: res.Build, Coverage: res.Coverage,
+	})
 
 	start = time.Now()
 	mutants, err := r.mutate(ctx, u)
@@ -488,7 +529,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		// A test that only passes after others ran cannot be run alone;
 		// the whole-suite confirmation still uses it.
 		u.excluded[i] = true
-		r.say("%s: %s fails when run alone; it is used only in whole-suite runs\n", u.pkg.ImportPath, u.tests[i])
+		r.note("%s: %s fails when run alone; it is used only in whole-suite runs", u.pkg.ImportPath, u.tests[i])
 		return false, nil
 	}
 	b, err := os.ReadFile(profile) //nolint:gosec // the profile path is inside gomagi's work directory.
@@ -531,7 +572,7 @@ func (r *runner) coverAlone(ctx context.Context, u *unit, tests []int, covdata s
 	}
 	if len(collided) > 0 {
 		u.alone = true
-		r.say("%s: %s failed or skipped beside other test processes and passed alone; its mutants run one at a time\n",
+		r.note("%s: %s failed or skipped beside other test processes and passed alone; its mutants run one at a time",
 			u.pkg.ImportPath, strings.Join(collided, ", "))
 	}
 	return nil
@@ -571,6 +612,9 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 	err := parallel(ctx, r.workers(u), len(jobs), func(w, i int) error {
 		res, err := r.one(ctx, u, w, jobs[i])
 		out[i] = res
+		if err == nil {
+			r.finished(u, res)
+		}
 		return err
 	})
 	if err != nil {
@@ -648,7 +692,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 			})
 		}
 	}
-	r.say("%s: verified %d mutants against separate builds, %d disagree\n", u.pkg.ImportPath, len(picks), len(e.Mismatches))
+	r.note("%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.Mismatches))
 	if len(e.Mismatches) > 0 {
 		return e
 	}

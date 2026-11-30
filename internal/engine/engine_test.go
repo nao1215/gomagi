@@ -62,6 +62,14 @@ func TestRunOnFixture(t *testing.T) {
 	}
 }
 
+// notes records the lines an Observer receives.
+type notes struct{ lines []string }
+
+func (n *notes) Note(line string)        { n.lines = append(n.lines, line) }
+func (n *notes) Started(Start)           {}
+func (n *notes) Finished(string, Mutant) {}
+func (n *notes) String() string          { return strings.Join(n.lines, "\n") }
+
 func place(m Mutant) string {
 	return fmt.Sprintf("%d:%d %s", m.Line, m.Column, m.Kind)
 }
@@ -114,8 +122,8 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var progress strings.Builder
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Progress: &progress})
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,8 +152,8 @@ func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var progress strings.Builder
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Progress: &progress})
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
 		t.Fatal(err)
 	}
