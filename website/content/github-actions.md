@@ -70,7 +70,7 @@ jobs:
       - run: gomagi run --cache ./...
 ```
 
-A test that reads something outside the module, such as a file in another directory, a network service or an environment variable, can change its outcome without changing the key; leave the cache off for such packages.
+A test that reads a file outside its package directory and the packages it builds, such as a testdata directory at the module root, a network service or an environment variable, can change its outcome without changing the key; leave the cache off for such packages.
 
 ## setup-gomagi inputs
 
