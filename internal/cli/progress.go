@@ -63,6 +63,10 @@ type lines struct{ writer }
 func (o *lines) Note(line string) { o.print(line + "\n") }
 
 func (o *lines) Started(s engine.Start) {
+	if s.Mutants == 0 {
+		o.print(s.ImportPath + ": no mutants\n")
+		return
+	}
 	o.print(fmt.Sprintf("%s: %d mutants (%d rebuilt one at a time), %d tests, build %s, coverage %s\n",
 		s.ImportPath, s.Mutants, s.Rebuilt, s.Tests, s.Build.Round(time.Millisecond), s.Coverage.Round(time.Millisecond)))
 }
@@ -97,6 +101,9 @@ func (o *dots) Note(line string) {
 }
 
 func (o *dots) Started(s engine.Start) {
+	if s.Mutants == 0 {
+		return
+	}
 	o.close()
 	name := strings.TrimPrefix(strings.TrimPrefix(s.ImportPath, s.Module), "/")
 	if name == "" {

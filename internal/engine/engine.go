@@ -61,7 +61,8 @@ type Observer interface {
 	Finished(importPath string, m Mutant)
 }
 
-// Start describes a package whose mutants start to run.
+// Start describes a package whose mutants start to run; Mutants is 0 for a
+// package without any.
 type Start struct {
 	ImportPath string
 	// Module is the path of the module that holds the package.
@@ -275,7 +276,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
 	u := &unit{pkg: p, sites: r.shard(r.included(p.Sites)), lines: lineStarts(p.Sources), original: map[string]string{}}
 	if mutant.Count(u.sites) == 0 {
-		r.note("%s: no mutants", p.ImportPath)
+		r.started(Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
 	}
 	u.work = filepath.Join(r.tmp, "p"+strconv.Itoa(index))
