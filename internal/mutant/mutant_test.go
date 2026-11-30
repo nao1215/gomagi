@@ -91,6 +91,7 @@ func TestFindSkips(t *testing.T) {
 		"package p\nfunc f() { switch { default: break } }",
 		"package p\nfunc f() {\nL:\n\tfor {\n\t\tbreak L\n\t}\n}",
 		"package p\nfunc f[T int | float64](v T) T { return v }",
+		"package p\nfunc f(wait func() bool) int {\n\tfor {\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}\n}",
 		"package p\ntype Number interface{ int | uint | ~int8 }",
 	} {
 		if sites := find(t, src); len(sites) != 0 {
@@ -122,6 +123,37 @@ func TestFindIgnoresMarkedCode(t *testing.T) {
 			}
 			if !slices.Equal(lines, c.lines) {
 				t.Errorf("sites on lines %v, want %v", lines, c.lines)
+			}
+		})
+	}
+}
+
+func TestFindKeepsAContinueOnlyWhereABreakCompiles(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		body  string
+		sites int
+	}{
+		{"a loop with a break of its own can take another", "for {\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\tbreak\n\t}\n\treturn 1", 2},
+		// Only the switch's break becomes a continue; the loop's continue stays.
+		{"a break of a nested switch leaves the loop endless", "for {\n\t\tswitch {\n\t\tcase wait():\n\t\t\tbreak\n\t\t}\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}", 1},
+		{"a labeled break may leave the loop", "L:\n\tfor {\n\t\tfor wait() {\n\t\t\tbreak L\n\t\t}\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}\n\treturn 0", 1},
+		{"a range loop is never endless", "for range 3 {\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t}\n\treturn 1", 1},
+		{"an endless loop in a function literal with results", "g := func() int {\n\t\tfor {\n\t\t\tif wait() {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn 1\n\t\t}\n\t}\n\treturn g()", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package p\nfunc wait() bool { return true }\nfunc f() int {\n\t" + c.body + "\n}"
+			n := 0
+			for _, s := range find(t, src) {
+				if s.Shape == ShapeBranch {
+					n++
+				}
+			}
+			if n != c.sites {
+				t.Errorf("%d branch sites, want %d\n%s", n, c.sites, src)
 			}
 		})
 	}

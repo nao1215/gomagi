@@ -103,6 +103,11 @@ type Mutant struct {
 type Site struct {
 	Shape Shape
 	Op    token.Token
+	// Func holds the byte offsets of the top-level function declaration
+	// around the site, or zeros outside one. A compile error that no site
+	// spans, such as a missing return reported at the closing brace,
+	// still points into it.
+	Func [2]int
 	// File is the absolute path of the source file.
 	File string
 	// Line and Column locate the operator, 1-based, in the original file.
@@ -152,6 +157,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
 				site.AnchorLine, site.AnchorColumn = f.anchor(n, stack)
+				site.Func = f.enclosingFunc(stack)
 				sites = append(sites, site)
 			}
 			return true
@@ -376,6 +382,9 @@ func (f *finder) branch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
 	if n.Tok == token.BREAK && !insideLoop(stack) {
 		return Site{}, false
 	}
+	if n.Tok == token.CONTINUE && endsFunction(stack) {
+		return Site{}, false
+	}
 	to := token.BREAK
 	if n.Tok == token.BREAK {
 		to = token.CONTINUE
@@ -387,6 +396,64 @@ func (f *finder) branch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
 
 // insideLoop reports whether the innermost function around the end of stack
 // has a for statement around it.
+// endsFunction reports whether the loop a continue in stack belongs to is
+// a for without condition and without a break of its own, in a function
+// with results. Such a loop ends the function, which needs no return after
+// it; a break in it, mutated or switched, would make the function need one.
+func endsFunction(stack []ast.Node) bool {
+	for i, n := range slices.Backward(stack) {
+		switch n := n.(type) {
+		case *ast.RangeStmt:
+			return false
+		case *ast.ForStmt:
+			return n.Cond == nil && !breaks(n) && hasResults(stack[:i])
+		case *ast.FuncLit, *ast.FuncDecl:
+			return false
+		}
+	}
+	return false
+}
+
+// breaks reports whether a break leaves loop: an unlabeled break outside
+// any nested loop, switch or select, or any labeled break, which may name it.
+func breaks(loop *ast.ForStmt) bool {
+	found := false
+	var visit func(n ast.Node, nested bool)
+	visit = func(n ast.Node, nested bool) {
+		ast.Inspect(n, func(c ast.Node) bool {
+			switch c := c.(type) {
+			case *ast.BranchStmt:
+				if c.Tok == token.BREAK && (c.Label != nil || !nested) {
+					found = true
+				}
+			case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+				if c != n {
+					visit(c, true)
+					return false
+				}
+			case *ast.FuncLit:
+				return false
+			}
+			return true
+		})
+	}
+	visit(loop.Body, false)
+	return found
+}
+
+// hasResults reports whether the innermost function in stack returns values.
+func hasResults(stack []ast.Node) bool {
+	for _, n := range slices.Backward(stack) {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return n.Type.Results != nil && len(n.Type.Results.List) > 0
+		case *ast.FuncDecl:
+			return n.Type.Results != nil && len(n.Type.Results.List) > 0
+		}
+	}
+	return false
+}
+
 func insideLoop(stack []ast.Node) bool {
 	for _, n := range slices.Backward(stack) {
 		switch n.(type) {
@@ -468,6 +535,17 @@ func (f *finder) anchor(n ast.Node, stack []ast.Node) (int, int) {
 	}
 	p := f.fset.Position(n.Pos())
 	return p.Line, p.Column
+}
+
+// enclosingFunc returns the byte offsets of the top-level function
+// declaration in stack, or zeros.
+func (f *finder) enclosingFunc(stack []ast.Node) [2]int {
+	for _, n := range stack {
+		if fn, ok := n.(*ast.FuncDecl); ok {
+			return [2]int{f.fset.Position(fn.Pos()).Offset, f.fset.Position(fn.End()).Offset}
+		}
+	}
+	return [2]int{}
 }
 
 func (f *finder) newSite(shape Shape, op token.Token, start, end, opPos token.Pos) Site {

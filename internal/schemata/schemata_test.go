@@ -174,6 +174,17 @@ func f(a, b int, c celsius, d time.Duration, xs []int, m map[string]int, s strin
 	}
 	return x <= b && c > 1.5 || a != b && s != "" && wide > 0, -c * 2, d * (3 * time.Second) / 2
 }
+
+// g ends in a loop that only return leaves: a break in it would make the
+// function need a return after the loop.
+func g(xs []int) int {
+	for {
+		if len(xs) == 0 {
+			continue
+		}
+		return xs[0]
+	}
+}
 `
 	got := rewrite(t, src)
 	fset := token.NewFileSet()
