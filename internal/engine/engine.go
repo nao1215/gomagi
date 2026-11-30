@@ -29,7 +29,6 @@ import (
 	"github.com/nao1215/gomagi/internal/load"
 	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/schemata"
-	"github.com/nao1215/gomagi/internal/workdir"
 )
 
 // Status is the outcome of one mutant.
@@ -155,7 +154,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 		return nil, fmt.Errorf("create work directory: %w", err)
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
-	r := &runner{opts: o, tmp: tmp, copies: map[string][]string{}}
+	r := &runner{opts: o, tmp: tmp}
 	results := make([]Package, 0, len(pkgs))
 	var failures []error
 	for i := range pkgs {
@@ -176,9 +175,8 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 }
 
 type runner struct {
-	opts   Options
-	tmp    string
-	copies map[string][]string
+	opts Options
+	tmp  string
 	// sayMu guards sayErr; progress lines come from several workers.
 	sayMu  sync.Mutex
 	sayErr error
@@ -215,9 +213,8 @@ type unit struct {
 	// runs is how many times each site ran across the whole suite without
 	// a mutant; it sets how often a mutant may run before it is an endless
 	// loop.
-	runs    []int64
-	full    time.Duration
-	runDirs []string
+	runs []int64
+	full time.Duration
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
@@ -259,11 +256,6 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 		}
 		return res, nil
 	}
-	dirs, err := r.runDirs(p)
-	if err != nil {
-		return res, err
-	}
-	u.runDirs = dirs
 	res.Build = time.Since(start)
 
 	start = time.Now()
@@ -283,7 +275,8 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 		p.ImportPath, mutant.Count(u.sites), rebuilt, len(u.tests), res.Build.Round(time.Millisecond), res.Coverage.Round(time.Millisecond))
 
 	start = time.Now()
-	res.Mutants, err = r.mutate(ctx, u)
+	mutants, err := r.mutate(ctx, u)
+	res.Mutants = mutants
 	res.Mutation = time.Since(start)
 	return res, err
 }
@@ -379,42 +372,17 @@ func markFallback(u *unit, errs []gotool.CompileError) int {
 	return moved
 }
 
-// runDirs returns one private copy of the package directory per worker.
-func (r *runner) runDirs(p *load.Package) ([]string, error) {
-	roots, ok := r.copies[p.ModuleDir]
-	if !ok {
-		base := filepath.Join(r.tmp, "m"+strconv.Itoa(len(r.copies)))
-		for w := range r.opts.Workers {
-			root := filepath.Join(base, "w"+strconv.Itoa(w))
-			if err := workdir.Copy(p.ModuleDir, root); err != nil {
-				return nil, fmt.Errorf("copy module: %w", err)
-			}
-			roots = append(roots, root)
-		}
-		r.copies[p.ModuleDir] = roots
-	}
-	rel, err := filepath.Rel(p.ModuleDir, p.Dir)
-	if err != nil {
-		return nil, fmt.Errorf("package directory: %w", err)
-	}
-	dirs := make([]string, len(roots))
-	for i, root := range roots {
-		dirs[i] = filepath.Join(root, rel)
-	}
-	return dirs, nil
-}
-
 // measure runs the rewritten suite once with no mutant active, which both
 // proves the rewriting kept behavior and gives the suite's length, then runs
 // each top-level test alone in the coverage build to learn the lines it
 // executes and how long it takes.
 func (r *runner) measure(ctx context.Context, u *unit) error {
-	tests, err := gotool.ListTests(ctx, u.bin, u.runDirs[0])
+	tests, err := gotool.ListTests(ctx, u.bin, u.pkg.Dir)
 	if err != nil {
 		return err
 	}
 	u.tests = tests
-	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.runDirs[0], Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit})
+	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit})
 	if err != nil {
 		return err
 	}
@@ -430,10 +398,10 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	u.covering = make([][]int, len(u.sites))
 	u.runs = make([]int64, len(u.sites))
 	var mu sync.Mutex
-	err = parallel(ctx, r.opts.Workers, len(tests), func(w, i int) error {
+	err = parallel(ctx, r.opts.Workers, len(tests), func(_, i int) error {
 		profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
 		res, err := gotool.Execute(ctx, gotool.Run{
-			Bin: u.coverBin, Dir: u.runDirs[w], Timeout: startTimeout,
+			Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout,
 			Args: []string{"-test.run", "^" + tests[i] + "$", "-test.count=1", "-test.coverprofile", profile},
 		})
 		if err != nil {
@@ -596,7 +564,7 @@ func (r *runner) one(ctx context.Context, u *unit, w int, j job) (Mutant, error)
 		schemata.EnvHitLimit + "=" + strconv.FormatInt(hitLimit(u.runs[j.site]), 10),
 		schemata.EnvMemoryLimit + "=" + strconv.FormatUint(r.opts.MemoryLimit, 10),
 	}
-	return r.evaluate(ctx, u, w, j, newResult(site, j.m, Lived), u.bin, env)
+	return r.evaluate(ctx, u, j, newResult(site, j.m, Lived), u.bin, env)
 }
 
 // rebuilt compiles the package with only j's mutant applied and runs it.
@@ -612,12 +580,12 @@ func (r *runner) rebuilt(ctx context.Context, u *unit, w int, j job) (Mutant, er
 		res.Status = NotViable
 		return res, nil
 	}
-	return r.evaluate(ctx, u, w, j, res, bin, nil)
+	return r.evaluate(ctx, u, j, res, bin, nil)
 }
 
 // evaluate runs the tests that cover j's site against bin, fastest first,
 // and the whole suite when they all pass.
-func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant, bin string, env []string) (Mutant, error) {
+func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string) (Mutant, error) {
 	var names []string
 	var budget time.Duration
 	for _, t := range u.covering[j.site] {
@@ -626,7 +594,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant
 	}
 	covering := "^(" + strings.Join(names, "|") + ")$"
 	selected, err := gotool.Execute(ctx, gotool.Run{
-		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
 		Args: r.selectedArgs(covering),
 	})
 	if err != nil {
@@ -638,7 +606,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant
 	// The covering tests just passed with this mutant; the rest of the suite
 	// is what can still kill it.
 	suite, err := gotool.Execute(ctx, gotool.Run{
-		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit,
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit,
 		Args: []string{"-test.skip", covering, "-test.failfast", "-test.count=1"},
 	})
 	if err != nil {

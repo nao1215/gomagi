@@ -59,6 +59,8 @@ A lived mutant is a change no test noticed: here no test calls `Clamp` with a va
 4. A mutant that runs away stops itself. Coverage counts how often its line runs without the mutant; a mutant that runs 100 times as often, and at least a million times, ends its test process as an endless loop (timed out), and one whose process holds more than `--memory-limit` ends it too (killed). Neither guard waits for the time limit, which stays for a mutant that blocks forever.
 5. A mutant those tests let live runs against the rest of the suite before it is reported as lived, so a test whose coverage was not recorded, such as one that starts a child process, can still kill it.
 
+Test binaries run in the package directory, as under `go test`, and nothing in the module is copied or changed: the rewritten sources reach the compiler through an overlay. Several test processes of one package run at the same time, so a test that writes to a fixed path or listens on a fixed port can collide with another copy of itself; run such a package with `--workers 1`.
+
 An operator that cannot be switched at run time, such as one in a constant declaration, is compiled one mutant at a time instead. `--verify N` compiles N switched mutants per package that way too and fails the run when an outcome differs.
 
 ## Command line

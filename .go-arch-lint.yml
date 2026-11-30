@@ -21,7 +21,6 @@ components:
   schemata: { in: internal/schemata }
   gotool: { in: internal/gotool }
   coverage: { in: internal/coverage }
-  workdir: { in: internal/workdir }
   diff: { in: internal/diff }
   harai: { in: internal/dev/harai }
   haraiMain: { in: cmd/internal/harai }
@@ -34,7 +33,7 @@ deps:
   report:
     mayDependOn: [engine]
   engine:
-    mayDependOn: [load, mutant, schemata, gotool, coverage, workdir]
+    mayDependOn: [load, mutant, schemata, gotool, coverage]
   load:
     mayDependOn: [mutant]
     canUse: [xtools]
