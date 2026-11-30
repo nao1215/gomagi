@@ -176,6 +176,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
 	cmd.WaitDelay = time.Second
+	ownGroup(cmd)
 	out := &limitedBuffer{limit: maxOutput}
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -191,7 +192,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		defer close(watched)
 		watchMemory(watchCtx, cmd.Process.Pid, r.Memory, func() {
 			exceeded.Store(true)
-			if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			if err := killGroup(cmd); err != nil {
 				killErr = err
 			}
 		})
@@ -199,6 +200,11 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	err := cmd.Wait()
 	stopWatch()
 	<-watched
+	// A test may leave a child process behind, and a mutant may keep one
+	// from ever ending; none may outlive the run.
+	if groupErr := killGroup(cmd); groupErr != nil {
+		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, groupErr)
+	}
 	res := Result{Elapsed: time.Since(start), Failed: failedTests(out.Bytes())}
 	if killErr != nil {
 		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
@@ -210,6 +216,16 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if ctx.Err() != nil {
 		res.TimedOut = true
 		return res, nil
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The test process ended, but a child it started still held its
+		// output open; the group is gone now and the process's own exit
+		// status decides.
+		err = nil
+		if !cmd.ProcessState.Success() {
+			res.ExitCode = cmd.ProcessState.ExitCode()
+			return res, nil
+		}
 	}
 	if err == nil {
 		res.Passed = true
