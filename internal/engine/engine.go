@@ -70,6 +70,9 @@ type Options struct {
 	// without running the whole suite. It is faster and can miss a kill by a
 	// test whose coverage was not recorded, such as a child process.
 	SkipSuite bool
+	// Matrix runs every covering test of a mutant instead of stopping at the
+	// first failure, so KilledBy lists every test that kills it.
+	Matrix bool
 	// Verify is how many switched mutants per package are compiled again on
 	// their own to check that the shared binary gave the same outcome.
 	Verify int
@@ -106,10 +109,13 @@ type Package struct {
 	ImportPath string
 	Dir        string
 	Tests      int
-	Mutants    []Mutant
-	Build      time.Duration
-	Coverage   time.Duration
-	Mutation   time.Duration
+	// TestNames are the top-level tests, examples and fuzz targets of the
+	// package, in the order the test binary lists them.
+	TestNames []string
+	Mutants   []Mutant
+	Build     time.Duration
+	Coverage  time.Duration
+	Mutation  time.Duration
 }
 
 // startTimeout bounds runs whose length is not yet known.
@@ -258,6 +264,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	}
 	res.Coverage = time.Since(start)
 	res.Tests = len(u.tests)
+	res.TestNames = u.tests
 	rebuilt := 0
 	for i := range u.sites {
 		if u.sites[i].Fallback {
@@ -605,7 +612,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant
 	covering := "^(" + strings.Join(names, "|") + ")$"
 	selected, err := gotool.Execute(ctx, gotool.Run{
 		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
-		Args: []string{"-test.run", covering, "-test.failfast", "-test.count=1"},
+		Args: r.selectedArgs(covering),
 	})
 	if err != nil {
 		return res, err
@@ -626,6 +633,14 @@ func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant
 		res.SuiteOnly = true
 	}
 	return res, nil
+}
+
+// selectedArgs are the test binary flags that run the covering tests.
+func (r *runner) selectedArgs(covering string) []string {
+	if r.opts.Matrix {
+		return []string{"-test.run", covering, "-test.count=1"}
+	}
+	return []string{"-test.run", covering, "-test.failfast", "-test.count=1"}
 }
 
 // outcome records a run that ended the mutant and reports whether it did.

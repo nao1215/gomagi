@@ -70,6 +70,7 @@ gomagi run [flags] [packages]
 |---|---|---|
 | `--workers` | half the CPUs | test binaries run at the same time |
 | `--confirm` | `suite` | `suite` runs the rest of the suite for a mutant the covering tests let live; `covering` trusts the covering tests |
+| `--matrix` | false | run every covering test of a mutant, list all killing tests in the report, and print how many mutants each test kills and how many no other test kills |
 | `--verify` | 0 | per package, compile this many switched mutants on their own and fail if an outcome differs |
 | `--timeout-coefficient` | 10 | multiplier on the unmutated test time before a mutant counts as timed out |
 | `--memory-limit` | 4096 | stop a test process whose resident memory passes this many MiB (Linux), 0 for no limit; the mutant counts as killed |

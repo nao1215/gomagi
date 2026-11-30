@@ -74,6 +74,7 @@ type runFlags struct {
 	verify    int
 	confirm   string
 	diff      string
+	matrix    bool
 }
 
 func newRunFlags(out io.Writer) *runFlags {
@@ -86,6 +87,7 @@ func newRunFlags(out io.Writer) *runFlags {
 	f.fs.Float64Var(&f.threshold, "threshold-efficacy", 0, "exit 3 when test efficacy is below this percentage")
 	f.fs.StringVar(&f.confirm, "confirm", "suite", `how a mutant the covering tests let live is confirmed: "suite" runs every test, "covering" trusts the covering tests`)
 	f.fs.StringVar(&f.diff, "diff", "", "mutate only the lines changed since this git revision, such as origin/main")
+	f.fs.BoolVar(&f.matrix, "matrix", false, "run every covering test of a mutant and report which tests kill which mutants")
 	f.fs.IntVar(&f.verify, "verify", 0, "per package, compile this many switched mutants on their own and fail if an outcome differs")
 	f.fs.Uint64Var(&f.memory, "memory-limit", 4096, "stop a test process whose resident memory passes this many MiB (Linux), 0 for no limit; such a mutant counts as killed")
 	f.fs.Usage = func() {
@@ -145,7 +147,7 @@ func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Opti
 	opts := engine.Options{
 		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), TimeoutCoefficient: f.timeout, Progress: progress,
-		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.confirm == "covering",
+		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.confirm == "covering", Matrix: f.matrix,
 	}
 	if f.diff != "" {
 		changed, err := diff.Since(ctx, dir, f.diff)
@@ -161,6 +163,11 @@ func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Opti
 func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, elapsed time.Duration) error {
 	if err := report.Text(stdout, dir, pkgs, elapsed); err != nil {
 		return err
+	}
+	if f.matrix {
+		if err := report.Matrix(stdout, pkgs); err != nil {
+			return err
+		}
 	}
 	if f.output == "" {
 		return nil

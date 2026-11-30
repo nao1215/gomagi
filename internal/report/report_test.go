@@ -92,3 +92,27 @@ func TestJSON(t *testing.T) {
 		t.Errorf("totals = %+v", got)
 	}
 }
+
+func TestMatrix(t *testing.T) {
+	t.Parallel()
+	pkgs := []engine.Package{{
+		ImportPath: "example.com/calc",
+		TestNames:  []string{"TestNothing", "TestA", "TestB"},
+		Mutants: []engine.Mutant{
+			{Status: engine.Killed, KilledBy: []string{"TestA", "TestB"}},
+			{Status: engine.Killed, KilledBy: []string{"TestB"}},
+			{Status: engine.Lived},
+		},
+	}}
+	var b bytes.Buffer
+	if err := Matrix(&b, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	want := "\nKills by test (example.com/calc):\n" +
+		"  TestB                                       2 killed,    1 only by this test\n" +
+		"  TestA                                       1 killed,    0 only by this test\n" +
+		"  TestNothing                                 0 killed,    0 only by this test\n"
+	if b.String() != want {
+		t.Errorf("Matrix:\n%q\nwant:\n%q", b.String(), want)
+	}
+}

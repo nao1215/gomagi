@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/engine"
@@ -162,4 +164,35 @@ func rel(root, path string) string {
 		return path
 	}
 	return filepath.ToSlash(r)
+}
+
+// Matrix writes, per package, how many mutants each test kills and how many
+// of those no other test kills. A test that kills nothing alone adds no
+// detection the rest of the suite lacks; a test that kills nothing at all is
+// listed too. The counts are complete only for a run with every covering
+// test executed (engine.Options.Matrix).
+func Matrix(w io.Writer, pkgs []engine.Package) error {
+	var b strings.Builder
+	for _, p := range pkgs {
+		kills := map[string]int{}
+		unique := map[string]int{}
+		for _, m := range p.Mutants {
+			for _, t := range m.KilledBy {
+				kills[t]++
+			}
+			if len(m.KilledBy) == 1 {
+				unique[m.KilledBy[0]]++
+			}
+		}
+		names := slices.Clone(p.TestNames)
+		sort.SliceStable(names, func(i, j int) bool { return kills[names[i]] > kills[names[j]] })
+		fmt.Fprintf(&b, "\nKills by test (%s):\n", p.ImportPath)
+		for _, name := range names {
+			fmt.Fprintf(&b, "  %-40s %4d killed, %4d only by this test\n", name, kills[name], unique[name])
+		}
+	}
+	if _, err := io.WriteString(w, b.String()); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
 }
