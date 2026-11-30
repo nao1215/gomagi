@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -155,6 +156,87 @@ func testNames(out []byte) []string {
 		}
 	}
 	return names
+}
+
+// ModuleFiles are the files at a module root that change what its builds
+// resolve.
+var ModuleFiles = []string{"go.mod", "go.sum"}
+
+// IsSource reports whether the file at rel is Go source.
+func IsSource(rel string) bool {
+	return strings.HasSuffix(rel, ".go")
+}
+
+// ForeignDir reports whether the directory at path, rel with slashes within
+// a package directory, belongs to something other than the package: .git, a
+// nested module, or another package, which is a directory with Go files
+// outside testdata.
+func ForeignDir(path, rel string) bool {
+	if filepath.Base(path) == ".git" {
+		return true
+	}
+	if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
+		return true
+	}
+	if slices.Contains(strings.Split(rel, "/"), "testdata") {
+		return false
+	}
+	matches, err := filepath.Glob(filepath.Join(path, "*.go"))
+	return err == nil && len(matches) > 0
+}
+
+// Selection is which tests one run of a test binary runs, and how.
+type Selection struct {
+	// Only, when set, runs just these top-level tests; Skip leaves these
+	// out. Each test runs once, whatever the test cache holds.
+	Only []string
+	Skip []string
+	// FailFast stops at the first failing test.
+	FailFast bool
+	// Verbose reports each test, so a skip is seen.
+	Verbose bool
+	// CoverProfile, when set, writes a coverage profile there.
+	CoverProfile string
+}
+
+// Args returns the test binary flags of s.
+func (s Selection) Args() []string {
+	args := []string{"-test.count=1"}
+	if len(s.Only) > 0 {
+		args = append(args, "-test.run", exactly(s.Only))
+	}
+	if len(s.Skip) > 0 {
+		args = append(args, "-test.skip", exactly(s.Skip))
+	}
+	if s.FailFast {
+		args = append(args, "-test.failfast")
+	}
+	if s.Verbose {
+		args = append(args, "-test.v")
+	}
+	if s.CoverProfile != "" {
+		args = append(args, "-test.coverprofile", s.CoverProfile)
+	}
+	return args
+}
+
+// exactly is the -test.run expression that matches the top-level tests
+// names and nothing else.
+func exactly(names []string) string {
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = regexp.QuoteMeta(n)
+	}
+	return "^(" + strings.Join(quoted, "|") + ")$"
+}
+
+// TestBinary names the test binary called name in dir. Windows runs a file
+// only when its name ends in an executable extension.
+func TestBinary(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(dir, name+".test.exe")
+	}
+	return filepath.Join(dir, name+".test")
 }
 
 // Run is one execution of a test binary.

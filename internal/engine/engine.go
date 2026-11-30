@@ -16,7 +16,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -347,7 +346,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	// The rewriting keeps every line in place, so the unmodified package
 	// built with coverage tells which lines each test runs. It builds while
 	// the rewritten package compiles.
-	u.coverBin = filepath.Join(u.work, executable("cover"))
+	u.coverBin = gotool.TestBinary(u.work, "cover")
 	coverErr := make(chan error, 1)
 	go func() {
 		coverErr <- gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
@@ -469,7 +468,7 @@ func (r *runner) included(sites []mutant.Site) []mutant.Site {
 // buildShared compiles the test binary that holds every switchable mutant,
 // moving sites to the one-at-a-time path while the compiler rejects them.
 func (r *runner) buildShared(ctx context.Context, u *unit) error {
-	u.bin = filepath.Join(u.work, executable("shared"))
+	u.bin = gotool.TestBinary(u.work, "shared")
 	overlayFile := filepath.Join(u.work, overlayName)
 	for range maxRewriteAttempts {
 		overlay, err := r.writeRewrite(u)
@@ -575,7 +574,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.tests = tests
-	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 	if err != nil {
 		return err
 	}
@@ -630,7 +629,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
 	res, err := gotool.Execute(ctx, gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata}, TempRoot: r.tmp,
-		Args: []string{"-test.run", "^" + u.tests[i] + "$", "-test.count=1", "-test.v", "-test.coverprofile", profile},
+		Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
 	})
 	if err != nil {
 		return false, err
@@ -863,10 +862,11 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	// with the active mutant in its environment, or the one mutant.
 	env = append(env, overlayEnv(bin)...)
 	for _, g := range groups {
-		selected, budget := u.pattern(g)
+		selected, budget := u.names(g)
 		run, err := gotool.Execute(ctx, gotool.Run{
 			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-			Args: r.selectedArgs(selected),
+			// --matrix runs every covering test, to see which kill.
+			Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
 		})
 		if err != nil {
 			return res, err
@@ -880,7 +880,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	}
 	suite, err := gotool.Execute(ctx, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-		Args: append(u.rest(j.site), "-test.failfast", "-test.count=1"),
+		Args: gotool.Selection{Skip: u.rest(j.site), FailFast: true}.Args(),
 	})
 	if err != nil {
 		return res, err
@@ -891,8 +891,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	return res, nil
 }
 
-// rest returns the flags that select the tests a whole-suite run of a
-// mutant at site needs. The covering tests just passed with the mutant, so
+// rest returns the tests a whole-suite run of a mutant at site leaves out. The covering tests just passed with the mutant, so
 // the rest of the suite is what can still kill it; but when a test of the
 // package passes only after others ran, skipping some could fail it with no
 // help from the mutant, and every test runs, in source order, as they
@@ -901,20 +900,20 @@ func (u *unit) rest(site int) []string {
 	if slices.Contains(u.excluded, true) {
 		return nil
 	}
-	covering, _ := u.pattern(u.covering[site])
-	return []string{"-test.skip", covering}
+	covering, _ := u.names(u.covering[site])
+	return covering
 }
 
-// pattern is the -test.run expression that selects exactly the tests at
-// indexes, and the time they took together without a mutant.
-func (u *unit) pattern(indexes []int) (string, time.Duration) {
+// names returns the names of the tests at indexes and the time they took
+// together without a mutant.
+func (u *unit) names(indexes []int) ([]string, time.Duration) {
 	names := make([]string, len(indexes))
 	var took time.Duration
 	for k, t := range indexes {
 		names[k] = u.tests[t]
 		took += u.duration[t]
 	}
-	return "^(" + strings.Join(names, "|") + ")$", took
+	return names, took
 }
 
 // batches splits tests, ordered fastest first, into runs whose time roughly
@@ -936,14 +935,6 @@ func batches(tests []int, duration []time.Duration) [][]int {
 		start = end
 	}
 	return out
-}
-
-// selectedArgs are the test binary flags that run the covering tests.
-func (r *runner) selectedArgs(covering string) []string {
-	if r.opts.Matrix {
-		return []string{"-test.run", covering, "-test.count=1"}
-	}
-	return []string{"-test.run", covering, "-test.failfast", "-test.count=1"}
 }
 
 // sameOutcome reports whether two runs of one mutant agree. A mutant that
@@ -1030,7 +1021,7 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
 		return "", false, err
 	}
-	bin := filepath.Join(dir, executable("single"))
+	bin := gotool.TestBinary(dir, "single")
 	err := gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
 	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
 		return "", false, nil
@@ -1103,13 +1094,4 @@ func lineStarts(sources map[string][]byte) map[string][]int {
 // lineAt returns the 1-based line holding offset.
 func lineAt(starts []int, offset int) int {
 	return sort.Search(len(starts), func(i int) bool { return starts[i] > offset })
-}
-
-// executable names a test binary. Windows runs a file only when its name
-// ends in an executable extension.
-func executable(name string) string {
-	if runtime.GOOS == "windows" {
-		return name + ".test.exe"
-	}
-	return name + ".test"
 }

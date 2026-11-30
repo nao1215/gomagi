@@ -33,7 +33,7 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 		return "", err
 	}
 	keyLine(h, "env\n%s", env)
-	for _, name := range []string{"go.mod", "go.sum"} {
+	for _, name := range gotool.ModuleFiles {
 		if err := hashFile(h, p.ModuleDir, name); err != nil && !os.IsNotExist(err) {
 			return "", err
 		}

@@ -9,8 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/nao1215/gomagi/internal/gotool"
 )
 
 // Test binaries run in the package directory, so a mutant can write there:
@@ -103,7 +104,7 @@ func (g *guard) undo() (undone, error) {
 	})
 	errs = append(errs, err)
 	for _, rel := range added {
-		if isGo(rel) {
+		if gotool.IsSource(rel) {
 			u.Kept = append(u.Kept, rel)
 			continue
 		}
@@ -126,7 +127,7 @@ func (g *guard) undo() (undone, error) {
 
 // put writes the saved copy of rel back, or records it as kept.
 func (g *guard) put(rel string, e entry, u *undone) error {
-	if e.saved == "" || isGo(rel) {
+	if e.saved == "" || gotool.IsSource(rel) {
 		u.Kept = append(u.Kept, rel)
 		return nil
 	}
@@ -163,36 +164,15 @@ func walkPackage(root string, fn func(rel string, d fs.DirEntry) error) error {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if d.IsDir() && foreign(path, rel) {
+		if d.IsDir() && gotool.ForeignDir(path, rel) {
 			return filepath.SkipDir
 		}
 		return fn(rel, d)
 	})
 }
 
-// foreign reports whether the directory at path, rel within the package
-// directory, belongs to something else: .git, a nested module, or another
-// package, which is a directory with Go files outside testdata.
-func foreign(path, rel string) bool {
-	if filepath.Base(path) == ".git" {
-		return true
-	}
-	if _, err := os.Stat(filepath.Join(path, "go.mod")); err == nil {
-		return true
-	}
-	if slices.Contains(strings.Split(rel, "/"), "testdata") {
-		return false
-	}
-	matches, err := filepath.Glob(filepath.Join(path, "*.go"))
-	return err == nil && len(matches) > 0
-}
-
 func changed(e entry, info fs.FileInfo) bool {
 	return info.Size() != e.size || !info.ModTime().Equal(e.mod) || info.Mode() != e.mode
-}
-
-func isGo(rel string) bool {
-	return strings.HasSuffix(rel, ".go")
 }
 
 func copyFile(from, to string, perm fs.FileMode) error {
