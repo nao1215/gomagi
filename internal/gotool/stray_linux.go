@@ -63,7 +63,7 @@ func strays(want []byte, first int) ([]int, error) {
 		}
 		// Another user's process, or one that just ended, cannot be read
 		// and was not started by the run.
-		env, err := os.ReadFile("/proc/" + name + "/environ")
+		env, err := os.ReadFile("/proc/" + name + "/environ") // #nosec G304 -- name is a pid listed in /proc.
 		if err != nil {
 			continue
 		}
