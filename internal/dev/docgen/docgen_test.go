@@ -1,8 +1,10 @@
 package docgen
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -62,5 +64,58 @@ func TestFlagsReadTheHelp(t *testing.T) {
 	}
 	if _, ok := byName["--help"]; !ok {
 		t.Error("--help is missing")
+	}
+}
+
+func TestCheckReportsDrift(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	files := map[string]string{
+		"README.md":                       "<!-- BEGIN GENERATED: mutants -->\nstale\n<!-- END GENERATED: mutants -->\nUse `--operators all`.\n",
+		"website/content/command-line.md": "## Exit status\n\n| Code | Meaning |\n|---|---|\n| 0 | done |\n| 1 | failed |\n",
+	}
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	problems, err := Check(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"README.md: out of date; run make docs",
+		"README.md: names --operators, which gomagi does not have",
+		"website/content/command-line.md: documents exit codes [0 1], gomagi has [0 1 2 3]",
+	}
+	if !slices.Equal(problems, want) {
+		t.Errorf("Check =\n%q\nwant\n%q", problems, want)
+	}
+}
+
+func TestSyncRejectsMismatchedMarkers(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "README.md"), []byte("<!-- BEGIN GENERATED: flags -->\n<!-- END GENERATED: mutants -->\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Sync(root, "README.md"); err == nil || !strings.Contains(err.Error(), `section "flags" ends with "mutants"`) {
+		t.Errorf("Sync = %v", err)
+	}
+}
+
+// TestOutputOfAFailingRun changes the working directory, so it does not run
+// in parallel.
+func TestOutputOfAFailingRun(t *testing.T) {
+	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Output(root, "testdata/mixed"); err == nil {
+		t.Error("Output of a module whose tests fail succeeded")
 	}
 }
