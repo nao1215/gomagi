@@ -469,16 +469,34 @@ func markFallback(u *unit, errs []gotool.CompileError) int {
 		if orig, ok := u.original[e.File]; ok {
 			e.File = orig
 		}
-		for i := range u.sites {
-			s := &u.sites[i]
-			if s.Fallback || s.File != e.File {
-				continue
-			}
-			first, last := lineAt(u.lines[s.File], s.Start), lineAt(u.lines[s.File], s.End)
-			if first <= e.Line && e.Line <= last {
-				s.Fallback = true
-				moved++
-			}
+		n := moveSites(u, e, func(s *mutant.Site) (int, int) { return s.Start, s.End })
+		if n == 0 {
+			// No site spans the error, such as a missing return at the
+			// closing brace of a function whose loop a switch made breakable:
+			// every site of that function compiles on its own instead.
+			n = moveSites(u, e, func(s *mutant.Site) (int, int) { return s.Func[0], s.Func[1] })
+		}
+		moved += n
+	}
+	return moved
+}
+
+// moveSites marks for a separate build every switched site of e's file whose
+// span, by byte offsets, covers e's line, and returns how many it marked.
+func moveSites(u *unit, e gotool.CompileError, span func(*mutant.Site) (int, int)) int {
+	moved := 0
+	for i := range u.sites {
+		s := &u.sites[i]
+		if s.Fallback || s.File != e.File {
+			continue
+		}
+		start, end := span(s)
+		if start == end {
+			continue
+		}
+		if lineAt(u.lines[s.File], start) <= e.Line && e.Line <= lineAt(u.lines[s.File], end) {
+			s.Fallback = true
+			moved++
 		}
 	}
 	return moved

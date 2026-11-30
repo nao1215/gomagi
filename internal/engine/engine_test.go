@@ -9,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nao1215/gomagi/internal/gotool"
+	"github.com/nao1215/gomagi/internal/mutant"
 )
 
 func TestRunOnFixture(t *testing.T) {
@@ -339,6 +342,28 @@ func TestRunOnFixtureShapes(t *testing.T) {
 				t.Errorf("the progress lacks %q:\n%s", c.note, progress.String())
 			}
 		})
+	}
+}
+
+func TestMarkFallbackMovesTheFunctionOfAnErrorNoSiteSpans(t *testing.T) {
+	t.Parallel()
+	// Lines 1-2 of p.go hold f, lines 3-9 hold g with sites on lines 4 and 5,
+	// and the compiler reports "missing return" at the closing brace of g.
+	src := []byte("package p\nfunc f() {}\nfunc g() int {\n\tfor {\n\t\tcontinue\n\t}\n\n\n}\n")
+	u := &unit{
+		lines:    lineStarts(map[string][]byte{"/m/p.go": src}),
+		original: map[string]string{},
+		sites: []mutant.Site{
+			{File: "/m/p.go", Start: 11, End: 12, Func: [2]int{10, 21}},
+			{File: "/m/p.go", Start: 38, End: 46, Func: [2]int{22, len(src) - 1}},
+			{File: "/m/p.go", Start: 40, End: 41, Func: [2]int{22, len(src) - 1}},
+		},
+	}
+	if n := markFallback(u, []gotool.CompileError{{File: "/m/p.go", Line: 9, Text: "missing return"}}); n != 2 {
+		t.Errorf("moved %d sites, want 2", n)
+	}
+	if u.sites[0].Fallback || !u.sites[1].Fallback || !u.sites[2].Fallback {
+		t.Errorf("fallback = %v %v %v, want only g's sites", u.sites[0].Fallback, u.sites[1].Fallback, u.sites[2].Fallback)
 	}
 }
 
