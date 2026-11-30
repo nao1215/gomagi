@@ -65,4 +65,8 @@ jobs:
         shell: bash
         run: |
           go build -trimpath -o "gomagi$(go env GOEXE)" ./cmd/gomagi
+          # One run fills the build cache, so the specs, which run in
+          # parallel, do not all compile the standard library at once when
+          # the cache is cold.
+          (cd testdata/calc && "../../gomagi$(go env GOEXE)" run --workers 2 . >/dev/null)
           GOCACHE="$(go env GOCACHE)" GOMAGI="$PWD/gomagi$(go env GOEXE)" atago run --ci e2e/atago

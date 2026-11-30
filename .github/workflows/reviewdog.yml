@@ -1,5 +1,9 @@
 name: reviewdog
-on: [pull_request]
+on:
+  pull_request:
+  # A run on main keeps the badge about main rather than the last pull request.
+  push:
+    branches: [main]
 
 env:
   GOMAXPROCS: '4'
@@ -11,8 +15,11 @@ jobs:
     name: golangci-lint
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Dependabot's read-only token cannot post the review comments.
+    if: github.actor != 'dependabot[bot]'
     permissions:
       contents: read
+      checks: write
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,15 +30,18 @@ jobs:
           go_version_file: go.mod
           golangci_lint_version: v2.15.0
           golangci_lint_flags: "--timeout 10m"
-          reporter: github-pr-review
+          reporter: ${{ github.event_name == 'pull_request' && 'github-pr-review' || 'github-check' }}
           level: warning
 
   misspell:
     name: misspell
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Dependabot's read-only token cannot post the review comments.
+    if: github.actor != 'dependabot[bot]'
     permissions:
       contents: read
+      checks: write
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,15 +49,18 @@ jobs:
           persist-credentials: false
       - uses: reviewdog/action-misspell@ebdfc4655a67997a255a63b9e4b71abf32c98e6b # v1.31.1
         with:
-          reporter: github-pr-review
+          reporter: ${{ github.event_name == 'pull_request' && 'github-pr-review' || 'github-check' }}
           level: warning
           locale: "US"
 
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Dependabot's read-only token cannot post the review comments.
+    if: github.actor != 'dependabot[bot]'
     permissions:
       contents: read
+      checks: write
       pull-requests: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,5 +68,5 @@ jobs:
           persist-credentials: false
       - uses: reviewdog/action-actionlint@ae857e78c1b42b3d0a49637181b09d3d56d402b4 # v1.84.1
         with:
-          reporter: github-pr-review
+          reporter: ${{ github.event_name == 'pull_request' && 'github-pr-review' || 'github-check' }}
           level: warning
