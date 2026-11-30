@@ -25,11 +25,21 @@ func TestParseCompileErrors(t *testing.T) {
 	}
 }
 
-func TestFailedTests(t *testing.T) {
+func TestReported(t *testing.T) {
 	t.Parallel()
-	out := []byte("=== RUN   TestA\n--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/sub (0.00s)\n--- PASS: TestB (0.00s)\n--- FAIL: TestC (1.20s)\nFAIL\n")
-	if got := failedTests(out); !slices.Equal(got, []string{"TestA", "TestC"}) {
-		t.Errorf("failedTests = %q", got)
+	out := []byte("=== RUN   TestA\n--- FAIL: TestA (0.00s)\n    --- FAIL: TestA/sub (0.00s)\n--- PASS: TestB (0.00s)\n--- FAIL: TestC (1.20s)\n" +
+		"--- PASS: TestD (0.00s)\n    --- SKIP: TestD/windows (0.00s)\n--- SKIP: TestE (0.00s)\nFAIL\n")
+	cases := []struct {
+		prefix string
+		want   []string
+	}{
+		{"--- FAIL: ", []string{"TestA", "TestC"}},
+		{"--- SKIP: ", []string{"TestD", "TestE"}},
+	}
+	for _, c := range cases {
+		if got := reported(out, c.prefix); !slices.Equal(got, c.want) {
+			t.Errorf("reported(%q) = %q, want %q", c.prefix, got, c.want)
+		}
 	}
 }
 

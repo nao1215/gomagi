@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -104,6 +105,36 @@ func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	// would then count as failing alone and cover nothing.
 	if m := pkgs[0].Mutants[0]; m.Status != Killed {
 		t.Errorf("got %s, want %s", m.Status, Killed)
+	}
+}
+
+func TestRunKeepsTestsThatCollideApart(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "collide"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress strings.Builder
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Progress: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want 1", len(pkgs))
+	}
+	if !strings.Contains(progress.String(), "its mutants run one at a time") {
+		t.Errorf("the progress does not say the mutants run one at a time:\n%s", progress.String())
+	}
+	// Run beside each other, the tests fail or skip and every mutant looks
+	// killed or lived by accident; run apart, only the unchecked boundary
+	// lives.
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

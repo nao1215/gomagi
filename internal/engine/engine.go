@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -215,6 +216,9 @@ type unit struct {
 	// loop.
 	runs []int64
 	full time.Duration
+	// alone is set when a test collides with other test processes of the
+	// package; its mutants then run one at a time.
+	alone bool
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
@@ -405,10 +409,20 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return fmt.Errorf("create coverage directory: %w", err)
 	}
 	var mu sync.Mutex
+	var again []int
 	err = parallel(ctx, r.opts.Workers, len(tests), func(_, i int) error {
-		return r.cover(ctx, u, i, covdata, &mu)
+		clean, err := r.cover(ctx, u, i, covdata, &mu, false)
+		if err == nil && !clean {
+			mu.Lock()
+			again = append(again, i)
+			mu.Unlock()
+		}
+		return err
 	})
 	if err != nil {
+		return err
+	}
+	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
 		return err
 	}
 	for s := range u.covering {
@@ -419,16 +433,22 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	return nil
 }
 
-// cover runs test i alone with coverage and adds the sites it reaches to
-// u.covering under mu. A test that fails alone is excluded instead.
-func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *sync.Mutex) error {
+// cover runs test i on its own with coverage and adds the sites it reaches
+// to u.covering under mu. It reports whether the test passed without
+// skipping anything. Beside other test processes (alone false) a test that
+// did not is left for coverAlone; alone, a failing test is excluded.
+func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *sync.Mutex, alone bool) (bool, error) {
 	profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
 	res, err := gotool.Execute(ctx, gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata},
-		Args: []string{"-test.run", "^" + u.tests[i] + "$", "-test.count=1", "-test.coverprofile", profile},
+		Args: []string{"-test.run", "^" + u.tests[i] + "$", "-test.count=1", "-test.v", "-test.coverprofile", profile},
 	})
 	if err != nil {
-		return err
+		return false, err
+	}
+	clean := res.Passed && len(res.Skipped) == 0
+	if !clean && !alone {
+		return false, nil
 	}
 	u.duration[i] = res.Elapsed
 	if !res.Passed {
@@ -436,15 +456,15 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		// the whole-suite confirmation still uses it.
 		u.excluded[i] = true
 		r.say("%s: %s fails when run alone; it is used only in whole-suite runs\n", u.pkg.ImportPath, u.tests[i])
-		return nil
+		return false, nil
 	}
 	b, err := os.ReadFile(profile) //nolint:gosec // the profile path is inside gomagi's work directory.
 	if err != nil {
-		return fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
+		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
 	}
 	lines, err := coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -456,7 +476,40 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 			u.covering[s] = append(u.covering[s], i)
 		}
 	}
+	return clean, nil
+}
+
+// coverAlone runs, one at a time, the tests that failed or skipped beside
+// other test processes. A test that then passes without skipping collides
+// with other processes of its package, such as one that starts a service on
+// a fixed port or writes a fixed path; which other tests it collides with,
+// itself included, is unknown, so every mutant of the package runs alone.
+func (r *runner) coverAlone(ctx context.Context, u *unit, tests []int, covdata string, mu *sync.Mutex) error {
+	slices.Sort(tests)
+	var collided []string
+	for _, i := range tests {
+		clean, err := r.cover(ctx, u, i, covdata, mu, true)
+		if err != nil {
+			return err
+		}
+		if clean {
+			collided = append(collided, u.tests[i])
+		}
+	}
+	if len(collided) > 0 {
+		u.alone = true
+		r.say("%s: %s failed or skipped beside other test processes and passed alone; its mutants run one at a time\n",
+			u.pkg.ImportPath, strings.Join(collided, ", "))
+	}
 	return nil
+}
+
+// workers is how many test processes of the package may run at once.
+func (r *runner) workers(u *unit) int {
+	if u.alone {
+		return 1
+	}
+	return r.opts.Workers
 }
 
 type job struct {
@@ -482,7 +535,7 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 		}
 	}
 	out := make([]Mutant, len(jobs))
-	err := parallel(ctx, r.opts.Workers, len(jobs), func(w, i int) error {
+	err := parallel(ctx, r.workers(u), len(jobs), func(w, i int) error {
 		res, err := r.one(ctx, u, w, jobs[i])
 		out[i] = res
 		return err
@@ -545,7 +598,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 		picks = spread
 	}
 	again := make([]Mutant, len(picks))
-	err := parallel(ctx, r.opts.Workers, len(picks), func(w, k int) error {
+	err := parallel(ctx, r.workers(u), len(picks), func(w, k int) error {
 		res, err := r.rebuilt(ctx, u, w, jobs[picks[k]])
 		again[k] = res
 		return err

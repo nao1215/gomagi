@@ -161,6 +161,9 @@ type Result struct {
 	Elapsed  time.Duration
 	// Failed lists the top-level tests the binary reported as failing.
 	Failed []string
+	// Skipped lists the top-level tests that skipped themselves or one of
+	// their subtests; the binary reports skips only under -test.v.
+	Skipped []string
 }
 
 // maxOutput bounds how much of a run's output is kept; a mutant that loops
@@ -205,7 +208,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if groupErr := killGroup(cmd); groupErr != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, groupErr)
 	}
-	res := Result{Elapsed: time.Since(start), Failed: failedTests(out.Bytes())}
+	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: ")}
 	if killErr != nil {
 		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
 	}
@@ -253,11 +256,13 @@ func inherited() []string {
 	return env
 }
 
-func failedTests(out []byte) []string {
+// reported lists, once each, the top-level tests of the result lines that
+// start with prefix, such as "--- FAIL: ".
+func reported(out []byte, prefix string) []string {
 	var names []string
 	seen := map[string]bool{}
 	for line := range strings.SplitSeq(string(out), "\n") {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "--- FAIL: ")
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), prefix)
 		if !ok {
 			continue
 		}
