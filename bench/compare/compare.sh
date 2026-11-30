@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# Measures gomagi against other Go mutation testing tools on the same
+# packages, with the same number of workers, one run at a time.
+#
+# Usage: bench/compare/compare.sh WORKDIR
+#
+# WORKDIR receives clones of the measured modules at fixed commits, the tools
+# at fixed versions, and one directory per run with its log, report and
+# /usr/bin/time output. The modules are cloned, never used in place, because
+# go-mutesting writes each mutant into the source file it mutates.
+set -euo pipefail
+
+work=$(realpath "${1:?usage: compare.sh WORKDIR}")
+root=$(cd "$(dirname "$0")/../.." && pwd)
+workers=4
+limit=3600 # seconds per run; a run that takes longer is reported as such
+
+mkdir -p "$work/tools" "$work/src" "$work/runs"
+
+# Tools at fixed versions. avito-tech/go-mutesting has no tags; the commit is
+# its newest at the time of writing.
+GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
+GOBIN="$work/tools/mutesting-avito" go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@9ce5f731e321
+(cd "$root" && go build -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
+
+# Measured packages: module, commit, package pattern, extra environment.
+targets=(
+	"imaging https://github.com/nao1215/imaging ef8bef5f1a49010be465d109964dbef5de37fc68 . -"
+	"jose https://github.com/nao1215/jose 3cc5388acfa992235102c282af1498c00fd9a22d ./internal/cmd GOEXPERIMENT=jsonv2"
+	"sqly https://github.com/nao1215/sqly ff4b9622dd4e9c84f0e2c0df37ac35cbff916981 ./shell -"
+)
+
+gremlins_all=(--arithmetic-base --conditionals-boundary --conditionals-negation --increment-decrement --invert-negatives
+	--invert-assignments --invert-bitwise --invert-bwassign --invert-logical --invert-loopctrl --remove-self-assignments)
+
+clone() { # name url commit
+	local dir="$work/src/$1"
+	if [ ! -d "$dir/.git" ]; then
+		git clone -q "$2" "$dir"
+	fi
+	git -C "$dir" checkout -q --force "$3"
+	git -C "$dir" clean -qfdx
+}
+
+run() { # target tool dir env command...
+	local name=$1 tool=$2 dir=$3 env=$4
+	shift 4
+	local out="$work/runs/$name-$tool"
+	rm -rf "$out"
+	mkdir -p "$out"
+	echo "== $name $tool: $*" >&2
+	# Every process of the run inherits COMPARE_RUN, so the processes it
+	# leaves behind, such as a test binary a mutant keeps looping after its
+	# tool gave up, can be found and counted once the tool exits.
+	local marker="COMPARE_RUN=$name-$tool-$$"
+	local envs=("$marker")
+	[ "$env" != "-" ] && envs+=("$env")
+	set +e
+	(cd "$dir" && env "${envs[@]}" timeout "$limit" /usr/bin/time -v -o "$out/time.txt" "$@" >"$out/log.txt" 2>&1)
+	echo "exit=$?" >"$out/exit.txt"
+	set -e
+	sleep 1
+	local left=0 p
+	for p in /proc/[0-9]*; do
+		if tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qx "$marker"; then
+			kill -9 "${p#/proc/}" 2>/dev/null && left=$((left + 1))
+		fi
+	done
+	echo "$left" >"$out/left.txt"
+	# go-mutesting writes its reports into the working directory.
+	find "$dir" -maxdepth 1 -name 'go-mutesting*' -exec mv {} "$out/" \;
+	git -C "$dir" checkout -q --force HEAD
+	git -C "$dir" clean -qfdx
+}
+
+for t in "${targets[@]}"; do
+	read -r name url commit pattern env <<<"$t"
+	clone "$name" "$url" "$commit"
+	dir="$work/src/$name"
+	envs=()
+	[ "$env" != "-" ] && envs=("$env")
+	# Warm the build cache, so no tool pays for the first compilation.
+	(cd "$dir" && env "${envs[@]}" go test -count=1 "$pattern" >/dev/null)
+	run "$name" gomagi "$dir" "$env" "$work/tools/gomagi/gomagi" run --workers "$workers" --output "$work/runs/$name-gomagi.json" "$pattern"
+	run "$name" gomagi-covering-only "$dir" "$env" "$work/tools/gomagi/gomagi" run --workers "$workers" --covering-only --output "$work/runs/$name-gomagi-covering-only.json" "$pattern"
+	run "$name" gremlins "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --output "$work/runs/$name-gremlins.json" "$pattern"
+	run "$name" mutesting-v2 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --logger-summary-json "$pattern"
+	run "$name" mutesting-v2-per-test "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --coverage --per-test --logger-summary-json "$pattern"
+	run "$name" mutesting-avito "$dir" "$env" "$work/tools/mutesting-avito/go-mutesting" "$pattern"
+done
+echo "finished" >&2
