@@ -13,7 +13,7 @@ Each package owns one job, and dependencies point downward in this list. `.go-ar
 - `internal/load` loads packages with types; `internal/mutant` finds sites and mutants; `internal/schemata` rewrites sources so one binary holds every mutant.
 - `internal/gotool` runs the go command and test binaries; `internal/coverage` reads coverage profiles; `internal/diff` reads which lines changed since a git revision.
 - Test binaries run in the package directory, as under `go test`: the rewritten sources reach the compiler through an overlay, so nothing in the module is copied or changed. What mutants write there is undone by the guard in `engine/guard.go`.
-- `internal/dev/harai` and `cmd/internal/harai` are maintainer checks, never imported by the command.
+- `internal/dev/harai` and `cmd/internal/harai` are maintainer checks, never imported by the command; `internal/dev/docgen` and `cmd/internal/docgen` generate the parts of the README and the website that restate the code and check the rest against it.
 
 Go-specific knowledge lives in `load`, `mutant`, `schemata`, `gotool` and `coverage`. Keep it there: support for another language would add sibling packages, not branches inside `engine`, `report` or `cli`.
 
@@ -36,4 +36,4 @@ The rewriting splices text into the original source and must keep every line num
 - A bug fix starts with a failing test. Prefer readable table cases with explicit inputs and outputs, and use `t.Parallel` when tests are independent.
 - Command-line behavior is tested with atago scenarios in `e2e/atago`, against the fixture modules in `testdata`.
 - A claim about speed or accuracy in the README needs a measurement that can be repeated: name the command, the package, the machine and the gremlins version it was compared with.
-- The README states only what exists today.
+- The README states only what exists today. `make docs` regenerates the flag table, the mutant table and the example outputs; `make lint` fails when the README or the website names a flag gomagi does not have or a generated part drifts.

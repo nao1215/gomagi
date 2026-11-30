@@ -24,6 +24,8 @@ components:
   diff: { in: internal/diff }
   harai: { in: internal/dev/harai }
   haraiMain: { in: cmd/internal/harai }
+  docgen: { in: internal/dev/docgen }
+  docgenMain: { in: cmd/internal/docgen }
 commonComponents: []
 deps:
   main:
@@ -41,5 +43,9 @@ deps:
     mayDependOn: [mutant]
   haraiMain:
     mayDependOn: [harai]
+  docgenMain:
+    mayDependOn: [docgen]
+  docgen:
+    mayDependOn: [cli, mutant]
   harai:
     canUse: [xtools]

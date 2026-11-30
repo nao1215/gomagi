@@ -3,9 +3,9 @@
 //
 // A Site is one operator occurrence in the source; it carries one or more
 // Mutants (a comparison such as < has a boundary and a negation mutant). The
-// operator set matches the defaults of gremlins so that scores stay
-// comparable: arithmetic, conditional boundary, conditional negation,
-// increment/decrement and unary negation. Unlike gremlins, a binary minus is
-// one arithmetic mutant rather than two identical ones, and string
-// concatenation is not mutated because "a" - "b" does not compile.
+// eleven kinds and their names are those of gremlins, so reports compare line
+// by line; Kinds lists them. Unlike gremlins, a binary minus is one
+// arithmetic mutant rather than two identical ones, and no mutant that cannot
+// compile is made: string concatenation keeps its +, a break outside a loop
+// keeps its break, and %= is only removed.
 package mutant

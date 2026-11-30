@@ -39,6 +39,26 @@ const (
 	InvertBitwiseAssignments Kind = "INVERT_BITWISE_ASSIGNMENTS"
 )
 
+// Kinds lists every kind in the order the documentation shows them, with
+// the change each makes, written as Markdown. internal/dev/docgen renders
+// the table of mutants from it.
+var Kinds = []struct {
+	Kind   Kind
+	Change string
+}{
+	{ArithmeticBase, "`+` and `-` swap, `*` and `/` swap, `%` becomes `*` (numbers only)"},
+	{ConditionalsBoundary, "`<` becomes `<=`, `>` becomes `>=`, and back"},
+	{ConditionalsNegation, "`==` and `!=` swap, `<` becomes `>=`, `>` becomes `<=`"},
+	{IncrementDecrement, "`++` and `--` swap"},
+	{InvertNegatives, "`-x` becomes `+x`"},
+	{InvertLogical, "`&&` and `\\|\\|` swap"},
+	{InvertLoopCtrl, "`break` and `continue` swap inside a loop"},
+	{InvertAssignments, "`+=` and `-=` swap, `*=` and `/=` swap"},
+	{RemoveSelfAssignments, "`x op= y` becomes `x = y`"},
+	{InvertBitwise, "`&` and `\\|` swap, `<<` and `>>` swap, `^` and `&^` become `&`"},
+	{InvertBitwiseAssignments, "the same for `&=`, `\\|=`, `^=`, `&^=`, `<<=` and `>>=`"},
+}
+
 // Shape is how a site is rewritten so that one compiled binary can switch
 // between the original and each of its mutants at run time.
 type Shape int

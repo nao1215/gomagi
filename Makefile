@@ -5,7 +5,7 @@ ATAGO ?= atago
 # The base the complexity check compares with.
 BASE ?= origin/main
 
-.PHONY: build test coverage lint arch tidy complexity harai e2e mutation demo website clean help
+.PHONY: build test coverage lint arch tidy complexity harai e2e mutation demo website docs docs-check clean help
 .DEFAULT_GOAL := help
 
 build: ## Build the gomagi command into the repository root
@@ -26,7 +26,7 @@ coverage: ## Write cover.out from the unit tests and the E2E specs combined
 	$(GO) tool covdata textfmt -i="$$work/unit,$$work/e2e" -o=cover.out; \
 	$(GO) tool cover -func=cover.out | tail -n 1
 
-lint: tidy arch complexity harai ## Run every linter
+lint: tidy arch complexity harai docs-check ## Run every linter
 	$(GOLANGCI_LINT) run ./...
 	$(GOLANGCI_LINT) fmt --diff
 
@@ -44,6 +44,12 @@ harai: ## Check for unreachable functions, duplicated statements and misnamed te
 
 e2e: build ## Run the atago specs against the gomagi command
 	GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci e2e/atago
+
+docs: ## Regenerate the parts of README.md and website/content that restate the code
+	$(GO) run ./cmd/internal/docgen
+
+docs-check: ## Fail when README.md or website/content drift from the code
+	$(GO) run ./cmd/internal/docgen --check
 
 website: ## Build the documentation site into website/public
 	cd website && hugo --gc --minify --cleanDestinationDir

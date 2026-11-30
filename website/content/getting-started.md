@@ -14,8 +14,9 @@ gomagi run ./...
 
 On a terminal gomagi draws a row per package with one mark per mutant. Written to a pipe or a CI log, it prints a line per package instead. On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/main/testdata/calc):
 
+<!-- output: testdata/calc -->
 ```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 158ms, coverage 10ms
+example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 149ms, coverage 38ms
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
 LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
 
@@ -23,7 +24,7 @@ Killed: 22, Lived: 2, Not covered: 2
 Timed out: 1, Not viable: 0
 Mutation score: 91.67%
 Mutant coverage: 92.59%
-Elapsed: 355ms
+Elapsed: 377ms
 ```
 
 ## Read the result

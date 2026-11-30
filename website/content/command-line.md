@@ -14,18 +14,22 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 
 ## Flags
 
-| Flag | Default | Meaning |
-|---|---|---|
-| `--workers N` | half the CPUs | test binaries run at the same time |
-| `--covering-only` | off | report a mutant the covering tests let live as lived without running the rest of the tests |
-| `--diff REV` | | mutate only the lines changed since the git revision REV, such as `origin/main` |
-| `--min-score P` | 0 | exit 3 when the mutation score is below P percent |
-| `--shard K/N` | | run only the K-th of N equal parts of the mutants, for N parallel CI jobs |
-| `--output FILE` | | also write a report to FILE: HTML when FILE ends in `.html`, JSON otherwise |
-| `--matrix` | off | run every covering test of each mutant and print how many mutants each test kills |
-| `--verify N` | 0 | per package, compile N switched mutants on their own and fail when an outcome differs |
-| `--tags TAG,...` | | build tags |
-| `--memory-limit MIB` | 4096 | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed |
+<!-- BEGIN GENERATED: flags -->
+| Flag | Meaning |
+|---|---|
+| `--workers N` | test binaries run at the same time (default: half the CPUs) |
+| `--covering-only` | report a mutant the covering tests let live as lived without running the rest of the tests; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
+| `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
+| `--tags TAG,...` | build tags |
+| `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
+| `--matrix` | run every covering test of a mutant and report which tests kill which mutants |
+| `--shard K/N` | run only the K-th of N equal parts of the mutants, for N parallel CI jobs |
+| `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
+| `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent |
+| `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096) |
+| `--version` | print the version |
+| `--help` | print this help |
+<!-- END GENERATED: flags -->
 
 ### --covering-only
 
