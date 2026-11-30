@@ -65,6 +65,24 @@ func (e Executed) Runs(file string, p, anchor Pos) int64 {
 	return 0
 }
 
+// FirstIn returns how many times the block that starts first between from
+// and to, both included, ran; 0 when no block starts there. The first block
+// of a loop body runs once per iteration, whether the compiler starts it at
+// the opening brace or at the first statement.
+func (e Executed) FirstIn(file string, from, to Pos) int64 {
+	var first *Block
+	for i := range e[file] {
+		b := &e[file][i]
+		if from.compare(b.Start) <= 0 && b.Start.compare(to) <= 0 && (first == nil || b.Start.compare(first.Start) < 0) {
+			first = b
+		}
+	}
+	if first == nil {
+		return 0
+	}
+	return first.Count
+}
+
 // Parse reads a profile written by -test.coverprofile. Only blocks of the
 // package importPath, whose files live in dir, are kept.
 func Parse(profile []byte, importPath, dir string) (Executed, error) {

@@ -176,10 +176,10 @@ func TestLoopBody(t *testing.T) {
 	// Line 4 holds the condition and the post statement of a for loop, line
 	// 5 a site in its body, line 7 a site outside any loop header.
 	src := "package p\n\nfunc f(v int) int {\n\tfor i := 0; i < v; i++ {\n\t\tv = v + 1\n\t}\n\treturn v - 1\n}\n"
-	want := map[string][2]int{"4 <": {4, 26}, "4 ++": {4, 26}, "5 +": {0, 0}, "7 -": {0, 0}}
-	got := map[string][2]int{}
+	want := map[string][4]int{"4 <": {4, 25, 6, 2}, "4 ++": {4, 25, 6, 2}, "5 +": {}, "7 -": {}}
+	got := map[string][4]int{}
 	for _, s := range find(t, src) {
-		got[fmt.Sprintf("%d %s", s.Line, s.Op)] = [2]int{s.BodyLine, s.BodyColumn}
+		got[fmt.Sprintf("%d %s", s.Line, s.Op)] = s.Body
 	}
 	for k, w := range want {
 		if got[k] != w {

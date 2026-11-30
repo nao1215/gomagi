@@ -110,3 +110,29 @@ func normalize(e Executed) Executed {
 	}
 	return out
 }
+
+func TestFirstInTakesTheFirstBlockOfARange(t *testing.T) {
+	t.Parallel()
+	dir := filepath.FromSlash("/src/loop")
+	file := filepath.Join(dir, "loop.go")
+	cases := []struct {
+		name, profile string
+		want          int64
+	}{
+		{"the body starts at the brace (Go 1.26)", "mode: count\nexample.com/loop/loop.go:7.21,9.25 2 1\nexample.com/loop/loop.go:9.25,11.3 1 3000000\nexample.com/loop/loop.go:12.2,12.10 1 1\n", 3000000},
+		{"the body starts at its first statement (Go 1.27)", "mode: count\nexample.com/loop/loop.go:8.2,9.25 2 1\nexample.com/loop/loop.go:10.3,11.1 1 3000000\nexample.com/loop/loop.go:12.2,12.10 1 1\n", 3000000},
+		{"an empty body", "mode: count\nexample.com/loop/loop.go:8.2,9.25 2 1\nexample.com/loop/loop.go:12.2,12.10 1 1\n", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, err := Parse([]byte(c.profile), "example.com/loop", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := e.FirstIn(file, Pos{9, 25}, Pos{11, 2}); got != c.want {
+				t.Errorf("FirstIn = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
