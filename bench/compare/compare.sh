@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Measures gomagi against other Go mutation testing tools on the same
-# packages, with the same number of workers, one run at a time.
+# packages, with the same number of workers, one run at a time. Run it on an
+# otherwise idle machine; anything else running skews the times.
 #
 # Usage: bench/compare/compare.sh WORKDIR
 #
@@ -17,11 +18,10 @@ limit=3600 # seconds per run; a run that takes longer is reported as such
 
 mkdir -p "$work/tools" "$work/src" "$work/runs"
 
-# Tools at fixed versions. avito-tech/go-mutesting has no tags; the commit is
-# its newest at the time of writing.
+# Tools at fixed versions. go-mutesting is the jonbaldie fork, which
+# continues avito-tech/go-mutesting.
 GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
 GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
-GOBIN="$work/tools/mutesting-avito" go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@9ce5f731e321
 (cd "$root" && go build -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
 # Measured packages: module, commit, package pattern, extra environment.
@@ -85,8 +85,11 @@ for t in "${targets[@]}"; do
 	run "$name" gomagi "$dir" "$env" "$work/tools/gomagi/gomagi" run --workers "$workers" --output "$work/runs/$name-gomagi.json" "$pattern"
 	run "$name" gomagi-covering-only "$dir" "$env" "$work/tools/gomagi/gomagi" run --workers "$workers" --covering-only --output "$work/runs/$name-gomagi-covering-only.json" "$pattern"
 	run "$name" gremlins "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --output "$work/runs/$name-gremlins.json" "$pattern"
+	# gremlins counts compilation inside its time limit, so its default limit
+	# times out most mutants of a package with fast tests; ten is the factor
+	# gomagi uses.
+	run "$name" gremlins-timeout-10 "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --timeout-coefficient 10 --output "$work/runs/$name-gremlins-timeout-10.json" "$pattern"
 	run "$name" mutesting-v2 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --logger-summary-json "$pattern"
 	run "$name" mutesting-v2-per-test "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --coverage --per-test --logger-summary-json "$pattern"
-	run "$name" mutesting-avito "$dir" "$env" "$work/tools/mutesting-avito/go-mutesting" "$pattern"
 done
 echo "finished" >&2
