@@ -30,38 +30,39 @@ func (p Pos) compare(q Pos) int {
 type Block struct {
 	Start Pos
 	End   Pos
-	// Ran reports that the block ran at least once.
-	Ran bool
+	// Count is how many times the block ran; profiles written in set mode
+	// record 1 for any number of runs.
+	Count int64
 }
 
 func (b Block) contains(p Pos) bool {
 	return b.Start.compare(p) <= 0 && p.compare(b.End) <= 0
 }
 
-// Covers reports whether the code at p ran. A block is a run of statements
-// without branches, so a position inside a counted block ran exactly when
-// the block did. Some positions lie in no block, such as the condition of a
-// case clause or the post statement of a for loop; for those the answer is
-// whether the statement at anchor ran.
-func (e Executed) Covers(file string, p, anchor Pos) bool {
+// Runs returns how many times the code at p ran. A block is a run of
+// statements without branches, so a position inside a counted block ran as
+// often as the block did. Some positions lie in no block, such as the
+// condition of a case clause or the post statement of a for loop; for those
+// the count is that of the block holding the statement at anchor.
+func (e Executed) Runs(file string, p, anchor Pos) int64 {
 	inBlock := false
 	for _, b := range e[file] {
 		if b.contains(p) {
-			if b.Ran {
-				return true
+			if b.Count > 0 {
+				return b.Count
 			}
 			inBlock = true
 		}
 	}
 	if inBlock {
-		return false
+		return 0
 	}
 	for _, b := range e[file] {
-		if b.Ran && b.contains(anchor) {
-			return true
+		if b.Count > 0 && b.contains(anchor) {
+			return b.Count
 		}
 	}
-	return false
+	return 0
 }
 
 // Parse reads a profile written by -test.coverprofile. Only blocks of the
@@ -86,7 +87,7 @@ func Parse(profile []byte, importPath, dir string) (Executed, error) {
 		if err != nil {
 			return nil, err
 		}
-		b.Ran = count > 0
+		b.Count = count
 		abs := filepath.Join(dir, path.Base(file))
 		executed[abs] = append(executed[abs], b)
 	}
@@ -97,7 +98,7 @@ func Parse(profile []byte, importPath, dir string) (Executed, error) {
 }
 
 // parseBlock reads "startLine.startCol,endLine.endCol statements count".
-func parseBlock(block string) (Block, int, error) {
+func parseBlock(block string) (Block, int64, error) {
 	fields := strings.Fields(block)
 	if len(fields) != 3 {
 		return Block{}, 0, fmt.Errorf("coverage profile: malformed block %q", block)
@@ -114,7 +115,7 @@ func parseBlock(block string) (Block, int, error) {
 	if err != nil {
 		return Block{}, 0, err
 	}
-	count, err := strconv.Atoi(fields[2])
+	count, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil {
 		return Block{}, 0, fmt.Errorf("coverage profile: malformed count %q", fields[2])
 	}

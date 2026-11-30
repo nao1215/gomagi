@@ -24,6 +24,29 @@ const (
 	IncrementDecrement Kind = "INCREMENT_DECREMENT"
 	// InvertNegatives drops a unary minus: -x becomes +x.
 	InvertNegatives Kind = "INVERT_NEGATIVES"
+	// InvertLogical swaps && and ||.
+	InvertLogical Kind = "INVERT_LOGICAL"
+	// InvertLoopCtrl swaps break and continue inside a loop.
+	InvertLoopCtrl Kind = "INVERT_LOOPCTRL"
+	// InvertAssignments swaps += and -=, *= and /=.
+	InvertAssignments Kind = "INVERT_ASSIGNMENTS"
+	// RemoveSelfAssignments turns x op= y into x = y.
+	RemoveSelfAssignments Kind = "REMOVE_SELF_ASSIGNMENTS"
+	// InvertBitwise swaps & and |, << and >>, and turns ^ and &^ into &.
+	InvertBitwise Kind = "INVERT_BITWISE"
+	// InvertBitwiseAssignments does the same to &=, |=, ^=, &^=, <<= and >>=.
+	InvertBitwiseAssignments Kind = "INVERT_BITWISE_ASSIGNMENTS"
+)
+
+// Operators selects which kinds Find produces.
+type Operators int
+
+const (
+	// DefaultOperators are the five kinds gremlins enables by default:
+	// arithmetic, both conditional kinds, increment/decrement and negation.
+	DefaultOperators Operators = iota
+	// AllOperators adds logical, loop-control, assignment and bitwise kinds.
+	AllOperators
 )
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -43,6 +66,15 @@ const (
 	ShapeIncDec
 	// ShapeNegation rewrites -x as a call to a negation helper.
 	ShapeNegation
+	// ShapeLogical rewrites x && y as a call that receives y as a function,
+	// so y is still evaluated only when the operator needs it.
+	ShapeLogical
+	// ShapeBranch rewrites break as if switch { continue } else { break }.
+	ShapeBranch
+	// ShapeAssign rewrites x += y as a call that receives the address of x.
+	ShapeAssign
+	// ShapeBitwise rewrites x & y or x << y as a call to a bitwise helper.
+	ShapeBitwise
 )
 
 // Mutant is one replacement of one operator.
@@ -91,13 +123,13 @@ type Site struct {
 
 // Find returns the sites of every file in files, in source order, with
 // mutant IDs numbered from 1. Generated files and cgo files are skipped.
-func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package) []Site {
+func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package, ops Operators) []Site {
 	var sites []Site
 	for _, file := range files {
 		if ast.IsGenerated(file) || importsC(file) {
 			continue
 		}
-		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info)}
+		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), all: ops == AllOperators}
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok {
 				site.AnchorLine, site.AnchorColumn = f.anchor(n, stack)
@@ -132,6 +164,7 @@ func Count(sites []Site) int {
 }
 
 type finder struct {
+	all   bool
 	fset  *token.FileSet
 	info  *types.Info
 	pkg   *types.Package
@@ -156,6 +189,14 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		// The helper receives &x, and a map element has no address.
 		s.Fallback = f.mapElement(n.X)
 		return s, true
+	case *ast.AssignStmt:
+		if f.all {
+			return f.assign(n)
+		}
+	case *ast.BranchStmt:
+		if f.all {
+			return f.branch(n, stack)
+		}
 	}
 	return Site{}, false
 }
@@ -185,17 +226,113 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 			{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]},
 		}
 	case token.EQL, token.NEQ:
-		s = f.newSite(ShapeEquality, n.Op, n.Pos(), n.End(), n.OpPos)
-		s.Mutants = []Mutant{{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}}
-		if constantContext(n, stack) {
-			s.Fallback, s.Constant = true, true
+		return f.boolean(n, stack, ShapeEquality, Mutant{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}), true
+	case token.LAND, token.LOR:
+		if !f.all {
+			return Site{}, false
 		}
-		return s, true
+		return f.boolean(n, stack, ShapeLogical, Mutant{Kind: InvertLogical, From: n.Op, To: logicalSwap[n.Op]}), true
+	case token.AND, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR:
+		if !f.all || !integer(f.info.TypeOf(n.X)) {
+			return Site{}, false
+		}
+		s = f.newSite(ShapeBitwise, n.Op, n.Pos(), n.End(), n.OpPos)
+		s.Mutants = []Mutant{{Kind: InvertBitwise, From: n.Op, To: bitwiseSwap[n.Op]}}
+		if shift(n.Op) && f.info.Types[n.X].Value != nil && f.info.Types[n].Value == nil {
+			// A constant shifted by a variable takes the type of its context,
+			// which a helper call would not see: the count says nothing about
+			// it, so the type is spelled out.
+			f.nameResult(&s, n)
+			return s, true
+		}
 	default:
 		return Site{}, false
 	}
 	f.constant(&s, n, stack)
 	return s, true
+}
+
+// boolean builds the site of an operator whose result is a boolean and
+// whose rewriting names no type, so only a constant context stops it.
+func (f *finder) boolean(n *ast.BinaryExpr, stack []ast.Node, shape Shape, m Mutant) Site {
+	s := f.newSite(shape, n.Op, n.Pos(), n.End(), n.OpPos)
+	s.Mutants = []Mutant{m}
+	if constantContext(n, stack) {
+		s.Fallback, s.Constant = true, true
+	}
+	return s
+}
+
+// nameResult spells the final type of n as the helper's type argument, or
+// sends the site to the one-at-a-time path when the file cannot name it.
+func (f *finder) nameResult(s *Site, n ast.Expr) {
+	t := f.info.TypeOf(n)
+	name, ok := f.typeName(t)
+	if !ok || untyped(t) {
+		s.Fallback = true
+		return
+	}
+	s.TypeArg = name
+}
+
+// assign finds the mutants of an assignment with an operator, such as
+// x += y: the inverted operator, and the plain assignment x = y.
+func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
+	if len(n.Lhs) != 1 {
+		return Site{}, false
+	}
+	t := f.info.TypeOf(n.Lhs[0])
+	remove := Mutant{Kind: RemoveSelfAssignments, From: n.Tok, To: token.ASSIGN}
+	var ms []Mutant
+	switch {
+	case n.Tok == token.ADD_ASSIGN && stringType(t):
+		ms = []Mutant{remove}
+	case n.Tok == token.REM_ASSIGN && integer(t):
+		ms = []Mutant{remove}
+	case assignSwap[n.Tok] != token.ILLEGAL && arithmetic(t):
+		ms = []Mutant{{Kind: InvertAssignments, From: n.Tok, To: assignSwap[n.Tok]}, remove}
+	case bitwiseAssignSwap[n.Tok] != token.ILLEGAL && integer(t):
+		ms = []Mutant{{Kind: InvertBitwiseAssignments, From: n.Tok, To: bitwiseAssignSwap[n.Tok]}, remove}
+	default:
+		return Site{}, false
+	}
+	s := f.newSite(ShapeAssign, n.Tok, n.Lhs[0].Pos(), n.End(), n.TokPos)
+	s.Mutants = ms
+	// The helper receives &x, and a map element has no address.
+	s.Fallback = f.mapElement(n.Lhs[0])
+	return s, true
+}
+
+// branch finds the mutant of an unlabeled break or continue. A break
+// outside any loop has no continue to become, so it has no mutant.
+func (f *finder) branch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
+	if n.Label != nil || (n.Tok != token.BREAK && n.Tok != token.CONTINUE) {
+		return Site{}, false
+	}
+	if n.Tok == token.BREAK && !insideLoop(stack) {
+		return Site{}, false
+	}
+	to := token.BREAK
+	if n.Tok == token.BREAK {
+		to = token.CONTINUE
+	}
+	s := f.newSite(ShapeBranch, n.Tok, n.Pos(), n.End(), n.TokPos)
+	s.Mutants = []Mutant{{Kind: InvertLoopCtrl, From: n.Tok, To: to}}
+	return s, true
+}
+
+// insideLoop reports whether the innermost function around the end of stack
+// has a for statement around it.
+func insideLoop(stack []ast.Node) bool {
+	for _, n := range slices.Backward(stack) {
+		switch n.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			return true
+		case *ast.FuncLit, *ast.FuncDecl:
+			return false
+		}
+	}
+	return false
 }
 
 // constant decides how a site whose operands are all constants is handled:
@@ -214,7 +351,7 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		return
 	}
 	t := f.info.TypeOf(operand)
-	if b, ok := t.(*types.Basic); ok && b.Info()&types.IsUntyped != 0 {
+	if untyped(t) {
 		s.Fallback = true
 		return
 	}
@@ -318,6 +455,33 @@ func arithmetic(t types.Type) bool {
 	return false
 }
 
+// integer reports whether t supports the bitwise operators; type parameters
+// are accepted as in arithmetic.
+func integer(t types.Type) bool {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&types.IsInteger != 0
+	case *types.Interface:
+		_, isParam := t.(*types.TypeParam)
+		return isParam
+	}
+	return false
+}
+
+func stringType(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+func untyped(t types.Type) bool {
+	b, ok := t.(*types.Basic)
+	return ok && b.Info()&types.IsUntyped != 0
+}
+
+func shift(op token.Token) bool {
+	return op == token.SHL || op == token.SHR
+}
+
 func importsC(file *ast.File) bool {
 	for _, spec := range file.Imports {
 		if spec.Path.Value == `"C"` {
@@ -373,4 +537,34 @@ var negationSwap = map[token.Token]token.Token{
 	token.GEQ: token.LSS,
 	token.EQL: token.NEQ,
 	token.NEQ: token.EQL,
+}
+
+var logicalSwap = map[token.Token]token.Token{
+	token.LAND: token.LOR,
+	token.LOR:  token.LAND,
+}
+
+var bitwiseSwap = map[token.Token]token.Token{
+	token.AND:     token.OR,
+	token.OR:      token.AND,
+	token.XOR:     token.AND,
+	token.AND_NOT: token.AND,
+	token.SHL:     token.SHR,
+	token.SHR:     token.SHL,
+}
+
+var assignSwap = map[token.Token]token.Token{
+	token.ADD_ASSIGN: token.SUB_ASSIGN,
+	token.SUB_ASSIGN: token.ADD_ASSIGN,
+	token.MUL_ASSIGN: token.QUO_ASSIGN,
+	token.QUO_ASSIGN: token.MUL_ASSIGN,
+}
+
+var bitwiseAssignSwap = map[token.Token]token.Token{
+	token.AND_ASSIGN:     token.OR_ASSIGN,
+	token.OR_ASSIGN:      token.AND_ASSIGN,
+	token.XOR_ASSIGN:     token.AND_ASSIGN,
+	token.AND_NOT_ASSIGN: token.AND_ASSIGN,
+	token.SHL_ASSIGN:     token.SHR_ASSIGN,
+	token.SHR_ASSIGN:     token.SHL_ASSIGN,
 }

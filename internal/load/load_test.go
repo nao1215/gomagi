@@ -15,7 +15,7 @@ func TestPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgs, err := Packages(dir, []string{"."}, "")
+	pkgs, err := Packages(dir, []string{"."}, "", mutant.DefaultOperators)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +50,10 @@ func TestPackagesErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(empty, "docs"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Packages(empty, []string{"./..."}, ""); !errors.Is(err, ErrNoPackages) {
+	if _, err := Packages(empty, []string{"./..."}, "", mutant.DefaultOperators); !errors.Is(err, ErrNoPackages) {
 		t.Errorf("a module without Go files: err = %v, want ErrNoPackages", err)
 	}
-	if _, err := Packages(dir, []string{"./missing"}, ""); err == nil {
+	if _, err := Packages(dir, []string{"./missing"}, "", mutant.DefaultOperators); err == nil {
 		t.Error("a missing directory: err = nil, want an error")
 	}
 }

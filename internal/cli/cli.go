@@ -14,6 +14,7 @@ import (
 
 	"github.com/nao1215/gomagi/internal/diff"
 	"github.com/nao1215/gomagi/internal/engine"
+	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -75,6 +76,7 @@ type runFlags struct {
 	confirm   string
 	diff      string
 	matrix    bool
+	operators string
 }
 
 func newRunFlags(out io.Writer) *runFlags {
@@ -83,13 +85,14 @@ func newRunFlags(out io.Writer) *runFlags {
 	f.fs.IntVar(&f.workers, "workers", runtime.NumCPU()/2, "test binaries run at the same time")
 	f.fs.Float64Var(&f.timeout, "timeout-coefficient", 10, "multiplier on the unmutated test time before a mutant counts as timed out")
 	f.fs.StringVar(&f.tags, "tags", "", "comma-separated build tags")
+	f.fs.StringVar(&f.operators, "operators", "default", `"default" for the five gremlins default kinds, "all" to add logical, loop-control, assignment and bitwise kinds`)
 	f.fs.StringVar(&f.output, "output", "", "also write a JSON report to this file")
 	f.fs.Float64Var(&f.threshold, "threshold-efficacy", 0, "exit 3 when test efficacy is below this percentage")
 	f.fs.StringVar(&f.confirm, "confirm", "suite", `how a mutant the covering tests let live is confirmed: "suite" runs every test, "covering" trusts the covering tests`)
 	f.fs.StringVar(&f.diff, "diff", "", "mutate only the lines changed since this git revision, such as origin/main")
 	f.fs.BoolVar(&f.matrix, "matrix", false, "run every covering test of a mutant and report which tests kill which mutants")
 	f.fs.IntVar(&f.verify, "verify", 0, "per package, compile this many switched mutants on their own and fail if an outcome differs")
-	f.fs.Uint64Var(&f.memory, "memory-limit", 4096, "stop a test process whose resident memory passes this many MiB (Linux), 0 for no limit; such a mutant counts as killed")
+	f.fs.Uint64Var(&f.memory, "memory-limit", 4096, "stop a mutant whose test process holds more than this many MiB, 0 for no limit; such a mutant counts as killed")
 	f.fs.Usage = func() {
 		if _, err := fmt.Fprint(f.fs.Output(), usage); err != nil {
 			f.usageErr = err
@@ -110,6 +113,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	if f.confirm != "suite" && f.confirm != "covering" {
 		return diagnose(stderr, ExitUsage, fmt.Sprintf("--confirm must be suite or covering, not %q", f.confirm))
+	}
+	if f.operators != "default" && f.operators != "all" {
+		return diagnose(stderr, ExitUsage, fmt.Sprintf("--operators must be default or all, not %q", f.operators))
 	}
 	opts, err := f.options(ctx, stderr)
 	if err != nil {
@@ -133,6 +139,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return ExitOK
 }
 
+var operators = map[string]mutant.Operators{"default": mutant.DefaultOperators, "all": mutant.AllOperators}
+
 // options turns the parsed flags into engine options for the current
 // directory, reading the git diff when --diff names a revision.
 func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Options, error) {
@@ -145,7 +153,7 @@ func (f *runFlags) options(ctx context.Context, progress io.Writer) (engine.Opti
 		return engine.Options{}, fmt.Errorf("working directory: %w", err)
 	}
 	opts := engine.Options{
-		Dir: dir, Patterns: patterns, Tags: f.tags,
+		Dir: dir, Patterns: patterns, Tags: f.tags, Operators: operators[f.operators],
 		Workers: max(1, f.workers), TimeoutCoefficient: f.timeout, Progress: progress,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.confirm == "covering", Matrix: f.matrix,
 	}

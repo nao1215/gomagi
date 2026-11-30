@@ -26,7 +26,7 @@ func TestRunOnFixture(t *testing.T) {
 		counts[m.Status]++
 		byPlace[place(m)] = m
 	}
-	want := map[Status]int{Killed: 21, Lived: 2, NotCovered: 2}
+	want := map[Status]int{Killed: 20, Lived: 2, NotCovered: 2, TimedOut: 1}
 	for status, n := range want {
 		if counts[status] != n {
 			t.Errorf("%s: got %d, want %d (all: %v)", status, counts[status], n, counts)
@@ -40,7 +40,7 @@ func TestRunOnFixture(t *testing.T) {
 	}{
 		{"an unchecked boundary lives", "13:7 CONDITIONALS_BOUNDARY", Lived, false},
 		{"a checked negation is killed", "13:7 CONDITIONALS_NEGATION", Killed, false},
-		{"an endless allocation is stopped by the memory cap", "74:4 INCREMENT_DECREMENT", Killed, false},
+		{"an endless loop is stopped by its own run count", "74:4 INCREMENT_DECREMENT", TimedOut, false},
 		{"a constant declaration is rebuilt and reached by every test", "9:17 ARITHMETIC_BASE", Killed, true},
 		{"a typed constant operand is switched", "56:31 ARITHMETIC_BASE", Killed, false},
 		{"a function no test calls is not covered", "81:10 ARITHMETIC_BASE", NotCovered, false},

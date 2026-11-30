@@ -66,7 +66,7 @@ func TestRunOnFixture(t *testing.T) {
 	if code != ExitThreshold {
 		t.Fatalf("code = %d, want %d\nstderr: %s", code, ExitThreshold, stderr.String())
 	}
-	for _, want := range []string{"Killed: 21, Lived: 2, Not covered: 2", "Kills by test (example.com/calc):"} {
+	for _, want := range []string{"Killed: 20, Lived: 2, Not covered: 2", "Kills by test (example.com/calc):"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}
@@ -78,7 +78,7 @@ func TestRunOnFixture(t *testing.T) {
 	var r struct {
 		Killed int `json:"mutants_killed"`
 	}
-	if err := json.Unmarshal(b, &r); err != nil || r.Killed != 21 {
+	if err := json.Unmarshal(b, &r); err != nil || r.Killed != 20 {
 		t.Errorf("report killed = %d, %v", r.Killed, err)
 	}
 }

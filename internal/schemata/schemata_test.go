@@ -26,7 +26,7 @@ func rewrite(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.AllOperators)
 	out := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)
 	return string(out["/p/p.go"])
 }
@@ -69,6 +69,31 @@ func TestRewrite(t *testing.T) {
 			want: "package p\n\nfunc f() int64 { return _gomagiNeg[int64](1, 1) }\n",
 		},
 		{
+			name: "&& keeps short-circuit evaluation by passing its right side as a function",
+			src:  "package p\n\nfunc f(a, b bool) bool { return a && b }\n",
+			want: "package p\n\nfunc f(a, b bool) bool { return _gomagiLand(1, a , func() bool { return  b }) }\n",
+		},
+		{
+			name: "break switches to continue inside an if statement",
+			src:  "package p\n\nfunc f() {\n\tfor {\n\t\tbreak\n\t}\n}\n",
+			want: "package p\n\nfunc f() {\n\tfor {\n\t\tif _gomagiOn(1) { continue } else { break }\n\t}\n}\n",
+		},
+		{
+			name: "an assignment with an operator passes the inverted and the removal mutant",
+			src:  "package p\n\nfunc f(x, y int) int {\n\tx += y\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(x, y int) int {\n\t_gomagiAddAssign(1, 2, &(x ), y)\n\treturn x\n}\n",
+		},
+		{
+			name: "string += has only the removal mutant",
+			src:  "package p\n\nfunc f(x, y string) string {\n\tx += y\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(x, y string) string {\n\t_gomagiStrAddAssign(0, 1, &(x ), y)\n\treturn x\n}\n",
+		},
+		{
+			name: "a shifted constant names the result type",
+			src:  "package p\n\nfunc f(n uint) uint64 { return 1 << n }\n",
+			want: "package p\n\nfunc f(n uint) uint64 { return _gomagiShl[uint64](1, 1 , n) }\n",
+		},
+		{
 			name: "a constant declaration is left for one-at-a-time builds",
 			src:  "package p\n\nconst n = 4 * 25\n",
 			want: "",
@@ -102,11 +127,28 @@ import "time"
 
 type celsius float64
 
-func f(a, b int, c celsius, d time.Duration, xs []int, m map[string]int) (bool, celsius, time.Duration) {
+type flags uint8
+
+func f(a, b int, c celsius, d time.Duration, xs []int, m map[string]int, s string, fl flags, n uint) (bool, celsius, time.Duration) {
 	xs[0]++
 	m["k"] += 1
 	x := a%b*2 - -a
-	return x <= b && c > 1.5 || a != b, -c * 2, d * (3 * time.Second) / 2
+	x += b
+	x <<= n
+	x %= 7
+	s += "!"
+	fl |= 1 << 2
+	fl &^= flags(a) & 3
+	var wide uint64 = 1 << n
+	for i := range xs {
+		if i > 2 {
+			break
+		}
+		if xs[i] == 0 {
+			continue
+		}
+	}
+	return x <= b && c > 1.5 || a != b && s != "" && wide > 0, -c * 2, d * (3 * time.Second) / 2
 }
 `
 	got := rewrite(t, src)

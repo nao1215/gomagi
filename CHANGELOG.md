@@ -14,3 +14,5 @@ All notable changes to this project are documented in this file. The format is b
 - `--diff REV` mutates only the lines changed since a git revision.
 - `--matrix` runs every covering test of a mutant and reports, per test, how many mutants it kills and how many no other test kills.
 - A package that cannot be mutated, such as one whose tests already fail, is reported after the packages that finished instead of stopping the run.
+- `--operators all` adds the other six gremlins kinds: logical, loop-control, assignment, removed self-assignment, bitwise and bitwise-assignment mutants.
+- A mutant that runs far more often than its line runs without it stops its own test process as an endless loop, and one that holds more memory than `--memory-limit` stops it as killed, without waiting for the time limit.

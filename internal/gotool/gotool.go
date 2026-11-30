@@ -73,7 +73,7 @@ func (e *BuildError) Error() string {
 func BuildTest(ctx context.Context, o BuildOptions) error {
 	args := []string{"test", "-c", "-vet=off", "-o", o.Output}
 	if o.Cover {
-		args = append(args, "-cover", "-covermode=set")
+		args = append(args, "-cover", "-covermode=count")
 	}
 	if o.OverlayFile != "" {
 		args = append(args, "-overlay", o.OverlayFile)
@@ -156,7 +156,9 @@ type Result struct {
 	// OutOfMemory reports that the process was stopped for using more
 	// memory than Run.Memory allows.
 	OutOfMemory bool
-	Elapsed     time.Duration
+	// ExitCode is the exit status of a process that ran to its end.
+	ExitCode int
+	Elapsed  time.Duration
 	// Failed lists the top-level tests the binary reported as failing.
 	Failed []string
 }
@@ -213,7 +215,8 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		res.Passed = true
 		return res, nil
 	}
-	if _, exited := errors.AsType[*exec.ExitError](err); exited {
+	if exitErr, exited := errors.AsType[*exec.ExitError](err); exited {
+		res.ExitCode = exitErr.ExitCode()
 		return res, nil
 	}
 	return res, fmt.Errorf("run %s: %w", r.Bin, err)

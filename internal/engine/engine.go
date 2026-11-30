@@ -57,6 +57,8 @@ type Options struct {
 	Patterns []string
 	// Tags are build tags, comma separated.
 	Tags string
+	// Operators selects the mutation kinds.
+	Operators mutant.Operators
 	// Workers is how many test binaries run at the same time.
 	Workers int
 	// TimeoutCoefficient multiplies the time the selected tests took without
@@ -144,7 +146,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Progress == nil {
 		o.Progress = io.Discard
 	}
-	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags)
+	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags, o.Operators)
 	if err != nil {
 		return nil, err
 	}
@@ -210,8 +212,12 @@ type unit struct {
 	duration []time.Duration
 	excluded []bool
 	covering [][]int
-	full     time.Duration
-	runDirs  []string
+	// runs is how many times each site ran across the whole suite without
+	// a mutant; it sets how often a mutant may run before it is an endless
+	// loop.
+	runs    []int64
+	full    time.Duration
+	runDirs []string
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
@@ -422,6 +428,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	u.duration = make([]time.Duration, len(tests))
 	u.excluded = make([]bool, len(tests))
 	u.covering = make([][]int, len(u.sites))
+	u.runs = make([]int64, len(u.sites))
 	var mu sync.Mutex
 	err = parallel(ctx, r.opts.Workers, len(tests), func(w, i int) error {
 		profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
@@ -452,7 +459,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		defer mu.Unlock()
 		for s := range u.sites {
 			site := &u.sites[s]
-			if site.Constant || lines.Covers(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn}) {
+			runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
+			u.runs[s] += runs
+			if site.Constant || runs > 0 {
 				u.covering[s] = append(u.covering[s], i)
 			}
 		}
@@ -561,7 +570,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	}
 	e := &MismatchError{Checked: len(picks)}
 	for k, i := range picks {
-		if again[k].Status != shared[i].Status {
+		if !sameOutcome(again[k], shared[i]) {
 			e.Mismatches = append(e.Mismatches, Mismatch{
 				ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
 				Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
@@ -582,7 +591,11 @@ func (r *runner) one(ctx context.Context, u *unit, w int, j job) (Mutant, error)
 	if site.Fallback {
 		return r.rebuilt(ctx, u, w, j)
 	}
-	env := []string{schemata.EnvActive + "=" + strconv.Itoa(j.m.ID)}
+	env := []string{
+		schemata.EnvActive + "=" + strconv.Itoa(j.m.ID),
+		schemata.EnvHitLimit + "=" + strconv.FormatInt(hitLimit(u.runs[j.site]), 10),
+		schemata.EnvMemoryLimit + "=" + strconv.FormatUint(r.opts.MemoryLimit, 10),
+	}
 	return r.evaluate(ctx, u, w, j, newResult(site, j.m, Lived), u.bin, env)
 }
 
@@ -645,9 +658,27 @@ func (r *runner) selectedArgs(covering string) []string {
 	return []string{"-test.run", covering, "-test.failfast", "-test.count=1"}
 }
 
+// sameOutcome reports whether two runs of one mutant agree. A mutant that
+// runs away is stopped by whichever guard trips first: the shared binary
+// counts its runs, a separate build has only the time and memory limits.
+func sameOutcome(a, b Mutant) bool {
+	return a.Status == b.Status || (runaway(a) && runaway(b))
+}
+
+func runaway(m Mutant) bool {
+	return m.Status == TimedOut || m.OutOfMemory
+}
+
 // outcome records a run that ended the mutant and reports whether it did.
 func outcome(res *Mutant, run gotool.Result) bool {
 	switch {
+	case run.ExitCode == schemata.ExitEndless:
+		// The binary stopped itself: the mutant ran far more often than its
+		// site runs without it.
+		res.Status = TimedOut
+	case run.ExitCode == schemata.ExitMemory:
+		res.Status = Killed
+		res.OutOfMemory = true
 	case run.OutOfMemory:
 		res.Status = Killed
 		res.OutOfMemory = true
@@ -660,6 +691,17 @@ func outcome(res *Mutant, run gotool.Result) bool {
 		return false
 	}
 	return true
+}
+
+// Endless-loop detection inside the test binary: a mutant may run hitFactor
+// times as often as its site runs without it, and at least minHits times.
+const (
+	hitFactor = 100
+	minHits   = 1_000_000
+)
+
+func hitLimit(runs int64) int64 {
+	return max(runs*hitFactor, minHits)
 }
 
 func (r *runner) limit(d time.Duration) time.Duration {

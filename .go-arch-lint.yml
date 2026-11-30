@@ -30,7 +30,7 @@ deps:
   main:
     mayDependOn: [cli]
   cli:
-    mayDependOn: [engine, report, diff]
+    mayDependOn: [engine, report, diff, mutant]
   report:
     mayDependOn: [engine]
   engine:

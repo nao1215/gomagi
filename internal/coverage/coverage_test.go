@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-const profile = `mode: set
+const profile = `mode: count
 example.com/calc/calc.go:12.31,13.13 1 1
 example.com/calc/calc.go:13.13,15.3 1 0
-example.com/calc/calc.go:20.2,22.10 2 1
+example.com/calc/calc.go:20.2,22.10 2 7
 example.com/calc/sub/other.go:1.1,9.9 1 1
 `
 
@@ -24,19 +24,19 @@ func TestParseAndCovers(t *testing.T) {
 		name   string
 		p      Pos
 		anchor Pos
-		want   bool
+		want   int64
 	}{
-		{"inside a block that ran", Pos{12, 40}, Pos{1, 1}, true},
-		{"inside a block that never ran, even with a ran anchor", Pos{14, 5}, Pos{12, 31}, false},
-		{"outside every block, with an anchor in a block that ran", Pos{18, 5}, Pos{20, 2}, true},
-		{"outside every block, with an anchor nowhere", Pos{18, 5}, Pos{30, 1}, false},
-		{"the end position of a block is inside it", Pos{22, 10}, Pos{1, 1}, true},
+		{"inside a block that ran", Pos{12, 40}, Pos{1, 1}, 1},
+		{"inside a block that never ran, even with a ran anchor", Pos{14, 5}, Pos{12, 31}, 0},
+		{"outside every block, with an anchor in a block that ran", Pos{18, 5}, Pos{20, 2}, 7},
+		{"outside every block, with an anchor nowhere", Pos{18, 5}, Pos{30, 1}, 0},
+		{"the end position of a block is inside it", Pos{22, 10}, Pos{1, 1}, 7},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			if covered := got.Covers(file, c.p, c.anchor); covered != c.want {
-				t.Errorf("Covers(%v, anchor %v) = %v, want %v", c.p, c.anchor, covered, c.want)
+			if runs := got.Runs(file, c.p, c.anchor); runs != c.want {
+				t.Errorf("Runs(%v, anchor %v) = %d, want %d", c.p, c.anchor, runs, c.want)
 			}
 		})
 	}

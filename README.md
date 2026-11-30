@@ -38,25 +38,26 @@ gomagi run ./...
 On the fixture module in [testdata/calc](testdata/calc):
 
 ```text
-example.com/calc: 25 mutants (1 rebuilt one at a time), 9 tests, build 262ms, coverage 13ms
+example.com/calc: 25 mutants (1 rebuilt one at a time), 9 tests, build 287ms, coverage 11ms
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
 LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
 
-Killed: 21, Lived: 2, Not covered: 2
-Timed out: 0, Not viable: 0
-Test efficacy: 91.30%
+Killed: 20, Lived: 2, Not covered: 2
+Timed out: 1, Not viable: 0
+Test efficacy: 90.91%
 Mutator coverage: 92.00%
-Elapsed: 643ms
+Elapsed: 636ms
 ```
 
-A lived mutant is a change no test noticed: here no test calls `Clamp` with a value equal to its bounds. Test efficacy is killed / (killed + lived), and mutator coverage is the share of mutants some test executes, as gremlins defines them.
+A lived mutant is a change no test noticed: here no test calls `Clamp` with a value equal to its bounds. The timed-out mutant turns the `n--` of a countdown loop into `n++`, which never ends. Test efficacy is killed / (killed + lived), and mutator coverage is the share of mutants some test executes, as gremlins defines them.
 
 ## How it works
 
 1. Every operator gomagi can switch at run time becomes a call to a small helper, spliced into a copy of the source with every line number kept. One test binary per package then holds all mutants, and the environment variable `GOMAGI_ACTIVE` selects one.
 2. Each top-level test runs alone once, with coverage, to learn which mutants it reaches and how long it takes.
 3. Each mutant runs only the tests that reach it, fastest first, stopping at the first failure. Its time limit comes from those tests' own durations.
-4. A mutant those tests let live runs against the rest of the suite before it is reported as lived, so a test whose coverage was not recorded, such as one that starts a child process, can still kill it.
+4. A mutant that runs away stops itself. Coverage counts how often its line runs without the mutant; a mutant that runs 100 times as often, and at least a million times, ends its test process as an endless loop (timed out), and one whose process holds more than `--memory-limit` ends it too (killed). Neither guard waits for the time limit, which stays for a mutant that blocks forever.
+5. A mutant those tests let live runs against the rest of the suite before it is reported as lived, so a test whose coverage was not recorded, such as one that starts a child process, can still kill it.
 
 An operator that cannot be switched at run time, such as one in a constant declaration, is compiled one mutant at a time instead. `--verify N` compiles N switched mutants per package that way too and fails the run when an outcome differs.
 
@@ -73,8 +74,9 @@ gomagi run [flags] [packages]
 | `--matrix` | false | run every covering test of a mutant, list all killing tests in the report, and print how many mutants each test kills and how many no other test kills |
 | `--verify` | 0 | per package, compile this many switched mutants on their own and fail if an outcome differs |
 | `--timeout-coefficient` | 10 | multiplier on the unmutated test time before a mutant counts as timed out |
-| `--memory-limit` | 4096 | stop a test process whose resident memory passes this many MiB (Linux), 0 for no limit; the mutant counts as killed |
+| `--memory-limit` | 4096 | stop a mutant whose test process holds more than this many MiB, 0 for no limit; the mutant counts as killed |
 | `--diff` | | mutate only the lines changed since this git revision, such as `origin/main` |
+| `--operators` | `default` | `default` for the five kinds gremlins enables by default, `all` for every kind in the table below |
 | `--tags` | | comma-separated build tags |
 | `--output` | | also write a JSON report to this file |
 | `--threshold-efficacy` | 0 | exit 3 when test efficacy is below this percentage |
@@ -85,15 +87,21 @@ The JSON report keeps the fields of the gremlins report with their meaning (`go_
 
 ## Mutants
 
-| Type | Change |
-|---|---|
-| `ARITHMETIC_BASE` | `+` and `-` swap, `*` and `/` swap, `%` becomes `*` (numbers only) |
-| `CONDITIONALS_BOUNDARY` | `<` becomes `<=`, `>` becomes `>=`, and back |
-| `CONDITIONALS_NEGATION` | `==` and `!=` swap, `<` becomes `>=`, `>` becomes `<=` |
-| `INCREMENT_DECREMENT` | `++` and `--` swap |
-| `INVERT_NEGATIVES` | `-x` becomes `+x` |
+| Type | Change | `--operators` |
+|---|---|---|
+| `ARITHMETIC_BASE` | `+` and `-` swap, `*` and `/` swap, `%` becomes `*` (numbers only) | default |
+| `CONDITIONALS_BOUNDARY` | `<` becomes `<=`, `>` becomes `>=`, and back | default |
+| `CONDITIONALS_NEGATION` | `==` and `!=` swap, `<` becomes `>=`, `>` becomes `<=` | default |
+| `INCREMENT_DECREMENT` | `++` and `--` swap | default |
+| `INVERT_NEGATIVES` | `-x` becomes `+x` | default |
+| `INVERT_LOGICAL` | `&&` and `\|\|` swap | all |
+| `INVERT_LOOPCTRL` | `break` and `continue` swap inside a loop | all |
+| `INVERT_ASSIGNMENTS` | `+=` and `-=` swap, `*=` and `/=` swap | all |
+| `REMOVE_SELF_ASSIGNMENTS` | `x op= y` becomes `x = y` | all |
+| `INVERT_BITWISE` | `&` and `\|` swap, `<<` and `>>` swap, `^` and `&^` become `&` | all |
+| `INVERT_BITWISE_ASSIGNMENTS` | the same for `&=`, `\|=`, `^=`, `&^=`, `<<=` and `>>=` | all |
 
-These are the operators gremlins enables by default. Generated files and files that import `C` are not mutated.
+These are the kinds and names of gremlins, which enables the first five by default. gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=`, which gremlins inverts into itself, is only removed. Generated files and files that import `C` are not mutated.
 
 ## Development
 

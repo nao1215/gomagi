@@ -24,9 +24,9 @@ scenarios:
               LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
               LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
 
-              Killed: 21, Lived: 2, Not covered: 2
-              Timed out: 0, Not viable: 0
-              Test efficacy: 91.30%
+              Killed: 20, Lived: 2, Not covered: 2
+              Timed out: 1, Not viable: 0
+              Test efficacy: 90.91%
               Mutator coverage: 92.00%
           stderr:
             contains: "example.com/calc: 25 mutants (1 rebuilt one at a time), 9 tests"
@@ -58,7 +58,7 @@ scenarios:
             path: calc/report.json
             json:
               path: "$.mutants_killed"
-              equals: 21
+              equals: 20
 
   - name: an efficacy below the threshold exits 3
     steps:
@@ -72,7 +72,7 @@ scenarios:
       - assert:
           exit_code: 3
           stderr:
-            contains: "gomagi: test efficacy 91.30% is below 95.00%"
+            contains: "gomagi: test efficacy 90.91% is below 95.00%"
 
   - name: verification compiles switched mutants on their own and agrees
     steps:
@@ -130,6 +130,62 @@ scenarios:
             contains: "Killed: 1, Lived: 0, Not covered: 0"
           stderr:
             contains: "gomagi: example.com/mixed/bad: the tests fail before any mutation (failing: TestHalf)"
+
+  - name: --operators all adds the logical, loop-control, assignment and bitwise kinds
+    steps:
+      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --operators all --output report.json .
+          cwd: ops
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: |
+              Killed: 21, Lived: 4, Not covered: 0
+              Timed out: 0, Not viable: 0
+      - assert:
+          file:
+            path: ops/report.json
+            json:
+              path: "$.mutator_statistics"
+              equals:
+                arithmetic_base: 1
+                conditionals_boundary: 2
+                conditionals_negation: 2
+                invert_assignments: 3
+                invert_bitwise: 4
+                invert_bitwise_assignments: 2
+                invert_logical: 2
+                invert_loopctrl: 2
+                invert_negatives: 1
+                remove_self_assignments: 6
+
+  - name: the default operators leave those kinds out
+    steps:
+      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: ops
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains: "example.com/ops: 6 mutants"
+
+  - name: an unknown --operators value is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --operators some .
+      - assert:
+          exit_code: 2
+          stderr:
+            equals: |
+              gomagi: --operators must be default or all, not "some"
 
   - name: an unknown --confirm value is a usage error
     steps:
