@@ -5,7 +5,7 @@ ATAGO ?= atago
 # The base the complexity check compares with.
 BASE ?= origin/main
 
-.PHONY: build test coverage lint arch tidy complexity harai e2e mutation demo clean help
+.PHONY: build test coverage lint arch tidy complexity harai e2e mutation demo website clean help
 .DEFAULT_GOAL := help
 
 build: ## Build the gomagi command into the repository root
@@ -44,6 +44,9 @@ harai: ## Check for unreachable functions, duplicated statements and misnamed te
 
 e2e: build ## Run the atago specs against the gomagi command
 	GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci e2e/atago
+
+website: ## Build the documentation site into website/public
+	cd website && hugo --gc --minify --cleanDestinationDir
 
 demo: build ## Record doc/images/demo.gif with vhs
 	vhs doc/vhs/demo.tape

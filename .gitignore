@@ -7,3 +7,6 @@ coverage.out
 mutation.json
 /third_party_licenses/
 /dist/
+/website/public/
+/website/resources/
+/website/.hugo_build.lock

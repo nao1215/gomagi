@@ -1,0 +1,56 @@
+---
+title: How it works
+description: How gomagi compiles every mutant of a package into one test binary and runs each mutant against only the tests that reach it.
+toc: true
+---
+
+## One package, step by step
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as gomagi
+    participant C as go test -c
+    participant B as test binary
+    G->>C: rewrite every operator into a switch, compile once (overlay)
+    C-->>G: shared binary
+    G->>C: compile the original package with coverage
+    C-->>G: coverage binary
+    G->>B: run the whole suite without a mutant
+    B-->>G: pass, and its duration
+    loop each top-level test, in parallel
+        G->>B: run the test alone with coverage
+        B-->>G: lines it reaches, how often, and its duration
+    end
+    loop each mutant, in parallel
+        G->>B: GOMAGI_ACTIVE=id, the covering tests, fastest first
+        B-->>G: first failure: killed
+        opt every covering test passed
+            G->>B: the rest of the suite
+            B-->>G: killed, or lived
+        end
+    end
+    G->>G: undo what the mutants wrote into the package directory
+```
+
+1. gomagi type-checks the package, finds each operator it can mutate and splices a call to a small helper in its place, keeping every line number and evaluating every operand once and in the original order. The rewritten files reach the compiler through `-overlay`; nothing in your module is copied or changed. With no mutant selected the helpers do what the operator did.
+2. Each top-level test runs alone once with a coverage profile. Its lines tell which mutants it can reach; its duration orders the tests.
+3. Each mutant runs only the tests that reach its line, fastest first, in batches whose time roughly doubles, and stops at the first failure. A mutant a fast test kills never waits for a slow one.
+4. A mutant those tests let live runs against the rest of the suite before it counts as lived, unless `--covering-only` is set.
+
+## Time and memory
+
+A mutant that turns `n--` into `n++` can loop forever. Coverage counts how often each line runs without a mutant; inside the test binary, a mutant that runs 100 times as often, and at least a million times, ends its process as timed out without waiting for a clock. A process that holds more memory than `--memory-limit` ends as killed. The time limit, ten times what the selected tests took without the mutant, stays for a mutant that blocks.
+
+## Mutants compiled one at a time
+
+An operator that cannot be switched at run time, such as one in a constant declaration or an array length, is compiled into a binary of its own for each mutant, the way gremlins builds every mutant. `--verify N` compiles N switched mutants per package the same way and compares the outcomes, which checks the rewriting on your code.
+
+## Running in your package directory
+
+Test binaries run in the package directory, as under `go test`, so tests find their `testdata` and the repository around them. Two things keep parallel runs apart:
+
+- Each test process gets its own temporary directory through `TMPDIR`, and `TMP` and `TEMP` on Windows, so tests that write a fixed name under `os.TempDir` do not meet another copy of themselves.
+- A test that fails or skips while coverage is measured beside other processes, but passes alone, collides with them, for example by starting a server on a fixed port. Every mutant of its package then runs one at a time. A collision coverage does not reveal still needs `--workers 1`.
+
+A mutant can write where the original code would not: a man page generated into the current directory because a temporary path came out empty, a failure file of a property test under `testdata`, a fixture rewritten in place. Before the mutants of a package run, gomagi records the files of its directory and its non-package subdirectories, such as `testdata`, and keeps copies of the small ones. Afterwards it removes what appeared, restores what changed or vanished, and names both in the progress. A Go source file that changed is only reported, since you may be editing it.

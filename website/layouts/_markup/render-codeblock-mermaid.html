@@ -1,0 +1,4 @@
+{{- /* A mermaid code block is drawn in the browser, as GitHub draws it in
+     the README; the page loads mermaid only when it has such a block. */ -}}
+<pre class="mermaid">{{ .Inner | htmlEscape | safeHTML }}</pre>
+{{- .Page.Store.Set "hasMermaid" true -}}

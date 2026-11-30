@@ -8,8 +8,8 @@ import (
 
 func TestClamp(t *testing.T) {
 	t.Parallel()
-	// The boundaries lo and hi themselves are not checked, so the boundary
-	// mutants of Clamp live.
+	// The boundary mutants of Clamp live whatever the cases: at v == lo it
+	// returns lo, which is v, and likewise at hi, so they are equivalent.
 	cases := []struct{ v, want int }{{-5, 0}, {5, 5}, {50, 10}}
 	for _, c := range cases {
 		if got := Clamp(c.v, 0, 10); got != c.want {
