@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -119,4 +120,27 @@ func TestRunOnFixture(t *testing.T) {
 	if err := json.Unmarshal(b, &r); err != nil || r.Killed != 20 {
 		t.Errorf("report killed = %d, %v", r.Killed, err)
 	}
+}
+
+// FuzzParseRun checks that any command line either is rejected or yields
+// packages that were all on it, in order.
+func FuzzParseRun(f *testing.F) {
+	f.Add("--workers\x002\x00./a\x00--confirm=covering\x00--\x00--b")
+	f.Add("-workers=2\x00.")
+	f.Add("--shard\x001/2\x00--matrix\x00./...")
+	f.Fuzz(func(t *testing.T, line string) {
+		args := strings.Split(line, "\x00")
+		r, err := parseRun(args)
+		if err != nil {
+			return
+		}
+		rest := args
+		for _, p := range r.patterns {
+			i := slices.Index(rest, p)
+			if i < 0 {
+				t.Fatalf("package %q is not on the command line %q", p, args)
+			}
+			rest = rest[i+1:]
+		}
+	})
 }

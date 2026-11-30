@@ -56,3 +56,28 @@ func TestParseRejectsAMalformedHunk(t *testing.T) {
 		t.Error("Parse accepted a hunk without a line number")
 	}
 }
+
+// FuzzParse checks that Parse never panics, keeps only non-empty ranges and
+// reports every line of a kept range as changed.
+func FuzzParse(f *testing.F) {
+	f.Add([]byte("diff --git a/p.go b/p.go\n--- a/p.go\n+++ b/p.go\n@@ -3,0 +4,2 @@\n+x\n+y\n@@ -9 +11 @@\n"))
+	f.Add([]byte("+++ /dev/null\n@@ -1,3 +0,0 @@\n"))
+	f.Add([]byte("+++ b/q.go\n@@ -1 +1,0 @@\n@@ x\n"))
+	f.Fuzz(func(t *testing.T, out []byte) {
+		root := filepath.FromSlash("/r")
+		lines, err := Parse(out, root)
+		if err != nil {
+			return
+		}
+		for file, ranges := range lines {
+			for _, r := range ranges {
+				if r.End < r.Start {
+					t.Fatalf("%s: empty range %+v kept", file, r)
+				}
+				if !lines.Contains(file, r.Start) || !lines.Contains(file, r.End) {
+					t.Errorf("%s: range %+v kept, but its ends are not reported as changed", file, r)
+				}
+			}
+		}
+	})
+}
