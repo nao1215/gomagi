@@ -3,7 +3,7 @@ title: Install
 description: Install gomagi with go install, from a release archive, or in GitHub Actions with setup-gomagi.
 ---
 
-gomagi needs Go 1.26.9 or later, the version that builds it, and the `go` command of the module it tests on `PATH`.
+gomagi needs Go 1.26.11 or later, the version that builds it, and the `go` command of the module it tests on `PATH`.
 
 ## With go install
 
