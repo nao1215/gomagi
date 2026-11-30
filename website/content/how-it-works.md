@@ -36,7 +36,7 @@ sequenceDiagram
 1. gomagi type-checks the package, finds each operator it can mutate and splices a call to a small helper in its place, keeping every line number and evaluating every operand once and in the original order. The rewritten files reach the compiler through `-overlay`; nothing in your module is copied or changed. With no mutant selected the helpers do what the operator did.
 2. Each top-level test runs alone once with a coverage profile. Its lines tell which mutants it can reach; its duration orders the tests.
 3. Each mutant runs only the tests that reach its line, fastest first, in batches whose time roughly doubles, and stops at the first failure. A mutant a fast test kills never waits for a slow one.
-4. A mutant those tests let live runs against the rest of the suite before it counts as lived, unless `--covering-only` is set.
+4. A mutant those tests let live runs against the rest of the suite before it counts as lived, unless `--covering-only` is set. When a test of the package passes only after other tests ran, the whole suite runs instead, in its usual order.
 
 ## Time and memory
 

@@ -99,6 +99,27 @@ func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	}
 }
 
+// TestRunKeepsTheTestsAnOrderDependentTestNeedsInTheSuiteRun: the whole-suite
+// run of a lived mutant used to skip the covering tests, and a test that
+// passes only after one of them then failed without the mutant's help.
+func TestRunKeepsTheTestsAnOrderDependentTestNeedsInTheSuiteRun(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "dependent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 {
+		t.Fatalf("got %+v, want 1 package with 1 mutant", pkgs)
+	}
+	if m := pkgs[0].Mutants[0]; m.Status != Lived {
+		t.Errorf("got %s killed by %v, want %s", m.Status, m.KilledBy, Lived)
+	}
+}
+
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))

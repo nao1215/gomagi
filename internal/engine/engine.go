@@ -861,12 +861,9 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	if r.opts.SkipSuite {
 		return res, nil
 	}
-	covering, _ := u.pattern(u.covering[j.site])
-	// The covering tests just passed with this mutant; the rest of the suite
-	// is what can still kill it.
 	suite, err := gotool.Execute(ctx, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-		Args: []string{"-test.skip", covering, "-test.failfast", "-test.count=1"},
+		Args: append(u.rest(j.site), "-test.failfast", "-test.count=1"),
 	})
 	if err != nil {
 		return res, err
@@ -875,6 +872,20 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 		res.SuiteOnly = true
 	}
 	return res, nil
+}
+
+// rest returns the flags that select the tests a whole-suite run of a
+// mutant at site needs. The covering tests just passed with the mutant, so
+// the rest of the suite is what can still kill it; but when a test of the
+// package passes only after others ran, skipping some could fail it with no
+// help from the mutant, and every test runs, in source order, as they
+// passed without a mutant.
+func (u *unit) rest(site int) []string {
+	if slices.Contains(u.excluded, true) {
+		return nil
+	}
+	covering, _ := u.pattern(u.covering[site])
+	return []string{"-test.skip", covering}
 }
 
 // pattern is the -test.run expression that selects exactly the tests at
