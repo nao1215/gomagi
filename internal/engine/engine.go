@@ -122,7 +122,9 @@ const slack = 2 * time.Second
 // moving the sites a compiler error names to the one-at-a-time path.
 const maxRewriteAttempts = 16
 
-// Run mutates every package o names and returns one result per package.
+// Run mutates every package o names and returns one result per package it
+// finished. A package that fails is left out of the results and its error is
+// joined into the returned error; the other packages still run.
 func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Workers < 1 {
 		o.Workers = 1
@@ -144,20 +146,22 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
 	r := &runner{opts: o, tmp: tmp, copies: map[string][]string{}}
 	results := make([]Package, 0, len(pkgs))
-	var disagreements []error
+	var failures []error
 	for i := range pkgs {
 		res, err := r.pkg(ctx, &pkgs[i], i)
-		if _, mismatch := errors.AsType[*MismatchError](err); mismatch {
-			// The results are complete; the disagreement is reported after them.
-			disagreements = append(disagreements, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err))
-			err = nil
+		if ctx.Err() != nil {
+			return results, ctx.Err()
 		}
 		if err != nil {
-			return results, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err)
+			// One package that cannot be mutated does not stop the others;
+			// its failure is reported with the results.
+			failures = append(failures, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err))
 		}
-		results = append(results, res)
+		if _, mismatch := errors.AsType[*MismatchError](err); err == nil || mismatch {
+			results = append(results, res)
+		}
 	}
-	return results, errors.Join(append(disagreements, r.sayErr)...)
+	return results, errors.Join(append(failures, r.sayErr)...)
 }
 
 type runner struct {
@@ -222,8 +226,13 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 		coverErr <- gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
 	}()
 	sharedErr := r.buildShared(ctx, u)
-	if err := errors.Join(<-coverErr, sharedErr); err != nil {
-		return res, err
+	if err := <-coverErr; err != nil {
+		// The package does not build even without mutants; the rewritten
+		// build failing too says nothing more.
+		return res, fmt.Errorf("the tests do not build before any mutation: %w", err)
+	}
+	if sharedErr != nil {
+		return res, sharedErr
 	}
 	if _, err := os.Stat(u.coverBin); errors.Is(err, fs.ErrNotExist) {
 		// go test -c writes no binary for a package without test files.

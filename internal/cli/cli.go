@@ -115,9 +115,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	start := time.Now()
 	pkgs, err := engine.Run(ctx, opts)
-	if _, mismatch := errors.AsType[*engine.MismatchError](err); err != nil && !mismatch {
+	if err != nil && len(pkgs) == 0 {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
+	// Report what finished, then what failed.
 	if err := f.report(stdout, opts.Dir, pkgs, time.Since(start)); err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}

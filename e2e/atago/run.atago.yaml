@@ -113,6 +113,24 @@ scenarios:
           stderr:
             contains: "example.com/calc: 1 mutants (0 rebuilt one at a time), 9 tests"
 
+  - name: a package whose tests already fail is reported after the others finish
+    steps:
+      - fixture: {file: mixed/go.mod, from: ../../testdata/mixed/go.mod}
+      - fixture: {file: mixed/good/good.go, from: ../../testdata/mixed/good/good.go}
+      - fixture: {file: mixed/good/good_test.go, from: ../../testdata/mixed/good/good_test.go}
+      - fixture: {file: mixed/bad/bad.go, from: ../../testdata/mixed/bad/bad.go}
+      - fixture: {file: mixed/bad/bad_test.go, from: ../../testdata/mixed/bad/bad_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 ./...
+          cwd: mixed
+          timeout: 120s
+      - assert:
+          exit_code: 1
+          stdout:
+            contains: "Killed: 1, Lived: 0, Not covered: 0"
+          stderr:
+            contains: "gomagi: example.com/mixed/bad: the tests fail before any mutation (failing: TestHalf)"
+
   - name: an unknown --confirm value is a usage error
     steps:
       - run:
