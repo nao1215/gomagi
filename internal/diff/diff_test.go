@@ -1,6 +1,9 @@
 package diff
 
 import (
+	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -80,4 +83,47 @@ func FuzzParse(f *testing.F) {
 			}
 		}
 	})
+}
+
+// TestSinceThroughASymlink reaches the repository through a symbolic link,
+// as /var reaches /private/var on macOS: git names the real directory, and
+// the changed lines must still be found under the path the caller used.
+func TestSinceThroughASymlink(t *testing.T) {
+	t.Parallel()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	repo := t.TempDir()
+	gitIn := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(context.Background(), "git", append([]string{"-c", "user.name=gomagi", "-c", "user.email=gomagi@example.com"}, args...)...)
+		cmd.Dir = repo
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(repo, "sub", "a.go")
+	if err := os.WriteFile(file, []byte("package a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("init", "-q")
+	gitIn("add", ".")
+	gitIn("commit", "-qm", "base")
+	if err := os.WriteFile(file, []byte("package a\n\nvar x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	lines, err := Since(context.Background(), filepath.Join(link, "sub"), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lines.Contains(filepath.Join(link, "sub", "a.go"), 3) {
+		t.Errorf("line 3 of a.go through the link is not reported as changed: %v", lines)
+	}
 }

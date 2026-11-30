@@ -45,7 +45,38 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(out, strings.TrimSpace(string(top)))
+	root, err := spelledLike(dir, strings.TrimSpace(string(top)))
+	if err != nil {
+		return nil, err
+	}
+	return Parse(out, root)
+}
+
+// spelledLike returns the repository top as dir spells it. git names the
+// real directory, while gomagi names files by the path it was started in,
+// which may pass through a symbolic link (/var is /private/var on macOS) or
+// a short name on Windows; the same files must match either way.
+func spelledLike(dir, top string) (string, error) {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", dir, err)
+	}
+	realTop, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", top, err)
+	}
+	rel, err := filepath.Rel(realTop, realDir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("%s is not inside the repository %s", dir, top)
+	}
+	// Walk up from dir as many levels as dir lies below the top.
+	root := filepath.Clean(dir)
+	if rel != "." {
+		for range strings.Count(filepath.ToSlash(rel), "/") + 1 {
+			root = filepath.Dir(root)
+		}
+	}
+	return root, nil
 }
 
 // Parse reads a unified diff with zero context lines. Paths in the diff are
