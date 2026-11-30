@@ -47,12 +47,28 @@ func TestText(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/r")
 	var b bytes.Buffer
-	if err := Text(&b, root, results(root), 1500*time.Millisecond); err != nil {
+	if err := Text(&b, root, results(root), 1500*time.Millisecond, false); err != nil {
 		t.Fatal(err)
 	}
 	want := "LIVED CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <=\n\nKilled: 2, Lived: 1, Not covered: 1\nTimed out: 0, Not viable: 0\nMutation score: 66.67%\nMutant coverage: 75.00%\nElapsed: 1.5s\n"
 	if b.String() != want {
 		t.Errorf("Text:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+func TestTextInColor(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	var b bytes.Buffer
+	if err := Text(&b, root, results(root), 1500*time.Millisecond, true); err != nil {
+		t.Fatal(err)
+	}
+	want := "\x1b[1;31mLIVED\x1b[0m CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <=\n\n" +
+		"Killed: \x1b[32m2\x1b[0m, Lived: \x1b[1;31m1\x1b[0m, Not covered: 1\n" +
+		"Timed out: 0, Not viable: 0\n" +
+		"Mutation score: \x1b[1m66.67%\x1b[0m\nMutant coverage: 75.00%\nElapsed: 1.5s\n"
+	if b.String() != want {
+		t.Errorf("Text:\n%q\nwant:\n%q", b.String(), want)
 	}
 }
 
@@ -134,7 +150,7 @@ func TestReportsFailOnAClosedWriter(t *testing.T) {
 	root := filepath.FromSlash("/r")
 	read := func(string) ([]byte, error) { return nil, errors.New("unreadable") }
 	writers := map[string]func() error{
-		"Text":   func() error { return Text(failingWriter{}, root, results(root), time.Second) },
+		"Text":   func() error { return Text(failingWriter{}, root, results(root), time.Second, false) },
 		"JSON":   func() error { return JSON(failingWriter{}, root, results(root), time.Second) },
 		"Matrix": func() error { return Matrix(failingWriter{}, results(root)) },
 		"HTML":   func() error { return HTML(failingWriter{}, root, results(root), time.Second, read) },

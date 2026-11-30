@@ -267,7 +267,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 
 // report writes the summary to stdout and, with --output, the JSON report.
 func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, elapsed time.Duration) error {
-	if err := report.Text(stdout, dir, pkgs, elapsed); err != nil {
+	if err := report.Text(stdout, dir, pkgs, elapsed, colored(stdout)); err != nil {
 		return err
 	}
 	if f.matrix {

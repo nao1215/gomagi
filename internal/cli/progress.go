@@ -23,15 +23,26 @@ type progress interface {
 // newProgress returns dots when w is a terminal and lines otherwise, so a
 // CI log keeps one line per event.
 func newProgress(w io.Writer) progress {
+	if !terminal(w) {
+		return &lines{writer{w: w}}
+	}
+	return &dots{writer: writer{w: w}, width: columns(), color: colored(w)}
+}
+
+// terminal reports whether w is a terminal.
+func terminal(w io.Writer) bool {
 	f, ok := w.(*os.File)
 	if !ok {
-		return &lines{writer{w: w}}
+		return false
 	}
 	info, err := f.Stat()
-	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
-		return &lines{writer{w: w}}
-	}
-	return &dots{writer: writer{w: w}, width: columns(), color: os.Getenv("NO_COLOR") == ""}
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+// colored reports whether output to w gets terminal colors: w is a terminal
+// and NO_COLOR is not set.
+func colored(w io.Writer) bool {
+	return terminal(w) && os.Getenv("NO_COLOR") == ""
 }
 
 // columns is the terminal width from COLUMNS, or 80.
@@ -92,8 +103,9 @@ var mark = map[engine.Status]string{
 	engine.Killed: ".", engine.Lived: "L", engine.TimedOut: "T", engine.NotViable: "x", engine.NotCovered: "-",
 }
 
-// paint colors a lived mutant red and a timed-out one yellow.
-var paint = map[engine.Status]string{engine.Lived: "\x1b[1;31m", engine.TimedOut: "\x1b[33m"}
+// paint colors each mark as atago colors its dots: a killed mutant green, a
+// lived one bold red, a timed-out one yellow.
+var paint = map[engine.Status]string{engine.Killed: "\x1b[32m", engine.Lived: "\x1b[1;31m", engine.TimedOut: "\x1b[33m"}
 
 func (o *dots) Note(line string) {
 	o.close()

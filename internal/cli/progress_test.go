@@ -53,7 +53,7 @@ func TestDots(t *testing.T) {
 			want: "p .\nexample.com/m/p: verified 1 mutants against separate builds, 0 disagree\n  L\n",
 		},
 		{
-			name:  "color marks lived red and timed out yellow",
+			name:  "color marks killed green, lived red and timed out yellow",
 			color: true,
 			run: func(o *dots) {
 				o.Started(engine.Start{ImportPath: "example.com/m", Module: "example.com/m", Mutants: 3})
@@ -61,7 +61,7 @@ func TestDots(t *testing.T) {
 				o.Finished("", lived)
 				o.Finished("", timedOut)
 			},
-			want: ". .\x1b[1;31mL\x1b[0m\x1b[33mT\x1b[0m\n",
+			want: ". \x1b[32m.\x1b[0m\x1b[1;31mL\x1b[0m\x1b[33mT\x1b[0m\n",
 		},
 	}
 	for _, c := range cases {

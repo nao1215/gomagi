@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -76,26 +77,50 @@ func Count(pkgs []engine.Package) Totals {
 }
 
 // Text writes the lived mutants and a summary. root is the directory paths
-// are shown relative to.
-func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration) error {
+// are shown relative to; color adds terminal colors to the lived mutants and
+// the totals.
+func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration, color bool) error {
+	paint := func(code, text string) string {
+		if !color || code == "" {
+			return text
+		}
+		return code + text + "\x1b[0m"
+	}
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {
 			if m.Status != engine.Lived {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "LIVED %s %s:%d:%d %s -> %s\n", m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To); err != nil {
+			if _, err := fmt.Fprintf(w, "%s %s %s:%d:%d %s -> %s\n", paint(boldRed, "LIVED"), m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To); err != nil {
 				return fmt.Errorf("write report: %w", err)
 			}
 		}
 	}
 	t := Count(pkgs)
-	_, err := fmt.Fprintf(w, "\nKilled: %d, Lived: %d, Not covered: %d\nTimed out: %d, Not viable: %d\nMutation score: %.2f%%\nMutant coverage: %.2f%%\nElapsed: %s\n",
-		t.Killed, t.Lived, t.NotCovered, t.TimedOut, t.NotViable, t.Score(), t.Coverage(), elapsed.Round(time.Millisecond))
+	// A count is colored only when it is not zero, so the eye goes to what
+	// needs work.
+	when := func(n int, code string) string {
+		if n == 0 {
+			return strconv.Itoa(n)
+		}
+		return paint(code, strconv.Itoa(n))
+	}
+	_, err := fmt.Fprintf(w, "\nKilled: %s, Lived: %s, Not covered: %d\nTimed out: %s, Not viable: %d\nMutation score: %s\nMutant coverage: %.2f%%\nElapsed: %s\n",
+		when(t.Killed, green), when(t.Lived, boldRed), t.NotCovered, when(t.TimedOut, yellow), t.NotViable,
+		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.Coverage(), elapsed.Round(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
 }
+
+// Terminal colors of the text summary.
+const (
+	bold    = "\x1b[1m"
+	boldRed = "\x1b[1;31m"
+	green   = "\x1b[32m"
+	yellow  = "\x1b[33m"
+)
 
 type jsonReport struct {
 	GoModule     string         `json:"go_module"`
