@@ -1,0 +1,55 @@
+GO ?= go
+GOLANGCI_LINT ?= golangci-lint
+ARCH_LINT ?= go-arch-lint
+ATAGO ?= atago
+# The base the complexity check compares with.
+BASE ?= origin/main
+
+.PHONY: build test coverage lint arch tidy complexity harai e2e mutation clean help
+.DEFAULT_GOAL := help
+
+build: ## Build the gomagi command into the repository root
+	$(GO) build -trimpath -o gomagi ./cmd/gomagi
+
+test: ## Run the unit tests
+	$(GO) test ./...
+
+# Unit tests and the atago specs both count: the specs run a gomagi built
+# with -cover, so a line only the command line reaches is still measured.
+coverage: ## Write cover.out from the unit tests and the E2E specs combined
+	@set -eu; \
+	work=$$(mktemp -d); trap 'rm -rf "$$work"' EXIT; \
+	mkdir -p "$$work/unit" "$$work/e2e" "$$work/bin"; \
+	$(GO) test -cover -covermode=atomic -coverpkg=./... ./... -args -test.gocoverdir="$$work/unit"; \
+	$(GO) build -cover -covermode=atomic -coverpkg=./... -o "$$work/bin/gomagi" ./cmd/gomagi; \
+	GOMAGI="$$work/bin/gomagi" GOCOVERDIR="$$work/e2e" $(ATAGO) run --ci e2e/atago; \
+	$(GO) tool covdata textfmt -i="$$work/unit,$$work/e2e" -o=cover.out; \
+	$(GO) tool cover -func=cover.out | tail -n 1
+
+lint: tidy arch complexity harai ## Run every linter
+	$(GOLANGCI_LINT) run ./...
+	$(GOLANGCI_LINT) fmt --diff
+
+tidy: ## Check that go.mod and go.sum match the imports
+	$(GO) mod tidy -diff
+
+arch: ## Check the package dependency rules in .go-arch-lint.yml
+	$(ARCH_LINT) check
+
+complexity: ## Check function complexity and length
+	$(GOLANGCI_LINT) run -c .golangci-complexity.yml ./...
+
+harai: ## Check for unreachable functions, duplicated statements and misnamed test files
+	$(GO) tool harai
+
+e2e: build ## Run the atago specs against the gomagi command
+	GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci e2e/atago
+
+mutation: build ## Run gomagi on its own packages
+	./gomagi run --verify 20 ./...
+
+clean: ## Remove build products
+	rm -f gomagi cover.out cover.html
+
+help: ## Show the targets
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "%-12s %s\n", $$1, $$2}'

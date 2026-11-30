@@ -1,0 +1,7 @@
+/gomagi
+/dist/
+/build/
+cover.out
+cover.html
+coverage.out
+mutation.json

@@ -1,0 +1,139 @@
+package schemata
+
+import (
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
+	"strings"
+	"testing"
+
+	"github.com/nao1215/gomagi/internal/mutant"
+)
+
+// rewrite type-checks src as package p, finds its sites and rewrites it.
+func rewrite(t *testing.T, src string) string {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	pkg, err := conf.Check("p", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	out := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)
+	return string(out["/p/p.go"])
+}
+
+func TestRewrite(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "an ordered comparison becomes a helper call holding both mutant IDs",
+			src:  "package p\n\nfunc f(a, b int) bool { return a < b }\n",
+			want: "package p\n\nfunc f(a, b int) bool { return _gomagiLss(1, 2, a , b) }\n",
+		},
+		{
+			name: "equality is flipped without naming a type",
+			src:  "package p\n\nfunc f(err error) bool { return err == nil }\n",
+			want: "package p\n\nfunc f(err error) bool { return ((err == nil) != _gomagiOn(1)) }\n",
+		},
+		{
+			name: "nested sites nest their calls and keep each operand once",
+			src:  "package p\n\nfunc f(a, b, c int) bool { return a+b < c }\n",
+			want: "package p\n\nfunc f(a, b, c int) bool { return _gomagiLss(2, 3, _gomagiAdd(1, a,b) , c) }\n",
+		},
+		{
+			name: "increment takes the address so it stays a simple statement",
+			src:  "package p\n\nfunc f(n int) int {\n\tfor i := 0; i < 3; i++ {\n\t\tn++\n\t}\n\treturn n\n}\n",
+			want: "package p\n\nfunc f(n int) int {\n\tfor i := 0; _gomagiLss(1, 2, i , 3); _gomagiInc(3, &(i)) {\n\t\t_gomagiInc(4, &(n))\n\t}\n\treturn n\n}\n",
+		},
+		{
+			name: "a unary minus opens its call where the operator was",
+			src:  "package p\n\nfunc f(a, b int) int { return -a + b }\n",
+			want: "package p\n\nfunc f(a, b int) int { return _gomagiAdd(2, _gomagiNeg(1, a) , b) }\n",
+		},
+		{
+			name: "a constant outside a declaration names its final type",
+			src:  "package p\n\nfunc f() int64 { return -1 }\n",
+			want: "package p\n\nfunc f() int64 { return _gomagiNeg[int64](1, 1) }\n",
+		},
+		{
+			name: "a constant declaration is left for one-at-a-time builds",
+			src:  "package p\n\nconst n = 4 * 25\n",
+			want: "",
+		},
+		{
+			name: "string concatenation is not a mutant",
+			src:  "package p\n\nfunc f(a, b string) string { return a + b }\n",
+			want: "",
+		},
+		{
+			name: "lines keep their numbers across a multi-line expression",
+			src:  "package p\n\nfunc f(a, b int) bool {\n\treturn a <\n\t\tb\n}\n",
+			want: "package p\n\nfunc f(a, b int) bool {\n\treturn _gomagiLss(1, 2, a ,\n\t\tb)\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rewrite(t, c.src); got != c.want {
+				t.Errorf("Rewrite:\n got %q\nwant %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRewriteCompiles(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import "time"
+
+type celsius float64
+
+func f(a, b int, c celsius, d time.Duration, xs []int, m map[string]int) (bool, celsius, time.Duration) {
+	xs[0]++
+	m["k"] += 1
+	x := a%b*2 - -a
+	return x <= b && c > 1.5 || a != b, -c * 2, d * (3 * time.Second) / 2
+}
+`
+	got := rewrite(t, src)
+	fset := token.NewFileSet()
+	runtimeFile, err := parser.ParseFile(fset, "/p/rt.go", Runtime("p"), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(fset, "/p/p.go", got, 0)
+	if err != nil {
+		t.Fatalf("rewritten source does not parse: %v\n%s", err, got)
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	if _, err := conf.Check("p", fset, []*ast.File{file, runtimeFile}, nil); err != nil {
+		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
+	}
+	if strings.Count(got, "\n") != strings.Count(src, "\n") {
+		t.Errorf("rewriting changed the number of lines:\n%s", got)
+	}
+}
+
+func TestSingle(t *testing.T) {
+	t.Parallel()
+	src := []byte("package p\n\nconst n = 4 * 25\n")
+	site := mutant.Site{Op: token.MUL, OpOffset: strings.Index(string(src), "*")}
+	got := Single(src, &site, mutant.Mutant{From: token.MUL, To: token.QUO})
+	if want := "package p\n\nconst n = 4 / 25\n"; string(got) != want {
+		t.Errorf("Single = %q, want %q", got, want)
+	}
+}

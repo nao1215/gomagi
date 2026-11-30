@@ -1,0 +1,165 @@
+// Package report writes mutation results as a human summary or as JSON. The
+// JSON keeps the field names of the gremlins report, so scripts written for
+// gremlins read it unchanged, and adds what gomagi knows beyond them.
+package report
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/nao1215/gomagi/internal/engine"
+)
+
+// Totals counts mutants by outcome.
+type Totals struct {
+	Killed     int `json:"mutants_killed"`
+	Lived      int `json:"mutants_lived"`
+	NotCovered int `json:"mutants_not_covered"`
+	TimedOut   int `json:"mutants_timed_out"`
+	NotViable  int `json:"mutants_not_viable"`
+	Total      int `json:"mutants_total"`
+}
+
+// Efficacy is killed / (killed + lived) in percent, as gremlins reports it.
+func (t Totals) Efficacy() float64 {
+	if t.Killed+t.Lived == 0 {
+		return 0
+	}
+	return 100 * float64(t.Killed) / float64(t.Killed+t.Lived)
+}
+
+// Coverage is the share of mutants some test executed, in percent.
+func (t Totals) Coverage() float64 {
+	ran := t.Killed + t.Lived + t.TimedOut
+	if ran+t.NotCovered == 0 {
+		return 0
+	}
+	return 100 * float64(ran) / float64(ran+t.NotCovered)
+}
+
+// Count totals the outcomes of pkgs.
+func Count(pkgs []engine.Package) Totals {
+	var t Totals
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			t.Total++
+			switch m.Status {
+			case engine.Killed:
+				t.Killed++
+			case engine.Lived:
+				t.Lived++
+			case engine.NotCovered:
+				t.NotCovered++
+			case engine.TimedOut:
+				t.TimedOut++
+			case engine.NotViable:
+				t.NotViable++
+			}
+		}
+	}
+	return t
+}
+
+// Text writes the lived mutants and a summary. root is the directory paths
+// are shown relative to.
+func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration) error {
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			if m.Status != engine.Lived {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "LIVED %s %s:%d:%d %s -> %s\n", m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To); err != nil {
+				return fmt.Errorf("write report: %w", err)
+			}
+		}
+	}
+	t := Count(pkgs)
+	_, err := fmt.Fprintf(w, "\nKilled: %d, Lived: %d, Not covered: %d\nTimed out: %d, Not viable: %d\nTest efficacy: %.2f%%\nMutator coverage: %.2f%%\nElapsed: %s\n",
+		t.Killed, t.Lived, t.NotCovered, t.TimedOut, t.NotViable, t.Efficacy(), t.Coverage(), elapsed.Round(time.Millisecond))
+	if err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
+}
+
+type jsonReport struct {
+	Files        []jsonFile    `json:"files"`
+	TestEfficacy float64       `json:"test_efficacy"`
+	Coverage     float64       `json:"mutations_coverage"`
+	ElapsedTime  float64       `json:"elapsed_time"`
+	Packages     []jsonPackage `json:"packages"`
+	Totals
+}
+
+type jsonFile struct {
+	Name      string         `json:"file_name"`
+	Mutations []jsonMutation `json:"mutations"`
+}
+
+type jsonMutation struct {
+	Type        string   `json:"type"`
+	Status      string   `json:"status"`
+	Line        int      `json:"line"`
+	Column      int      `json:"column"`
+	From        string   `json:"from"`
+	To          string   `json:"to"`
+	KilledBy    []string `json:"killed_by,omitempty"`
+	Rebuilt     bool     `json:"rebuilt,omitempty"`
+	SuiteOnly   bool     `json:"suite_only,omitempty"`
+	OutOfMemory bool     `json:"out_of_memory,omitempty"`
+}
+
+type jsonPackage struct {
+	ImportPath string  `json:"import_path"`
+	Tests      int     `json:"tests"`
+	Build      float64 `json:"build_seconds"`
+	Coverage   float64 `json:"coverage_seconds"`
+	Mutation   float64 `json:"mutation_seconds"`
+}
+
+// JSON writes the results in the gremlins report layout plus gomagi's fields.
+func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration) error {
+	t := Count(pkgs)
+	r := jsonReport{TestEfficacy: t.Efficacy(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t}
+	files := map[string]*jsonFile{}
+	for _, p := range pkgs {
+		r.Packages = append(r.Packages, jsonPackage{
+			ImportPath: p.ImportPath, Tests: p.Tests,
+			Build: p.Build.Seconds(), Coverage: p.Coverage.Seconds(), Mutation: p.Mutation.Seconds(),
+		})
+		for _, m := range p.Mutants {
+			name := rel(root, m.File)
+			f, ok := files[name]
+			if !ok {
+				f = &jsonFile{Name: name}
+				files[name] = f
+			}
+			f.Mutations = append(f.Mutations, jsonMutation{
+				Type: string(m.Kind), Status: string(m.Status), Line: m.Line, Column: m.Column,
+				From: m.From, To: m.To, KilledBy: m.KilledBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly, OutOfMemory: m.OutOfMemory,
+			})
+		}
+	}
+	for _, f := range files {
+		r.Files = append(r.Files, *f)
+	}
+	sort.Slice(r.Files, func(i, j int) bool { return r.Files[i].Name < r.Files[j].Name })
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(r); err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
+}
+
+func rel(root, path string) string {
+	r, err := filepath.Rel(root, path)
+	if err != nil {
+		return path
+	}
+	return filepath.ToSlash(r)
+}

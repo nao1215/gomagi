@@ -1,0 +1,716 @@
+// Package engine runs mutation testing on the packages a user names.
+//
+// For each package it compiles one test binary that holds every switchable
+// mutant (package schemata), records which lines each top-level test
+// executes, and then runs each mutant against only the tests that reach it.
+// A mutant that survives those tests is run once more against the whole
+// suite before it is reported as lived, so narrowing the tests never hides a
+// kill. Sites that cannot be switched at run time are compiled one mutant at
+// a time, the way gremlins does it.
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nao1215/gomagi/internal/coverage"
+	"github.com/nao1215/gomagi/internal/gotool"
+	"github.com/nao1215/gomagi/internal/load"
+	"github.com/nao1215/gomagi/internal/mutant"
+	"github.com/nao1215/gomagi/internal/schemata"
+	"github.com/nao1215/gomagi/internal/workdir"
+)
+
+// Status is the outcome of one mutant.
+type Status string
+
+// The mutant outcomes. The strings are the gremlins ones.
+const (
+	// Killed means a test failed with the mutant active.
+	Killed Status = "KILLED"
+	// Lived means every test passed with the mutant active.
+	Lived Status = "LIVED"
+	// NotCovered means no test executes the mutated line.
+	NotCovered Status = "NOT COVERED"
+	// TimedOut means the tests did not finish within the time limit.
+	TimedOut Status = "TIMED OUT"
+	// NotViable means the mutated package does not compile.
+	NotViable Status = "NOT VIABLE"
+)
+
+// Options configures Run.
+type Options struct {
+	// Dir is the directory package patterns are resolved from.
+	Dir string
+	// Patterns are go package patterns, such as ./shell or ./...
+	Patterns []string
+	// Tags are build tags, comma separated.
+	Tags string
+	// Workers is how many test binaries run at the same time.
+	Workers int
+	// TimeoutCoefficient multiplies the time the selected tests took without
+	// a mutant to get the limit for a run with one.
+	TimeoutCoefficient float64
+	// Include, when set, keeps only the sites it accepts by file and line.
+	Include func(file string, line int) bool
+	// Progress receives one line per phase; nil discards it.
+	Progress io.Writer
+	// SkipSuite reports a mutant that the covering tests let live as lived
+	// without running the whole suite. It is faster and can miss a kill by a
+	// test whose coverage was not recorded, such as a child process.
+	SkipSuite bool
+	// Verify is how many switched mutants per package are compiled again on
+	// their own to check that the shared binary gave the same outcome.
+	Verify int
+	// MemoryLimit caps the address space of each test process in bytes on
+	// Linux; 0 means no cap.
+	MemoryLimit uint64
+}
+
+// Mutant is the result for one mutant.
+type Mutant struct {
+	ID     int
+	Kind   mutant.Kind
+	File   string
+	Line   int
+	Column int
+	From   string
+	To     string
+	Status Status
+	// KilledBy lists the top-level tests that failed.
+	KilledBy []string
+	// Rebuilt reports that the mutant was compiled on its own instead of
+	// being switched inside the shared binary.
+	Rebuilt bool
+	// SuiteOnly reports that the tests covering the line let the mutant
+	// live and the rest of the suite killed it.
+	SuiteOnly bool
+	// OutOfMemory reports that the mutant was killed by the memory limit
+	// rather than by a failing test.
+	OutOfMemory bool
+}
+
+// Package is the result for one package.
+type Package struct {
+	ImportPath string
+	Dir        string
+	Tests      int
+	Mutants    []Mutant
+	Build      time.Duration
+	Coverage   time.Duration
+	Mutation   time.Duration
+}
+
+// startTimeout bounds runs whose length is not yet known.
+const startTimeout = 10 * time.Minute
+
+// slack is added to every computed time limit, so process start-up and a
+// busy machine are not mistaken for an endless loop.
+const slack = 2 * time.Second
+
+// maxRewriteAttempts bounds how often a rewritten package is recompiled after
+// moving the sites a compiler error names to the one-at-a-time path.
+const maxRewriteAttempts = 16
+
+// Run mutates every package o names and returns one result per package.
+func Run(ctx context.Context, o Options) ([]Package, error) {
+	if o.Workers < 1 {
+		o.Workers = 1
+	}
+	if o.TimeoutCoefficient <= 0 {
+		o.TimeoutCoefficient = 10
+	}
+	if o.Progress == nil {
+		o.Progress = io.Discard
+	}
+	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags)
+	if err != nil {
+		return nil, err
+	}
+	tmp, err := os.MkdirTemp("", "gomagi-")
+	if err != nil {
+		return nil, fmt.Errorf("create work directory: %w", err)
+	}
+	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
+	r := &runner{opts: o, tmp: tmp, copies: map[string][]string{}}
+	results := make([]Package, 0, len(pkgs))
+	var disagreements []error
+	for i := range pkgs {
+		res, err := r.pkg(ctx, &pkgs[i], i)
+		if _, mismatch := errors.AsType[*MismatchError](err); mismatch {
+			// The results are complete; the disagreement is reported after them.
+			disagreements = append(disagreements, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err))
+			err = nil
+		}
+		if err != nil {
+			return results, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err)
+		}
+		results = append(results, res)
+	}
+	return results, errors.Join(append(disagreements, r.sayErr)...)
+}
+
+type runner struct {
+	opts   Options
+	tmp    string
+	copies map[string][]string
+	// sayMu guards sayErr; progress lines come from several workers.
+	sayMu  sync.Mutex
+	sayErr error
+}
+
+// say writes one progress line and keeps the first write error, which Run
+// returns after the results.
+func (r *runner) say(format string, args ...any) {
+	r.sayMu.Lock()
+	defer r.sayMu.Unlock()
+	if r.sayErr != nil {
+		return
+	}
+	if _, err := fmt.Fprintf(r.opts.Progress, format, args...); err != nil {
+		r.sayErr = fmt.Errorf("write progress: %w", err)
+	}
+}
+
+// unit is everything known about one package while it is being mutated.
+type unit struct {
+	pkg   *load.Package
+	sites []mutant.Site
+	lines map[string][]int
+	// original maps each rewritten copy back to the source path it replaces,
+	// because the compiler names the copy in its errors.
+	original map[string]string
+	work     string
+	bin      string
+	coverBin string
+	tests    []string
+	duration []time.Duration
+	excluded []bool
+	covering [][]int
+	full     time.Duration
+	runDirs  []string
+}
+
+func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
+	res := Package{ImportPath: p.ImportPath, Dir: p.Dir}
+	u := &unit{pkg: p, sites: r.included(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}}
+	if mutant.Count(u.sites) == 0 {
+		r.say("%s: no mutants\n", p.ImportPath)
+		return res, nil
+	}
+	u.work = filepath.Join(r.tmp, "p"+strconv.Itoa(index))
+	if err := os.MkdirAll(u.work, 0o750); err != nil {
+		return res, fmt.Errorf("create work directory: %w", err)
+	}
+	start := time.Now()
+	// The rewriting keeps every line in place, so the unmodified package
+	// built with coverage tells which lines each test runs. It builds while
+	// the rewritten package compiles.
+	u.coverBin = filepath.Join(u.work, "cover.test")
+	coverErr := make(chan error, 1)
+	go func() {
+		coverErr <- gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
+	}()
+	sharedErr := r.buildShared(ctx, u)
+	if err := errors.Join(<-coverErr, sharedErr); err != nil {
+		return res, err
+	}
+	dirs, err := r.runDirs(p)
+	if err != nil {
+		return res, err
+	}
+	u.runDirs = dirs
+	res.Build = time.Since(start)
+
+	start = time.Now()
+	if err := r.measure(ctx, u); err != nil {
+		return res, err
+	}
+	res.Coverage = time.Since(start)
+	res.Tests = len(u.tests)
+	rebuilt := 0
+	for i := range u.sites {
+		if u.sites[i].Fallback {
+			rebuilt += len(u.sites[i].Mutants)
+		}
+	}
+	r.say("%s: %d mutants (%d rebuilt one at a time), %d tests, build %s, coverage %s\n",
+		p.ImportPath, mutant.Count(u.sites), rebuilt, len(u.tests), res.Build.Round(time.Millisecond), res.Coverage.Round(time.Millisecond))
+
+	start = time.Now()
+	res.Mutants, err = r.mutate(ctx, u)
+	res.Mutation = time.Since(start)
+	return res, err
+}
+
+func (r *runner) included(sites []mutant.Site) []mutant.Site {
+	if r.opts.Include == nil {
+		return sites
+	}
+	var out []mutant.Site
+	for _, s := range sites {
+		if r.opts.Include(s.File, s.Line) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// buildShared compiles the test binary that holds every switchable mutant,
+// moving sites to the one-at-a-time path while the compiler rejects them.
+func (r *runner) buildShared(ctx context.Context, u *unit) error {
+	u.bin = filepath.Join(u.work, "shared.test")
+	overlayFile := filepath.Join(u.work, "overlay.json")
+	for range maxRewriteAttempts {
+		overlay, err := r.writeRewrite(u)
+		if err != nil {
+			return err
+		}
+		opts := gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: u.bin, Tags: r.opts.Tags}
+		if len(overlay) > 0 {
+			if err := gotool.WriteOverlay(overlayFile, overlay); err != nil {
+				return err
+			}
+			opts.OverlayFile = overlayFile
+		}
+		err = gotool.BuildTest(ctx, opts)
+		if err == nil {
+			return nil
+		}
+		be, ok := errors.AsType[*gotool.BuildError](err)
+		if !ok || markFallback(u, be.Errors) == 0 {
+			return err
+		}
+	}
+	return errors.New("the rewritten package still does not compile after moving the failing sites")
+}
+
+func (r *runner) writeRewrite(u *unit) (gotool.Overlay, error) {
+	files := schemata.Rewrite(u.pkg.Sources, u.sites)
+	overlay := gotool.Overlay{}
+	if len(files) == 0 {
+		return overlay, nil
+	}
+	dir := filepath.Join(u.work, "src")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, fmt.Errorf("create source directory: %w", err)
+	}
+	for path, content := range files {
+		dst := filepath.Join(dir, filepath.Base(path))
+		if err := os.WriteFile(dst, content, 0o600); err != nil {
+			return nil, fmt.Errorf("write rewritten source: %w", err)
+		}
+		overlay[path] = dst
+		u.original[dst] = path
+	}
+	runtime := filepath.Join(dir, schemata.RuntimeFile)
+	if err := os.WriteFile(runtime, schemata.Runtime(u.pkg.Name), 0o600); err != nil {
+		return nil, fmt.Errorf("write runtime source: %w", err)
+	}
+	overlay[schemata.RuntimePath(u.pkg.Dir)] = runtime
+	return overlay, nil
+}
+
+// markFallback moves every switchable site on a line a compiler error names
+// to the one-at-a-time path and returns how many it moved.
+func markFallback(u *unit, errs []gotool.CompileError) int {
+	moved := 0
+	for _, e := range errs {
+		if orig, ok := u.original[e.File]; ok {
+			e.File = orig
+		}
+		for i := range u.sites {
+			s := &u.sites[i]
+			if s.Fallback || s.File != e.File {
+				continue
+			}
+			first, last := lineAt(u.lines[s.File], s.Start), lineAt(u.lines[s.File], s.End)
+			if first <= e.Line && e.Line <= last {
+				s.Fallback = true
+				moved++
+			}
+		}
+	}
+	return moved
+}
+
+// runDirs returns one private copy of the package directory per worker.
+func (r *runner) runDirs(p *load.Package) ([]string, error) {
+	roots, ok := r.copies[p.ModuleDir]
+	if !ok {
+		base := filepath.Join(r.tmp, "m"+strconv.Itoa(len(r.copies)))
+		for w := range r.opts.Workers {
+			root := filepath.Join(base, "w"+strconv.Itoa(w))
+			if err := workdir.Copy(p.ModuleDir, root); err != nil {
+				return nil, fmt.Errorf("copy module: %w", err)
+			}
+			roots = append(roots, root)
+		}
+		r.copies[p.ModuleDir] = roots
+	}
+	rel, err := filepath.Rel(p.ModuleDir, p.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("package directory: %w", err)
+	}
+	dirs := make([]string, len(roots))
+	for i, root := range roots {
+		dirs[i] = filepath.Join(root, rel)
+	}
+	return dirs, nil
+}
+
+// measure runs the rewritten suite once with no mutant active, which both
+// proves the rewriting kept behavior and gives the suite's length, then runs
+// each top-level test alone in the coverage build to learn the lines it
+// executes and how long it takes.
+func (r *runner) measure(ctx context.Context, u *unit) error {
+	tests, err := gotool.ListTests(ctx, u.bin, u.runDirs[0])
+	if err != nil {
+		return err
+	}
+	u.tests = tests
+	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.runDirs[0], Args: []string{"-test.count=1"}, Timeout: startTimeout, Memory: r.opts.MemoryLimit})
+	if err != nil {
+		return err
+	}
+	if full.OutOfMemory {
+		return errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
+	}
+	if !full.Passed {
+		return fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(full.Failed, ", "))
+	}
+	u.full = full.Elapsed
+	u.duration = make([]time.Duration, len(tests))
+	u.excluded = make([]bool, len(tests))
+	u.covering = make([][]int, len(u.sites))
+	var mu sync.Mutex
+	err = parallel(ctx, r.opts.Workers, len(tests), func(w, i int) error {
+		profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
+		res, err := gotool.Execute(ctx, gotool.Run{
+			Bin: u.coverBin, Dir: u.runDirs[w], Timeout: startTimeout,
+			Args: []string{"-test.run", "^" + tests[i] + "$", "-test.count=1", "-test.coverprofile", profile},
+		})
+		if err != nil {
+			return err
+		}
+		u.duration[i] = res.Elapsed
+		if !res.Passed {
+			// A test that only passes after others ran cannot be run alone;
+			// the whole-suite confirmation still uses it.
+			u.excluded[i] = true
+			r.say("%s: %s fails when run alone; it is used only in whole-suite runs\n", u.pkg.ImportPath, tests[i])
+			return nil
+		}
+		b, err := os.ReadFile(profile) //nolint:gosec // the profile path is inside gomagi's work directory.
+		if err != nil {
+			return fmt.Errorf("read coverage of %s: %w", tests[i], err)
+		}
+		lines, err := coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
+		if err != nil {
+			return err
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for s := range u.sites {
+			site := &u.sites[s]
+			if site.Constant || lines.Covers(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn}) {
+				u.covering[s] = append(u.covering[s], i)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for s := range u.covering {
+		sort.Slice(u.covering[s], func(a, b int) bool {
+			return u.duration[u.covering[s][a]] < u.duration[u.covering[s][b]]
+		})
+	}
+	return nil
+}
+
+type job struct {
+	site int
+	m    mutant.Mutant
+}
+
+func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
+	var results []Mutant
+	var jobs []job
+	for s := range u.sites {
+		site := &u.sites[s]
+		for _, m := range site.Mutants {
+			if len(u.covering[s]) == 0 {
+				results = append(results, newResult(site, m, NotCovered))
+				continue
+			}
+			jobs = append(jobs, job{site: s, m: m})
+		}
+	}
+	out := make([]Mutant, len(jobs))
+	err := parallel(ctx, r.opts.Workers, len(jobs), func(w, i int) error {
+		res, err := r.one(ctx, u, w, jobs[i])
+		out[i] = res
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	verifyErr := r.verify(ctx, u, jobs, out)
+	results = append(results, out...)
+	sort.SliceStable(results, func(i, j int) bool { return results[i].ID < results[j].ID })
+	return results, verifyErr
+}
+
+// Mismatch is a mutant whose outcome in the shared binary differs from its
+// outcome when it is compiled on its own.
+type Mismatch struct {
+	ID       int
+	File     string
+	Line     int
+	Shared   Status
+	Rebuilt  Status
+	Mutation string
+}
+
+// MismatchError reports the mutants that --verify found disagreeing. The
+// shared binary is then not trustworthy for that package, which is a bug in
+// gomagi's rewriting.
+type MismatchError struct {
+	Checked    int
+	Mismatches []Mismatch
+}
+
+func (e *MismatchError) Error() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d of %d verified mutants disagree with a separate build:", len(e.Mismatches), e.Checked)
+	for _, m := range e.Mismatches {
+		fmt.Fprintf(&b, "\n  %s:%d %s: shared %s, rebuilt %s", m.File, m.Line, m.Mutation, m.Shared, m.Rebuilt)
+	}
+	return b.String()
+}
+
+// verify compiles up to Options.Verify switched mutants one at a time, spread
+// evenly over the package, and compares their outcome with the shared run.
+func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutant) error {
+	var picks []int
+	for i := range jobs {
+		if !u.sites[jobs[i].site].Fallback {
+			picks = append(picks, i)
+		}
+	}
+	if r.opts.Verify <= 0 || len(picks) == 0 {
+		return nil
+	}
+	if len(picks) > r.opts.Verify {
+		step := float64(len(picks)) / float64(r.opts.Verify)
+		spread := make([]int, r.opts.Verify)
+		for k := range spread {
+			spread[k] = picks[int(float64(k)*step)]
+		}
+		picks = spread
+	}
+	again := make([]Mutant, len(picks))
+	err := parallel(ctx, r.opts.Workers, len(picks), func(w, k int) error {
+		res, err := r.rebuilt(ctx, u, w, jobs[picks[k]])
+		again[k] = res
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	e := &MismatchError{Checked: len(picks)}
+	for k, i := range picks {
+		if again[k].Status != shared[i].Status {
+			e.Mismatches = append(e.Mismatches, Mismatch{
+				ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
+				Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
+			})
+		}
+	}
+	r.say("%s: verified %d mutants against separate builds, %d disagree\n", u.pkg.ImportPath, len(picks), len(e.Mismatches))
+	if len(e.Mismatches) > 0 {
+		return e
+	}
+	return nil
+}
+
+// one runs a single mutant on worker w: switched inside the shared binary,
+// or compiled on its own when its site cannot be switched.
+func (r *runner) one(ctx context.Context, u *unit, w int, j job) (Mutant, error) {
+	site := &u.sites[j.site]
+	if site.Fallback {
+		return r.rebuilt(ctx, u, w, j)
+	}
+	env := []string{schemata.EnvActive + "=" + strconv.Itoa(j.m.ID)}
+	return r.evaluate(ctx, u, w, j, newResult(site, j.m, Lived), u.bin, env)
+}
+
+// rebuilt compiles the package with only j's mutant applied and runs it.
+func (r *runner) rebuilt(ctx context.Context, u *unit, w int, j job) (Mutant, error) {
+	site := &u.sites[j.site]
+	res := newResult(site, j.m, Lived)
+	res.Rebuilt = true
+	bin, viable, err := r.buildSingle(ctx, u, w, site, j.m)
+	if err != nil {
+		return res, err
+	}
+	if !viable {
+		res.Status = NotViable
+		return res, nil
+	}
+	return r.evaluate(ctx, u, w, j, res, bin, nil)
+}
+
+// evaluate runs the tests that cover j's site against bin, fastest first,
+// and the whole suite when they all pass.
+func (r *runner) evaluate(ctx context.Context, u *unit, w int, j job, res Mutant, bin string, env []string) (Mutant, error) {
+	var names []string
+	var budget time.Duration
+	for _, t := range u.covering[j.site] {
+		names = append(names, u.tests[t])
+		budget += u.duration[t]
+	}
+	selected, err := gotool.Execute(ctx, gotool.Run{
+		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(budget), Memory: r.opts.MemoryLimit,
+		Args: []string{"-test.run", "^(" + strings.Join(names, "|") + ")$", "-test.failfast", "-test.count=1"},
+	})
+	if err != nil {
+		return res, err
+	}
+	if outcome(&res, selected) || r.opts.SkipSuite {
+		return res, nil
+	}
+	suite, err := gotool.Execute(ctx, gotool.Run{
+		Bin: bin, Dir: u.runDirs[w], Env: env, Timeout: r.limit(u.full), Memory: r.opts.MemoryLimit,
+		Args: []string{"-test.failfast", "-test.count=1"},
+	})
+	if err != nil {
+		return res, err
+	}
+	if outcome(&res, suite) {
+		res.SuiteOnly = true
+	}
+	return res, nil
+}
+
+// outcome records a run that ended the mutant and reports whether it did.
+func outcome(res *Mutant, run gotool.Result) bool {
+	switch {
+	case run.OutOfMemory:
+		res.Status = Killed
+		res.OutOfMemory = true
+	case run.TimedOut:
+		res.Status = TimedOut
+	case !run.Passed:
+		res.Status = Killed
+		res.KilledBy = run.Failed
+	default:
+		return false
+	}
+	return true
+}
+
+func (r *runner) limit(d time.Duration) time.Duration {
+	return time.Duration(float64(d)*r.opts.TimeoutCoefficient) + slack
+}
+
+// buildSingle compiles the package with only m applied, on worker w's own
+// output path. It reports false when the mutant does not compile.
+func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.Site, m mutant.Mutant) (string, bool, error) {
+	dir := filepath.Join(u.work, "w"+strconv.Itoa(w))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return "", false, fmt.Errorf("create worker directory: %w", err)
+	}
+	src := filepath.Join(dir, filepath.Base(site.File))
+	if err := os.WriteFile(src, schemata.Single(u.pkg.Sources[site.File], site, m), 0o600); err != nil {
+		return "", false, fmt.Errorf("write mutant source: %w", err)
+	}
+	overlayFile := filepath.Join(dir, "overlay.json")
+	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
+		return "", false, err
+	}
+	bin := filepath.Join(dir, "single.test")
+	err := gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
+	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return bin, true, nil
+}
+
+func newResult(site *mutant.Site, m mutant.Mutant, status Status) Mutant {
+	return Mutant{
+		ID: m.ID, Kind: m.Kind, File: site.File, Line: site.Line, Column: site.Column,
+		From: m.From.String(), To: m.To.String(), Status: status, Rebuilt: site.Fallback,
+	}
+}
+
+// parallel calls fn(worker, i) for i in [0, n) on up to workers goroutines and
+// returns the first error.
+func parallel(ctx context.Context, workers, n int, fn func(w, i int) error) error {
+	next := make(chan int)
+	errs := make(chan error, workers)
+	var wg sync.WaitGroup
+	for w := range min(workers, n) {
+		wg.Go(func() {
+			for i := range next {
+				if err := fn(w, i); err != nil {
+					errs <- err
+					return
+				}
+			}
+		})
+	}
+	var err error
+feed:
+	for i := range n {
+		select {
+		case next <- i:
+		case err = <-errs:
+			break feed
+		case <-ctx.Done():
+			err = ctx.Err()
+			break feed
+		}
+	}
+	close(next)
+	wg.Wait()
+	close(errs)
+	if err == nil {
+		err = <-errs
+	}
+	return err
+}
+
+// lineStarts returns, for each source, the byte offset where each line begins.
+func lineStarts(sources map[string][]byte) map[string][]int {
+	out := make(map[string][]int, len(sources))
+	for path, src := range sources {
+		starts := []int{0}
+		for i, c := range src {
+			if c == '\n' {
+				starts = append(starts, i+1)
+			}
+		}
+		out[path] = starts
+	}
+	return out
+}
+
+// lineAt returns the 1-based line holding offset.
+func lineAt(starts []int, offset int) int {
+	return sort.Search(len(starts), func(i int) bool { return starts[i] > offset })
+}

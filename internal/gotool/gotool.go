@@ -1,0 +1,271 @@
+// Package gotool runs the go command and compiled test binaries.
+package gotool
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+// Overlay maps a source path the go command reads to the file that replaces
+// it. A path that does not exist adds a file to its package.
+type Overlay map[string]string
+
+// WriteOverlay writes o as a go command overlay file at path.
+func WriteOverlay(path string, o Overlay) error {
+	b, err := json.Marshal(struct {
+		Replace Overlay `json:"Replace"`
+	}{o})
+	if err != nil {
+		return fmt.Errorf("encode overlay: %w", err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return fmt.Errorf("write overlay: %w", err)
+	}
+	return nil
+}
+
+// BuildOptions configures BuildTest.
+type BuildOptions struct {
+	// ModuleDir is the directory the go command runs in.
+	ModuleDir string
+	// ImportPath names the package whose tests are compiled.
+	ImportPath string
+	// Output is the path of the test binary.
+	Output string
+	// OverlayFile is an overlay file; empty means none.
+	OverlayFile string
+	// Tags are build tags, comma separated; empty means none.
+	Tags string
+	// Cover instruments the package so a run can write a coverage profile.
+	Cover bool
+}
+
+// CompileError is a compiler diagnostic that names a source position.
+type CompileError struct {
+	File string
+	Line int
+	Text string
+}
+
+// BuildError is returned when the test binary does not compile.
+type BuildError struct {
+	Output string
+	Errors []CompileError
+}
+
+func (e *BuildError) Error() string {
+	return "build failed:\n" + e.Output
+}
+
+// BuildTest compiles the test binary of one package.
+func BuildTest(ctx context.Context, o BuildOptions) error {
+	args := []string{"test", "-c", "-vet=off", "-o", o.Output}
+	if o.Cover {
+		args = append(args, "-cover", "-covermode=set")
+	}
+	if o.OverlayFile != "" {
+		args = append(args, "-overlay", o.OverlayFile)
+	}
+	if o.Tags != "" {
+		args = append(args, "-tags", o.Tags)
+	}
+	args = append(args, o.ImportPath)
+	cmd := exec.CommandContext(ctx, "go", args...) //nolint:gosec // the arguments are gomagi's own flags and the package the user named.
+	cmd.Dir = o.ModuleDir
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+		return fmt.Errorf("run go test -c: %w", err)
+	}
+	return &BuildError{Output: string(out), Errors: parseCompileErrors(o.ModuleDir, out)}
+}
+
+var compileErrorLine = regexp.MustCompile(`^(\S+\.go):(\d+):(?:\d+:)? (.*)$`)
+
+func parseCompileErrors(dir string, out []byte) []CompileError {
+	var errs []CompileError
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	for sc.Scan() {
+		m := compileErrorLine.FindStringSubmatch(strings.TrimSpace(sc.Text()))
+		if m == nil {
+			continue
+		}
+		line, err := strconv.Atoi(m[2])
+		if err != nil {
+			continue
+		}
+		file := m[1]
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(dir, file)
+		}
+		errs = append(errs, CompileError{File: filepath.Clean(file), Line: line, Text: m[3]})
+	}
+	return errs
+}
+
+// ListTests returns the tests, examples and fuzz targets of a test binary,
+// in the order the binary lists them. Benchmarks are left out.
+func ListTests(ctx context.Context, bin, dir string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, bin, "-test.list", ".")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("list tests of %s: %w", bin, err)
+	}
+	var names []string
+	for line := range strings.SplitSeq(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "Benchmark") || strings.HasPrefix(line, "ok ") {
+			continue
+		}
+		names = append(names, line)
+	}
+	return names, nil
+}
+
+// Run is one execution of a test binary.
+type Run struct {
+	Bin     string
+	Dir     string
+	Env     []string
+	Args    []string
+	Timeout time.Duration
+	// Memory stops the test process once its resident memory passes this many
+	// bytes, where the platform lets gomagi read it; 0 means no limit.
+	Memory uint64
+}
+
+// Result is the outcome of a Run.
+type Result struct {
+	Passed   bool
+	TimedOut bool
+	// OutOfMemory reports that the process was stopped for using more
+	// memory than Run.Memory allows.
+	OutOfMemory bool
+	Elapsed     time.Duration
+	// Failed lists the top-level tests the binary reported as failing.
+	Failed []string
+}
+
+// maxOutput bounds how much of a run's output is kept; a mutant that loops
+// while printing must not exhaust memory.
+const maxOutput = 1 << 20
+
+// Execute runs r and reports how it ended. A non-zero exit is a failure, not
+// an error; an error means the binary could not be started.
+func Execute(ctx context.Context, r Run) (Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) //nolint:gosec // r.Bin is a test binary gomagi compiled.
+	cmd.Dir = r.Dir
+	cmd.Env = append(inherited(), r.Env...)
+	cmd.WaitDelay = time.Second
+	out := &limitedBuffer{limit: maxOutput}
+	cmd.Stdout = out
+	cmd.Stderr = out
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
+	}
+	var exceeded atomic.Bool
+	var killErr error
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchMemory(watchCtx, cmd.Process.Pid, r.Memory, func() {
+			exceeded.Store(true)
+			if err := cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+				killErr = err
+			}
+		})
+	}()
+	err := cmd.Wait()
+	stopWatch()
+	<-watched
+	res := Result{Elapsed: time.Since(start), Failed: failedTests(out.Bytes())}
+	if killErr != nil {
+		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
+	}
+	if exceeded.Load() {
+		res.OutOfMemory = true
+		return res, nil
+	}
+	if ctx.Err() != nil {
+		res.TimedOut = true
+		return res, nil
+	}
+	if err == nil {
+		res.Passed = true
+		return res, nil
+	}
+	if _, exited := errors.AsType[*exec.ExitError](err); exited {
+		return res, nil
+	}
+	return res, fmt.Errorf("run %s: %w", r.Bin, err)
+}
+
+// inherited returns the environment of gomagi without the variables that
+// would change what a test binary does behind gomagi's back: GOCOVERDIR
+// makes a cover-instrumented binary write coverage data, and an inherited
+// GOMAGI_ACTIVE would select a mutant.
+func inherited() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "GOCOVERDIR=") || strings.HasPrefix(kv, "GOMAGI_ACTIVE=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return env
+}
+
+func failedTests(out []byte) []string {
+	var names []string
+	seen := map[string]bool{}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(line), "--- FAIL: ")
+		if !ok {
+			continue
+		}
+		name, _, _ := strings.Cut(rest, " ")
+		top, _, _ := strings.Cut(name, "/")
+		if !seen[top] {
+			seen[top] = true
+			names = append(names, top)
+		}
+	}
+	return names
+}
+
+type limitedBuffer struct {
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if room := b.limit - b.buf.Len(); room > 0 {
+		if len(p) > room {
+			b.buf.Write(p[:room])
+		} else {
+			b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }

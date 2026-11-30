@@ -1,0 +1,120 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/v0.29.1/schema/atago.schema.json
+# Black-box behavior of gomagi run on the calc fixture module (testdata/calc):
+# the summary, the JSON report, thresholds, verification and flag errors.
+# make e2e builds gomagi and passes its path in GOMAGI.
+version: "1"
+
+suite:
+  name: gomagi run
+
+scenarios:
+  - name: the summary lists the lived mutants and the totals
+    steps: &calc
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: |
+              LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
+              LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
+
+              Killed: 21, Lived: 2, Not covered: 2
+              Timed out: 0, Not viable: 0
+              Test efficacy: 91.30%
+              Mutator coverage: 92.00%
+          stderr:
+            contains: "example.com/calc: 25 mutants (1 rebuilt one at a time), 9 tests"
+
+  - name: the JSON report keeps the gremlins fields and names the killing test
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --output report.json .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          file:
+            path: calc/report.json
+            json:
+              path: "$.files[0].file_name"
+              equals: calc.go
+      - assert:
+          file:
+            path: calc/report.json
+            json:
+              path: "$.files[0].mutations[2].killed_by[0]"
+              equals: TestClamp
+      - assert:
+          file:
+            path: calc/report.json
+            json:
+              path: "$.mutants_killed"
+              equals: 21
+
+  - name: an efficacy below the threshold exits 3
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --threshold-efficacy 95 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 3
+          stderr:
+            contains: "gomagi: test efficacy 91.30% is below 95.00%"
+
+  - name: verification compiles switched mutants on their own and agrees
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --verify 5 .
+          cwd: calc
+          timeout: 180s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains: "example.com/calc: verified 5 mutants against separate builds, 0 disagree"
+
+  - name: an unknown --confirm value is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --confirm maybe .
+      - assert:
+          exit_code: 2
+          stdout:
+            empty: true
+          stderr:
+            equals: |
+              gomagi: --confirm must be suite or covering, not "maybe"
+
+  - name: an unknown command is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} mutate
+      - assert:
+          exit_code: 2
+          stderr:
+            equals: |
+              gomagi: unknown command "mutate"; run gomagi help
+
+  - name: version prints the version
+    steps:
+      - run:
+          command: ${env:GOMAGI} version
+      - assert:
+          exit_code: 0
+          stdout:
+            matches: "^gomagi \\S+\\n$"

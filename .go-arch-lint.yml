@@ -1,0 +1,48 @@
+# Package dependency rules; see AGENTS.md. Dependencies point downward.
+version: 3
+workdir: .
+allow:
+  depOnAnyVendor: false
+  deepScan: true
+exclude:
+  - testdata
+  - internal/dev/harai/testdata
+excludeFiles:
+  - '^.*_test\.go$'
+vendors:
+  xtools: { in: [golang.org/x/tools, "golang.org/x/tools/**"] }
+  xsys: { in: [golang.org/x/sys, "golang.org/x/sys/**"] }
+components:
+  main: { in: cmd/gomagi }
+  cli: { in: internal/cli }
+  report: { in: internal/report }
+  engine: { in: internal/engine }
+  load: { in: internal/load }
+  mutant: { in: internal/mutant }
+  schemata: { in: internal/schemata }
+  gotool: { in: internal/gotool }
+  coverage: { in: internal/coverage }
+  workdir: { in: internal/workdir }
+  harai: { in: internal/dev/harai }
+  haraiMain: { in: cmd/internal/harai }
+commonComponents: []
+deps:
+  main:
+    mayDependOn: [cli]
+  cli:
+    mayDependOn: [engine, report]
+  report:
+    mayDependOn: [engine]
+  engine:
+    mayDependOn: [load, mutant, schemata, gotool, coverage, workdir]
+  load:
+    mayDependOn: [mutant]
+    canUse: [xtools]
+  schemata:
+    mayDependOn: [mutant]
+  gotool:
+    canUse: [xsys]
+  haraiMain:
+    mayDependOn: [harai]
+  harai:
+    canUse: [xtools]
