@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"go/token"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 
@@ -17,12 +18,14 @@ import (
 )
 
 // Rewrite returns the rewritten content of every file that has a switchable
-// site, keyed by its path. Sites marked Fallback are left as they are.
+// site, keyed by its path. Sites marked Fallback are left as they are, and
+// so are sites whose every mutant is NotViable: their switched call would
+// not compile either.
 func Rewrite(sources map[string][]byte, sites []mutant.Site) map[string][]byte {
 	byFile := map[string][]edit{}
 	for i := range sites {
 		s := &sites[i]
-		if s.Fallback {
+		if s.Fallback || !slices.ContainsFunc(s.Mutants, func(m mutant.Mutant) bool { return !m.NotViable }) {
 			continue
 		}
 		byFile[s.File] = append(byFile[s.File], edits(s)...)

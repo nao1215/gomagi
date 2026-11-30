@@ -119,6 +119,30 @@ func TestRewrite(t *testing.T) {
 	}
 }
 
+func TestRewriteLeavesASiteWhoseMutantsDoNotCompile(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nvar low int64 = -9223372036854775808\n\nfunc f(a, b int) int { return a + b }\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.AllOperators)
+	// load marks the mutant of the negated minimum as not viable: +9223372036854775808
+	// overflows int64, and so would the switched call.
+	sites[0].Mutants[0].NotViable = true
+	got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"])
+	want := "package p\n\nvar low int64 = -9223372036854775808\n\nfunc f(a, b int) int { return _gomagiAdd(2, a , b) }\n"
+	if got != want {
+		t.Errorf("Rewrite:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestRewriteCompiles(t *testing.T) {
 	t.Parallel()
 	src := `package p
