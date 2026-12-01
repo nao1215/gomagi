@@ -417,16 +417,19 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 // inherited returns the environment of gomagi without the variables that
 // would change what a test binary does behind gomagi's back: GOCOVERDIR
 // makes a cover-instrumented binary write coverage data, and an inherited
-// GOMAGI_ACTIVE would select a mutant.
+// GOMAGI_ACTIVE would select a mutant. It sets RAPID_SHRINKTIME to zero: a
+// failing pgregory.net/rapid property spends up to thirty seconds making
+// its input smaller, which changes neither that it failed nor which test
+// failed, and a binary without rapid ignores the variable.
 func inherited() []string {
 	var env []string
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "GOCOVERDIR=") || strings.HasPrefix(kv, "GOMAGI_ACTIVE=") {
+		if strings.HasPrefix(kv, "GOCOVERDIR=") || strings.HasPrefix(kv, "GOMAGI_ACTIVE=") || strings.HasPrefix(kv, "RAPID_SHRINKTIME=") {
 			continue
 		}
 		env = append(env, kv)
 	}
-	return env
+	return append(env, "RAPID_SHRINKTIME=0s")
 }
 
 // waitWatched waits for the group's process while watching its memory. It

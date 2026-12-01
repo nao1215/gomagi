@@ -6,7 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- A run that its tests failed with a mutant repeats only the failing tests, and the whole selection again only when they pass alone. The confirmation that v0.1.5 added had made imaging 50% slower than v0.1.4; it is now 18% slower.
+- A run that its tests failed with a mutant repeats only the failing tests, and the whole selection again only when they pass alone. The confirmation that v0.1.5 added had made imaging about 50% slower than v0.1.4.
+- Test binaries run with `RAPID_SHRINKTIME=0s`, so a pgregory.net/rapid property that a mutant fails does not spend up to thirty seconds shrinking its input. The outcome is the same. With both changes, `gomagi run --workers 4 .` on imaging at ef8bef5 takes 50 s, the median of seven runs on a 32-thread Ryzen AI Max+ 395, against 59 s for v0.1.5 and 40 s for v0.1.4.
 
 ## [0.1.5] - 2026-12-02
 

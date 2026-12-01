@@ -79,6 +79,27 @@ func TestExecuteReportsABinaryThatCannotStart(t *testing.T) {
 	}
 }
 
+// TestExecuteStopsRapidFromShrinkingAFailure: a failing rapid property
+// spends up to thirty seconds making its input smaller, which changes
+// nothing gomagi reports; imaging's kills took twice as long for it.
+func TestExecuteStopsRapidFromShrinkingAFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	t.Setenv("RAPID_SHRINKTIME", "30s")
+	bin := filepath.Join(t.TempDir(), "p.test")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"shrink $RAPID_SHRINKTIME\"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+		t.Fatal(err)
+	}
+	res, err := Execute(context.Background(), Run{Bin: bin, Dir: t.TempDir(), Timeout: 10 * time.Second, TempRoot: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(res.Output)); got != "shrink 0s" {
+		t.Errorf("the test binary saw %q, want %q", got, "shrink 0s")
+	}
+}
+
 func TestLocalDepsListsTheModuleDirectoriesATestBuilds(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "mixed"))
