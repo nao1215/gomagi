@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--verify` runs a mutant whose shared and separate outcomes differ once more on each side, and reports a difference only when both sides repeat their outcome; a flaky test, such as one with a short deadline on a busy machine, is named in a note instead of failing the run.
 - `gomagi --version` prints the version a `go install github.com/nao1215/gomagi/cmd/gomagi@v0.1.0` build records instead of `devel`.
 
 ## [0.1.0] - 2026-12-01

@@ -42,7 +42,7 @@ The parts follow the import paths of the packages and the source order of the mu
 
 ### --verify
 
-Most mutants run inside one shared test binary. `--verify N` compiles N of them per package as separate binaries, the way a tool without a shared binary would, and fails the run when an outcome differs. It checks gomagi's rewriting on your code.
+Most mutants run inside one shared test binary. `--verify N` compiles N of them per package as separate binaries, the way a tool without a shared binary would, and fails the run when an outcome differs and each side repeats it on a second run. It checks gomagi's rewriting on your code; a difference that does not repeat comes from a flaky test and is only named in a note.
 
 ## Exit status
 

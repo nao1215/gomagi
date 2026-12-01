@@ -866,15 +866,42 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	if err != nil {
 		return err
 	}
-	e := &MismatchError{Checked: len(picks)}
+	var differ []int
 	for k, i := range picks {
 		if !sameOutcome(again[k], shared[i]) {
-			e.Mismatches = append(e.Mismatches, Mismatch{
-				ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
-				Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
-				SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
-			})
+			differ = append(differ, k)
 		}
+	}
+	// A flaky test can kill a mutant in one run and not in the next, so a
+	// difference counts only when both sides give their outcome again.
+	sharedAgain := make([]Mutant, len(differ))
+	rebuiltAgain := make([]Mutant, len(differ))
+	err = parallel(ctx, r.workers(u), len(differ), func(w, d int) error {
+		j := jobs[picks[differ[d]]]
+		var err error
+		if sharedAgain[d], err = r.one(ctx, u, w, j); err != nil {
+			return err
+		}
+		rebuiltAgain[d], err = r.rebuilt(ctx, u, w, j)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	e := &MismatchError{Checked: len(picks)}
+	for d, k := range differ {
+		i := picks[k]
+		if !disagree(shared[i], again[k], sharedAgain[d], rebuiltAgain[d]) {
+			r.note("%s:%d %s -> %s: outcome not repeatable (shared %s then %s, rebuilt %s then %s); a test may be flaky",
+				shared[i].File, shared[i].Line, shared[i].From, shared[i].To,
+				shared[i].Status, sharedAgain[d].Status, again[k].Status, rebuiltAgain[d].Status)
+			continue
+		}
+		e.Mismatches = append(e.Mismatches, Mismatch{
+			ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
+			Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
+			SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
+		})
 	}
 	r.note("%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.Mismatches))
 	if len(e.Mismatches) > 0 {
@@ -1003,6 +1030,12 @@ func batches(tests []int, duration []time.Duration) [][]int {
 // would deny.
 func sameOutcome(a, b Mutant) bool {
 	return a.Status == b.Status || (detected(a) && detected(b))
+}
+
+// disagree reports whether the shared binary and a separate build give
+// different outcomes for one mutant that each of them repeats when run again.
+func disagree(shared, rebuilt, sharedAgain, rebuiltAgain Mutant) bool {
+	return sameOutcome(shared, sharedAgain) && sameOutcome(rebuilt, rebuiltAgain) && !sameOutcome(shared, rebuilt)
 }
 
 func detected(m Mutant) bool {

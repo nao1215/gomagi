@@ -512,6 +512,33 @@ func TestSameOutcome(t *testing.T) {
 	}
 }
 
+// TestDisagreeOnlyWhenBothRunsRepeat: a flaky test, such as one with a
+// 30ms deadline on a busy machine, can kill a mutant in one run and let it
+// live in the next. A difference between the shared and the separate build
+// counts only when each side gives the same outcome a second time.
+func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
+	t.Parallel()
+	lived, killed := Mutant{Status: Lived}, Mutant{Status: Killed}
+	cases := []struct {
+		name                                       string
+		shared, rebuilt, sharedAgain, rebuiltAgain Mutant
+		want                                       bool
+	}{
+		{"both sides repeat and differ", lived, killed, lived, killed, true},
+		{"the separate build was flaky", lived, killed, lived, lived, false},
+		{"the shared binary was flaky", killed, lived, lived, lived, false},
+		{"both sides flipped", lived, killed, killed, lived, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := disagree(c.shared, c.rebuilt, c.sharedAgain, c.rebuiltAgain); got != c.want {
+				t.Errorf("disagree = %t, want %t", got, c.want)
+			}
+		})
+	}
+}
+
 // TestExecuteGivesATimedOutRunASecondChance: the time limit comes from runs
 // on a quieter machine than the one the mutants share, so a run that hits
 // it once runs again with more time before it counts as timed out. The
