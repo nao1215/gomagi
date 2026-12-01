@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-02
+
 ### Changed
 
 - A run that its tests failed with a mutant repeats only the failing tests, and the whole selection again only when they pass alone. The confirmation that v0.1.5 added had made imaging about 50% slower than v0.1.4.
