@@ -5,7 +5,7 @@ ATAGO ?= atago
 # The base the complexity check compares with.
 BASE ?= origin/main
 
-.PHONY: build test coverage lint arch tidy complexity harai e2e mutation demo website docs docs-check clean help
+.PHONY: build test coverage lint arch tidy complexity harai e2e thirdparty mutation demo website docs docs-check clean help
 .DEFAULT_GOAL := help
 
 build: ## Build the gomagi command into the repository root
@@ -44,6 +44,9 @@ harai: ## Check for unreachable functions, duplicated statements and misnamed te
 
 e2e: build ## Run the atago specs against the gomagi command
 	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci e2e/atago
+
+thirdparty: build ## Run gomagi on the pinned third-party modules (clones them; tens of minutes)
+	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci --parallel 1 e2e/thirdparty
 
 docs: ## Regenerate the parts of README.md and website/content that restate the code
 	$(GO) run ./cmd/internal/docgen

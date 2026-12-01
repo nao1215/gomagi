@@ -1,0 +1,305 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/v0.29.1/schema/atago.schema.json
+# gomagi on Go modules nobody here maintains, each at a pinned commit. The
+# modules are cloned when a scenario runs; none of their code is kept in this
+# repository. Every one is MIT, BSD or Apache-2.0 licensed.
+#
+# A scenario passes when gomagi finishes the whole module (exit 0), every
+# switched mutant --verify compiles on its own agrees with the shared binary,
+# the clone is left as it was checked out, and no test process outlives the
+# run. Failures are gomagi's to fix here; nothing is reported upstream.
+#
+# make thirdparty runs them all; the ThirdParty workflow runs one per job.
+version: "1"
+
+suite:
+  name: gomagi on third-party modules
+
+scenarios:
+
+  - name: google/uuid (BSD-3-Clause)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/google/uuid src && git -C src checkout -q 2d3c2a9cc518326daf99a383f07c4d3c44317e4d
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: &gomagi
+          command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
+          cwd: src
+          # gomagi's work directory, where every test binary it runs lives,
+          # goes under this scenario's, so the check below sees this run only.
+          env: {TMPDIR: "${workdir}/tmp"}
+          timeout: 2400s
+      - assert: &done
+          exit_code: 0
+          stderr:
+            not_contains: disagree with a separate build
+      - run: &status
+          command: git status --porcelain
+          cwd: src
+      - assert: &clean
+          exit_code: 0
+          stdout:
+            equals: ""
+      - run: &strays
+          shell: true
+          # [p] keeps the pattern from matching this shell's own command line.
+          command: "! pgrep -f '${workdir}/tm[p]/gomagi-'"
+      - assert: &none
+          exit_code: 0
+
+  - name: spf13/pflag (BSD-3-Clause)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/spf13/pflag src && git -C src checkout -q 7b3c6eb4194a1d06e9e0eec9c24860a9c0045ad2
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: cespare/xxhash (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/cespare/xxhash src && git -C src checkout -q ab37246c889f9db16b606fda1c232d659df9271d
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: mattn/go-runewidth (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/mattn/go-runewidth src && git -C src checkout -q 65de2a0955d0d602f76a49dc994639cc6719153b
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: rivo/uniseg (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/rivo/uniseg src && git -C src checkout -q 3a370411ca0621a6400fa85b155933f1140609d4
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: BurntSushi/toml (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/BurntSushi/toml src && git -C src checkout -q d733fc535e4a9f3c454e421a87b90ade5d49bf31
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: gorilla/mux (BSD-3-Clause)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/gorilla/mux src && git -C src checkout -q db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: go-chi/chi (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/go-chi/chi src && git -C src checkout -q c64ed7d6635f33a8b2feaff7dcfa55677023ac7d
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: tidwall/gjson (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/tidwall/gjson src && git -C src checkout -q eac321fcfa0d566563f1bd173c91fffbc6c48ec2
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: sergi/go-diff (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/sergi/go-diff src && git -C src checkout -q 306992119c5223dc4a975716f81e085fae85e4ee
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: Masterminds/semver (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/Masterminds/semver src && git -C src checkout -q dd2b995c61c39ddd668b23ac919b04d607be35ab
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: oklog/ulid (Apache-2.0)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/oklog/ulid src && git -C src checkout -q 75921a7395850ea47ed4dfd832184a5a294c8fde
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: samber/lo (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/samber/lo src && git -C src checkout -q 6f5a63afb19f34755bea97f2b37a0a7f3814f80c
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: agnivade/levenshtein (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/agnivade/levenshtein src && git -C src checkout -q c4a79bf73cac5f1534ba2bd5730d70ee6243ee9a
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: gobwas/glob (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/gobwas/glob src && git -C src checkout -q ff0540d668f8280e0be2afab426e9c9598c80aaf
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: kballard/go-shellquote (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/kballard/go-shellquote src && git -C src checkout -q 95032a82bc518f77982ea72343cc1ade730072f0
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: valyala/fastjson (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/valyala/fastjson src && git -C src checkout -q d652a1b1909d3520389b2c287ca3cf3aa3791451
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  - name: urfave/cli (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/urfave/cli src && git -C src checkout -q d5c06cb04479eeacbbb9378ea26261b6be516320
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none

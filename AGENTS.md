@@ -21,7 +21,7 @@ The rewriting splices text into the original source and must keep every line num
 
 ## Development commands
 
-- `make test` runs the unit tests; `make e2e` builds gomagi and runs the atago specs in `e2e/atago`.
+- `make test` runs the unit tests; `make e2e` builds gomagi and runs the atago specs in `e2e/atago`; `make thirdparty` runs gomagi on the pinned third-party modules of `e2e/thirdparty`, which a workflow also runs on main and weekly. Add only MIT, BSD or Apache-2.0 modules, pin a commit, keep none of their code here, and fix what they reveal in gomagi without reporting upstream.
 - `make lint` runs golangci-lint, the complexity limits, the architecture rules, `go mod tidy -diff` and `go tool harai`.
 - `make coverage` writes `cover.out` from the unit tests and the E2E specs combined.
 - `make mutation` runs gomagi on its own packages.

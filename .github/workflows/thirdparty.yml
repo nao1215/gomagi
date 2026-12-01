@@ -1,0 +1,68 @@
+name: ThirdParty
+
+# Runs gomagi on Go modules nobody here maintains, each pinned to a commit
+# in e2e/thirdparty/thirdparty.atago.yaml: the whole module, with --verify,
+# a clean checkout afterwards and no test process left behind. Each module
+# is its own job so a failure points at one module. A run takes minutes to
+# tens of minutes per module and depends on GitHub to clone them, so it runs
+# on main, weekly and on demand rather than gating pull requests. Failures
+# are gomagi's to fix; nothing is reported upstream.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  schedule:
+    # 05:00 UTC on Mondays.
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  thirdparty:
+    name: thirdparty (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - google/uuid
+          - spf13/pflag
+          - cespare/xxhash
+          - mattn/go-runewidth
+          - rivo/uniseg
+          - BurntSushi/toml
+          - gorilla/mux
+          - go-chi/chi
+          - tidwall/gjson
+          - sergi/go-diff
+          - Masterminds/semver
+          - oklog/ulid
+          - samber/lo
+          - agnivade/levenshtein
+          - gobwas/glob
+          - kballard/go-shellquote
+          - valyala/fastjson
+          - urfave/cli
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - name: Install atago
+        uses: nao1215/setup-atago@e573acee4be10bbfc6089f3319cb406918d566fa # v0.1.6
+        with:
+          version: v0.29.1
+      - name: Run gomagi on ${{ matrix.module }}
+        env:
+          MODULE: ${{ matrix.module }}
+        run: |
+          go build -trimpath -o gomagi ./cmd/gomagi
+          GOCACHE="$(go env GOCACHE)" GOMAGI="$PWD/gomagi" atago run --ci --filter "$MODULE (" e2e/thirdparty

@@ -143,6 +143,7 @@ On these packages gomagi ran 2 to 6 times as fast as gremlins and 6 to 36 times 
 | [Golden files](internal/report/testdata) | Unintended changes to the HTML report |
 | [CLI E2E with atago](e2e/atago) | Wrong behavior of the built command: exit codes, output, reports, sharding |
 | [Engine tests on fixture modules](testdata) | Tests that collide, tests that run their own binary, files written by mutants, shards that miss or repeat a mutant |
+| [Third-party modules](e2e/thirdparty) | Wrong outcomes, mismatches with separate builds, files left changed and processes left running on 18 pinned open-source modules |
 | [Mutation testing with gomagi](.github/workflows/mutation.yml) | Logic no test of gomagi would notice going wrong |
 
 [Development](https://nao1215.github.io/gomagi/development/) lists the commands.
