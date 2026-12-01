@@ -216,7 +216,9 @@ func TestSwitchedMutantsMatchAnIndependentEvaluator(t *testing.T) {
 	})
 }
 
-func TestSeveralMutantsSwitchOnTogether(t *testing.T) {
+// TestOneMutantSwitchesOnAtATime: a list of IDs, which an earlier version
+// read to run several mutants at once, activates none.
+func TestOneMutantSwitchesOnAtATime(t *testing.T) {
 	t.Parallel()
 	const src = "package main\n\nvar a, b int64 = 5, 3\n\nfunc main() {\n\tprintln(a+b, a-b)\n}\n"
 	fset := token.NewFileSet()
@@ -242,8 +244,9 @@ func TestSeveralMutantsSwitchOnTogether(t *testing.T) {
 		{"", "8 2"},
 		{plus, "2 2"},
 		{minus, "8 8"},
-		{plus + "," + minus, "2 8"},
-		{minus + ",x,," + plus, "2 8"},
+		{plus + "," + minus, "8 2"},
+		{"x", "8 2"},
+		{"-" + plus, "8 2"},
 	}
 	for _, c := range cases {
 		if got := strings.TrimSpace(runActive(t, bin, c.active)); got != c.want {

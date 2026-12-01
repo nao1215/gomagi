@@ -7,11 +7,11 @@ import (
 
 // The environment variables the rewritten package reads at start-up.
 const (
-	// EnvActive selects the running mutants by ID, separated by commas;
-	// empty or 0 runs none.
+	// EnvActive selects the one running mutant by ID; empty or 0 runs
+	// none. One mutant at a time is what mutation testing measures: two
+	// active at once can hide each other's effect.
 	EnvActive = "GOMAGI_ACTIVE"
-	// EnvHitLimit caps how often the active mutants may run, together,
-	// before the process stops itself as an endless loop.
+	// EnvHitLimit caps how often the active mutant may run before the process stops itself as an endless loop.
 	EnvHitLimit = "GOMAGI_HIT_LIMIT"
 	// EnvMemoryLimit caps the memory the Go runtime may hold, in bytes,
 	// before the process stops itself.
@@ -79,7 +79,7 @@ import (
 )
 
 var (
-	_gomagiActive, _gomagiSet = _gomagiParse(_gomagiOS.Getenv(%[1]q))
+	_gomagiActive = int(_gomagiEnv(%[1]q))
 	_gomagiLimit  = _gomagiEnv(%[2]q)
 	_gomagiMemory = _gomagiEnv(%[3]q)
 	_gomagiHits   _gomagiAtomic.Int64
@@ -87,46 +87,17 @@ var (
 
 func _gomagiEnv(name string) int64 {
 	n, err := _gomagiStrconv.ParseInt(_gomagiOS.Getenv(name), 10, 64)
-	if err != nil {
+	if err != nil || n < 0 {
 		return 0
 	}
 	return n
 }
 
-// _gomagiParse reads a comma-separated list of mutant IDs. One ID is
-// compared on its own; several go into a bit set, one bit per ID.
-func _gomagiParse(list string) (int, []uint64) {
-	var ids []int
-	for start, i := 0, 0; i <= len(list); i++ {
-		if i < len(list) && list[i] != ',' {
-			continue
-		}
-		if n, err := _gomagiStrconv.Atoi(list[start:i]); err == nil && n > 0 {
-			ids = append(ids, n)
-		}
-		start = i + 1
-	}
-	switch len(ids) {
-	case 0:
-		return 0, nil
-	case 1:
-		return ids[0], nil
-	}
-	var set []uint64
-	for _, id := range ids {
-		for len(set) <= id>>6 {
-			set = append(set, 0)
-		}
-		set[id>>6] |= 1 << (id & 63)
-	}
-	return 0, set
-}
-
 // _gomagiOn reports whether mutant id is active, and counts the run.
 func _gomagiOn(id int) bool {
 	// Every site checks its mutants on every run, so the common case, a
-	// mutant that is not active, costs two comparisons.
-	if id == 0 || (id != _gomagiActive && (id>>6 >= len(_gomagiSet) || _gomagiSet[id>>6]&(1<<(id&63)) == 0)) {
+	// mutant that is not active, costs one comparison.
+	if id == 0 || id != _gomagiActive {
 		return false
 	}
 	n := _gomagiHits.Add(1)

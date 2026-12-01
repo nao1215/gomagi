@@ -1,8 +1,8 @@
 // Package grouped is a gomagi fixture: the mutants of Store live through
 // the test that covers them and die in a later test that reads what Store
-// left, while the mutants of A, B, C and D live through every test, so a
-// group of all five fails the whole suite and splits, and whichever half
-// leaves Store out passes.
+// left, while the mutants of A, B, C and D live through every test. The
+// whole suite takes a second, which once made the mutants run it in
+// groups.
 package grouped
 
 var last int

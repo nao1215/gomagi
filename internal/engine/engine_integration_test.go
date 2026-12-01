@@ -146,9 +146,9 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 	}{
 		// Measured 2026-12-01: calc 3 builds and 38 to 40 runs (its
 		// endless-loop mutant and the scheduling move a run or two), grouped
-		// 2 and 19, ops 3 and 42. The bounds leave a tenth for that noise.
+		// 2 and 17, ops 3 and 42. The bounds leave a tenth for that noise.
 		{"calc", 3, 44},
-		{"grouped", 2, 21},
+		{"grouped", 2, 19},
 		{"ops", 3, 46},
 	}
 	for _, c := range cases {

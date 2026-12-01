@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- Every run has exactly one mutant active. Mutants the covering tests let live no longer run the whole suite in groups of eight: two mutants active together can hide each other's effect, and a group that passed reported mutants as lived that the suite kills on their own. A package with a slow suite and many such mutants takes longer again, as before 0.1.1.
 - `--min-score` fails a run in which no mutant was killed or lived but some are not covered by any test, such as `--diff` on new code without tests; a run without mutants, or with only timed-out and non-viable ones, still passes.
 - A test's coverage includes what the child processes it starts from its own binary executed, and when a test fails alone the whole suite runs once more with coverage: a mutant only that run reaches runs against the whole suite instead of counting as not covered.
 
@@ -17,7 +18,6 @@ All notable changes to this project are documented in this file. The format is b
 - A mutated expression right after `return` without a space, such as `return+a<b`, no longer makes the rewritten package fail to compile.
 - Restoring the files of a package no longer writes outside it when a mutant replaced one of its directories, such as testdata, with a symbolic link.
 - `--shard` keeps the shared binary for a site whose mutants it splits, such as the two mutants of `a < b`; the rewritten package used to fail to compile and every mutant of the function was compiled on its own.
-- `--verify` corrects a mutant that lived only beside the other mutants of its whole-suite group, which can cancel each other out, instead of putting the difference down to a flaky test.
 - Colliding tests stay in the whole-suite runs when the suite fails without them because another test needs what they do; mutants were killed by that failure.
 - `--cache` stores results relative to the module, so another checkout of the same code no longer reports the files of the checkout that stored them, and the key includes where symbolic links in the package point.
 - Listing the tests of a package runs under the same time limit, temporary directory and process cleanup as every other run, so a TestMain that blocks no longer stops gomagi.

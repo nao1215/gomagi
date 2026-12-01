@@ -322,7 +322,7 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 	}
 }
 
-func TestRunSplitsAGroupTheSuiteKills(t *testing.T) {
+func TestRunKillsInTheWholeSuiteWhatTheCoveringTestsMiss(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "grouped"))
 	if err != nil {
@@ -997,18 +997,17 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	}
 }
 
-// TestRunVerifyFindsMutantsAGroupCancelled: two mutants that cancel each
-// other out pass the whole suite together. Without --verify both are
-// reported as living; --verify runs each alone, sees the suite kill it, and
-// used to put that down to a flaky test.
-func TestRunVerifyFindsMutantsAGroupCancelled(t *testing.T) {
+// TestRunJudgesEachMutantAlone: two mutants that cancel each other out pass
+// the whole suite together. Mutants used to run the suite in groups, and a
+// group that passed let both live though the suite kills each alone.
+func TestRunJudgesEachMutantAlone(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "cancel"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var progress notes
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 2, Observer: &progress})
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
 		t.Fatal(err)
 	}

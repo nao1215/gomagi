@@ -100,4 +100,4 @@ jobs:
         with:
           go-version-file: go.mod
       - name: Compare switched mutants with an independent evaluator
-        run: go test -timeout 25m -run '^(TestSwitchedMutantsMatchAnIndependentEvaluator|TestSeveralMutantsSwitchOnTogether)$' ./internal/schemata -rapid.checks=2000
+        run: go test -timeout 25m -run '^(TestSwitchedMutantsMatchAnIndependentEvaluator|TestOneMutantSwitchesOnAtATime)$' ./internal/schemata -rapid.checks=2000
