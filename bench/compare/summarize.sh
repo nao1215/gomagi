@@ -44,10 +44,13 @@ counts() { # tool report -> mutants killed lived timedout notcovered
 	esac
 }
 
+# The gomagi that compare.sh built, as its --version prints it.
+gomagi_version=$("$work/tools/gomagi/gomagi" --version | awk '{print $2}')
+
 label() {
 	case "$1" in
-	gomagi) echo "gomagi" ;;
-	gomagi-covering-only) echo "gomagi \`--covering-only\`" ;;
+	gomagi) echo "gomagi $gomagi_version" ;;
+	gomagi-covering-only) echo "gomagi $gomagi_version \`--covering-only\`" ;;
 	gremlins) echo "gremlins 0.6.0" ;;
 	gremlins-timeout-10) echo "gremlins 0.6.0 with --timeout-coefficient 10" ;;
 	mutesting-v2) echo "go-mutesting 2.10.46" ;;
