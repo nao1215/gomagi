@@ -520,6 +520,13 @@ func TestRunShardsSplitTheMutants(t *testing.T) {
 		for _, p := range pkgs {
 			for _, m := range p.Mutants {
 				got[place(m)+" "+m.To] = m.Status
+				// A shard compiles on its own only what the whole run
+				// does: it used to break the helper calls of the sites
+				// it split.
+				// Line 9 holds the constant Limit, always compiled alone.
+				if m.Rebuilt && !strings.HasPrefix(place(m), "9:") {
+					t.Errorf("shard %v compiled %s on its own", shard, place(m)+" "+m.To)
+				}
 			}
 		}
 		return got

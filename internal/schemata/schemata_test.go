@@ -91,7 +91,7 @@ func TestRewrite(t *testing.T) {
 		{
 			name: "string += has only the removal mutant",
 			src:  "package p\n\nfunc f(x, y string) string {\n\tx += y\n\treturn x\n}\n",
-			want: "package p\n\nfunc f(x, y string) string {\n\t_gomagiStrAddAssign(0, 1, &(x ), y)\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(x, y string) string {\n\t_gomagiStrAddAssign(1, &(x ), y)\n\treturn x\n}\n",
 		},
 		{
 			name: "a shifted constant names the result type",
@@ -211,5 +211,79 @@ func g(xs []int) int {
 	}
 	if strings.Count(got, "\n") != strings.Count(src, "\n") {
 		t.Errorf("rewriting changed the number of lines:\n%s", got)
+	}
+}
+
+// TestRewriteKeepsHelperSlotsForPartOfASite: --shard keeps only some of a
+// site's mutants. The ordered helper used to receive one ID in place of two,
+// and a numeric += left with its removal mutant used to call the string
+// helper, so the package compiled one mutant at a time.
+func TestRewriteKeepsHelperSlotsForPartOfASite(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		keep mutant.Kind
+		want string
+	}{
+		{
+			name: "only the negation of an ordered comparison",
+			src:  "package p\n\nfunc f(a, b int) bool { return a < b }\n",
+			keep: mutant.ConditionalsNegation,
+			want: "package p\n\nfunc f(a, b int) bool { return _gomagiLss(0, 2, a , b) }\n",
+		},
+		{
+			name: "only the boundary of an ordered comparison",
+			src:  "package p\n\nfunc f(a, b int) bool { return a < b }\n",
+			keep: mutant.ConditionalsBoundary,
+			want: "package p\n\nfunc f(a, b int) bool { return _gomagiLss(1, 0, a , b) }\n",
+		},
+		{
+			name: "only the removal of a numeric +=",
+			src:  "package p\n\nfunc f(x, y int) int {\n\tx += y\n\treturn x\n}\n",
+			keep: mutant.RemoveSelfAssignments,
+			want: "package p\n\nfunc f(x, y int) int {\n\t_gomagiAddAssign(0, 2, &(x ), y)\n\treturn x\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "/p/p.go", c.src, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+			pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+			for i := range sites {
+				var kept []mutant.Mutant
+				for _, m := range sites[i].Mutants {
+					if m.Kind == c.keep {
+						kept = append(kept, m)
+					}
+				}
+				sites[i].Mutants = kept
+			}
+			got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(c.src)}, sites)["/p/p.go"])
+			if got != c.want {
+				t.Fatalf("Rewrite:\n got %q\nwant %q", got, c.want)
+			}
+			rt, err := parser.ParseFile(fset, "/p/rt.go", Runtime("p"), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rewritten, err := parser.ParseFile(fset, "/p/p.go", got, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+			if _, err := conf.Check("p", fset, []*ast.File{rewritten, rt}, nil); err != nil {
+				t.Errorf("rewritten source does not type-check: %v", err)
+			}
+		})
 	}
 }

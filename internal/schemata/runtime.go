@@ -197,7 +197,7 @@ func _gomagiLor(id int, x bool, y func() bool) bool {
 	return x || y()
 }
 
-func _gomagiStrAddAssign[T ~string](inv, rem int, p *T, y T) {
+func _gomagiStrAddAssign[T ~string](rem int, p *T, y T) {
 	if _gomagiOn(rem) {
 		*p = y
 		return
