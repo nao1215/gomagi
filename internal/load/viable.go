@@ -11,11 +11,10 @@ import (
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
-// markNotViable type-checks the package once per mutant of a folded site,
-// with that one file replaced by its mutated source, and marks each mutant
-// the type checker rejects. The compiler folds a constant expression and
-// rejects some of its mutants, such as a negative constant capacity, while
-// the switched binary would compute the same expression at run time.
+// markNotViable type-checks the package once per mutant of a site marked
+// CheckEach, with that one file replaced by its mutated source, and marks
+// each mutant the type checker rejects: the switched binary would run some
+// that the compiler rejects, such as a folded negative constant capacity.
 func markNotViable(p *packages.Package, sources map[string][]byte, sites []mutant.Site) {
 	index := map[string]int{}
 	for i, f := range p.Syntax {
@@ -28,7 +27,7 @@ func markNotViable(p *packages.Package, sources map[string][]byte, sites []mutan
 	}
 	for i := range sites {
 		s := &sites[i]
-		if !s.Folded {
+		if !s.CheckEach {
 			continue
 		}
 		pos, ok := index[s.File]

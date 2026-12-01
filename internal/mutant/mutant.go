@@ -138,11 +138,13 @@ type Site struct {
 	// example it sits in a constant declaration) and each mutant must be
 	// compiled on its own.
 	Fallback bool
-	// Folded reports that the operands are constants outside a constant
-	// context. The switched binary computes such a site at run time, while
-	// the compiler folds the mutated source and may reject it, for example
-	// a negative constant capacity, so each mutant is type-checked first.
-	Folded bool
+	// CheckEach reports that the compiler may reject a mutant the switched
+	// binary would still run, so each mutant is type-checked first: the
+	// operands are constants outside a constant context, which the compiler
+	// folds, rejecting for example a negative constant capacity; or the
+	// site is a shift assignment whose count may not be assignable to the
+	// value, which removing the shift needs.
+	CheckEach bool
 	// Constant reports that the site sits in a constant declaration or an
 	// array length. Coverage never marks such a line, so every test is a
 	// candidate to kill its mutants.
@@ -400,6 +402,9 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 	}
 	s := f.newSite(ShapeAssign, n.Tok, n.Lhs[0].Pos(), n.End(), n.TokPos)
 	s.Mutants = ms
+	// x <<= n with n of another type has no x = n; the helper converts n,
+	// which no source holds.
+	s.CheckEach = n.Tok == token.SHL_ASSIGN || n.Tok == token.SHR_ASSIGN
 	// The helper receives &x, and a map element has no address.
 	s.Fallback = f.mapElement(n.Lhs[0])
 	return s, true
@@ -524,7 +529,7 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		return
 	}
 	s.TypeArg = name
-	s.Folded = true
+	s.CheckEach = true
 }
 
 // typeName spells t as it must appear in this file, or reports false when the
