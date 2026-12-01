@@ -216,6 +216,42 @@ func TestSwitchedMutantsMatchAnIndependentEvaluator(t *testing.T) {
 	})
 }
 
+func TestSeveralMutantsSwitchOnTogether(t *testing.T) {
+	t.Parallel()
+	const src = "package main\n\nvar a, b int64 = 5, 3\n\nfunc main() {\n\tprintln(a+b, a-b)\n}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	if len(sites) != 2 {
+		t.Fatalf("found %d sites, want 2", len(sites))
+	}
+	bin := build(t, src, sites)
+	plus, minus := strconv.Itoa(sites[0].Mutants[0].ID), strconv.Itoa(sites[1].Mutants[0].ID)
+	cases := []struct {
+		active string
+		want   string
+	}{
+		{"", "8 2"},
+		{plus, "2 2"},
+		{minus, "8 8"},
+		{plus + "," + minus, "2 8"},
+		{minus + ",x,," + plus, "2 8"},
+	}
+	for _, c := range cases {
+		if got := strings.TrimSpace(runActive(t, bin, c.active)); got != c.want {
+			t.Errorf("with %q active, printed %q, want %q", c.active, got, c.want)
+		}
+	}
+}
+
 // program prints a main package whose expression functions recover a panic
 // and print "panic" instead.
 func program(vars [4]int64, exprs []*expr) (string, map[int]*expr) {
@@ -263,7 +299,15 @@ func findSites(t *rapid.T, src string, generated map[int]*expr) []mutant.Site {
 	return sites
 }
 
-func build(t *rapid.T, src string, sites []mutant.Site) string {
+// tb is what build needs from a test, plain or property-based.
+type tb interface {
+	Cleanup(func())
+	Error(args ...any)
+	Fatal(args ...any)
+	Fatalf(format string, args ...any)
+}
+
+func build(t tb, src string, sites []mutant.Site) string {
 	dir, err := os.MkdirTemp("", "gomagi-schemata-")
 	if err != nil {
 		t.Fatal(err)
@@ -293,12 +337,17 @@ func build(t *rapid.T, src string, sites []mutant.Site) string {
 	return bin
 }
 
-func runWith(t *rapid.T, bin string, id int) string {
+func runWith(t tb, bin string, id int) string {
+	return runActive(t, bin, strconv.Itoa(id))
+}
+
+// runActive runs bin with the mutants of the comma-separated active list.
+func runActive(t tb, bin, active string) string {
 	cmd := exec.CommandContext(context.Background(), bin)
-	cmd.Env = append(os.Environ(), EnvActive+"="+strconv.Itoa(id))
+	cmd.Env = append(os.Environ(), EnvActive+"="+active)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("mutant %d: %v\n%s", id, err, out)
+		t.Fatalf("mutants %s: %v\n%s", active, err, out)
 	}
 	return string(out)
 }

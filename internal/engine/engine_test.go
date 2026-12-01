@@ -305,6 +305,37 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 	}
 }
 
+func TestRunSplitsAGroupTheSuiteKills(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "grouped"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want 1", len(pkgs))
+	}
+	type verdict struct {
+		Status    Status
+		SuiteOnly bool
+	}
+	got := map[string]verdict{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = verdict{m.Status, m.SuiteOnly}
+	}
+	want := map[string]verdict{
+		"10:30 ARITHMETIC_BASE": {Killed, true},
+		"16:30 ARITHMETIC_BASE": {Lived, false},
+		"19:30 ARITHMETIC_BASE": {Lived, false},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestSetApart(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

@@ -865,37 +865,62 @@ type job struct {
 	m    mutant.Mutant
 }
 
-func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
+// jobs returns the mutants of u that run, and the results of those that
+// need no run: not viable or not covered.
+func jobs(u *unit) ([]job, []Mutant) {
 	var results []Mutant
-	var jobs []job
+	var out []job
 	for s := range u.sites {
 		site := &u.sites[s]
 		for _, m := range site.Mutants {
-			if m.NotViable {
+			switch {
+			case m.NotViable:
 				results = append(results, newResult(site, m, NotViable))
-				continue
-			}
-			if len(u.covering[s]) == 0 {
+			case len(u.covering[s]) == 0:
 				results = append(results, newResult(site, m, NotCovered))
-				continue
+			default:
+				out = append(out, job{site: s, m: m})
 			}
-			jobs = append(jobs, job{site: s, m: m})
 		}
 	}
+	return out, results
+}
+
+// first runs j as far as it goes on its own: a separately compiled mutant
+// to the end, a switched one through its covering tests, reporting whether
+// it still needs the whole suite.
+func (r *runner) first(ctx context.Context, u *unit, w int, j job) (_ Mutant, open, jumped bool, _ error) {
+	site := &u.sites[j.site]
+	if site.Fallback {
+		res, err := r.rebuilt(ctx, u, w, j)
+		return res, false, false, err
+	}
+	return r.check(ctx, u, j, newResult(site, j.m, Lived), u.bin, r.switchEnv(u, j))
+}
+
+func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
+	jobs, results := jobs(u)
 	out := make([]Mutant, len(jobs))
+	open := make([]bool, len(jobs))
+	jumped := make([]bool, len(jobs))
+	reported := make([]bool, len(jobs))
 	err := parallel(ctx, r.opts.Workers, len(jobs), func(w, i int) error {
-		res, err := r.one(ctx, u, w, jobs[i])
-		out[i] = res
-		if err == nil && (res.Status != Lived || len(r.apartFor(u, jobs[i])) == 0) {
-			r.finished(u, res)
+		var err error
+		out[i], open[i], jumped[i], err = r.first(ctx, u, w, jobs[i])
+		if err == nil && !open[i] && (out[i].Status != Lived || len(r.apartFor(u, jobs[i])) == 0) {
+			reported[i] = true
+			r.finished(u, out[i])
 		}
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
+	if err := r.confirmGroups(ctx, u, jobs, out, open, jumped); err != nil {
+		return nil, err
+	}
 	for i := range out {
-		if out[i].Status != Lived || len(r.apartFor(u, jobs[i])) == 0 {
+		if reported[i] {
 			continue
 		}
 		if err := r.settle(ctx, u, jobs[i], &out[i]); err != nil {
@@ -1063,13 +1088,23 @@ func (r *runner) rebuilt(ctx context.Context, u *unit, w int, j job) (Mutant, er
 }
 
 // evaluate runs the tests that cover j's site against bin, fastest first,
-// and the whole suite when they all pass. When the covering tests still to
-// run take as long as half the suite, the suite runs in their place: it
-// includes them, and a mutant they let live would run it next anyway. The
-// colliding tests are left out when some tests of the package do not
-// collide; settle runs them afterwards for the mutants still alive.
+// and the whole suite when they all pass.
 func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string) (Mutant, error) {
-	covering, skip := r.withoutApart(u, j)
+	res, open, jumped, err := r.check(ctx, u, j, res, bin, env)
+	if err != nil || !open {
+		return res, err
+	}
+	return r.confirm(ctx, u, j, res, bin, env, jumped)
+}
+
+// check runs the tests that cover j's site against bin, fastest first, and
+// reports whether the mutant still needs the whole suite. When the covering
+// tests still to run take as long as half the suite, they are left to the
+// suite, which includes them, and jumped is set. The colliding tests are
+// left out when some tests of the package do not collide; settle runs them
+// afterwards for the mutants still alive.
+func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string) (_ Mutant, open, jumped bool, _ error) {
+	covering, _ := r.withoutApart(u, j)
 	groups := [][]int{covering}
 	if !r.opts.Matrix {
 		// A test binary runs the tests -test.run selects in source order,
@@ -1083,7 +1118,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	// A test that builds the package with the go command, as a test of a
 	// command often does, gets the same sources as bin: the switched ones
 	// with the active mutant in its environment, or the one mutant.
-	env = append(env, overlayEnv(bin)...)
+	env = append(slices.Clone(env), overlayEnv(bin)...)
 	for _, g := range groups[:ran] {
 		if len(g) == 0 {
 			continue
@@ -1097,26 +1132,96 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 		})
 		release()
 		if err != nil {
-			return res, err
+			return res, false, false, err
 		}
 		if outcome(&res, run) {
-			return res, nil
+			return res, false, false, nil
 		}
 	}
-	if r.opts.SkipSuite {
-		return res, nil
-	}
-	// The whole suite runs, covering tests included and in source order, as
-	// it passed without a mutant: a test that reads what a covering test
-	// left behind sees the mutant's effect only after that test ran.
-	suite, err := r.suite(ctx, u, bin, env, skip)
+	return res, !r.opts.SkipSuite, ran < len(groups), nil
+}
+
+// confirm runs the whole suite against bin for a mutant the covering tests
+// let live, covering tests included and in source order, as it passed
+// without a mutant: a test that reads what a covering test left behind sees
+// the mutant's effect only after that test ran. jumped tells that check left
+// covering tests to the suite, whose kill then need not be the suite's own.
+func (r *runner) confirm(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string, jumped bool) (Mutant, error) {
+	_, skip := r.withoutApart(u, j)
+	suite, err := r.suite(ctx, u, bin, append(slices.Clone(env), overlayEnv(bin)...), skip)
 	if err != nil {
 		return res, err
 	}
 	if outcome(&res, suite) {
-		res.SuiteOnly = ran == len(groups) || (res.Status == Killed && !u.anyCovers(j.site, res.KilledBy))
+		res.SuiteOnly = !jumped || (res.Status == Killed && !u.anyCovers(j.site, res.KilledBy))
 	}
 	return res, nil
+}
+
+// groupSize is how many switched mutants the covering tests let live run
+// the whole suite together. A suite that passes with all of them active
+// lets each live; one that fails is split until each mutant runs alone.
+const groupSize = 8
+
+// confirmGroups confirms the open jobs of out with the whole suite, in
+// groups whose mutants lie in different functions, so that two mutants of
+// one function cannot hide each other's effect.
+func (r *runner) confirmGroups(ctx context.Context, u *unit, jobs []job, out []Mutant, open, jumped []bool) error {
+	var groups [][]int
+	for i := range jobs {
+		if !open[i] {
+			continue
+		}
+		fn := u.sites[jobs[i].site].Func
+		k := slices.IndexFunc(groups, func(g []int) bool {
+			return len(g) < groupSize && !slices.ContainsFunc(g, func(o int) bool { return u.sites[jobs[o].site].Func == fn })
+		})
+		if k < 0 {
+			groups = append(groups, nil)
+			k = len(groups) - 1
+		}
+		groups[k] = append(groups[k], i)
+	}
+	return parallel(ctx, r.opts.Workers, len(groups), func(_, g int) error {
+		return r.confirmGroup(ctx, u, jobs, out, jumped, groups[g])
+	})
+}
+
+// confirmGroup runs the whole suite with the mutants of group active
+// together, and splits the group in halves when it fails.
+func (r *runner) confirmGroup(ctx context.Context, u *unit, jobs []job, out []Mutant, jumped []bool, group []int) error {
+	if len(group) == 1 {
+		i := group[0]
+		res, err := r.confirm(ctx, u, jobs[i], out[i], u.bin, r.switchEnv(u, jobs[i]), jumped[i])
+		out[i] = res
+		return err
+	}
+	ids := make([]string, len(group))
+	var limit int64
+	for k, i := range group {
+		ids[k] = strconv.Itoa(jobs[i].m.ID)
+		limit += hitLimit(u.runs[jobs[i].site])
+	}
+	env := []string{
+		schemata.EnvActive + "=" + strings.Join(ids, ","),
+		schemata.EnvHitLimit + "=" + strconv.FormatInt(limit, 10),
+		schemata.EnvMemoryLimit + "=" + strconv.FormatUint(r.opts.MemoryLimit, 10),
+	}
+	_, skip := r.withoutApart(u, jobs[group[0]])
+	suite, err := r.suite(ctx, u, u.bin, append(env, overlayEnv(u.bin)...), skip)
+	if err != nil {
+		return err
+	}
+	// A group that passes lets each of its mutants live.
+	var probe Mutant
+	if !outcome(&probe, suite) {
+		return nil
+	}
+	half := len(group) / 2
+	if err := r.confirmGroup(ctx, u, jobs, out, jumped, group[:half]); err != nil {
+		return err
+	}
+	return r.confirmGroup(ctx, u, jobs, out, jumped, group[half:])
 }
 
 // withoutApart returns the tests that cover j's site and the tests the
