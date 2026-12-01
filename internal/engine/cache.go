@@ -112,21 +112,26 @@ type cacheEntry struct {
 	// InputsHash is the digest of the inputs when the result was made.
 	InputsHash string
 	Result     Package
+	// Again lists the mutants, by ID, whose outcome is not reused: a run
+	// of theirs ended without its test log, as a test process that panics
+	// does, so what they made the tests read is unknown.
+	Again []int `json:",omitempty"`
 }
 
 // loadCached returns the stored result for key, if there is one and every
 // input the tests read is as it was then, with its paths placed under
 // moduleDir.
-func (r *runner) loadCached(key, moduleDir string) (Package, bool) {
+func (r *runner) loadCached(key, moduleDir string) (cacheEntry, bool) {
 	b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
 	if err != nil {
-		return Package{}, false
+		return cacheEntry{}, false
 	}
 	var e cacheEntry
 	if err := json.Unmarshal(b, &e); err != nil || e.InputsHash == "" || e.Inputs.hash(moduleDir) != e.InputsHash {
-		return Package{}, false
+		return cacheEntry{}, false
 	}
-	return relocate(e.Result, func(rel string) string { return filepath.Join(moduleDir, filepath.FromSlash(rel)) }), true
+	e.Result = relocate(e.Result, func(rel string) string { return filepath.Join(moduleDir, filepath.FromSlash(rel)) })
+	return e, true
 }
 
 // relocate returns p with its directory and the file of each mutant passed
@@ -144,13 +149,14 @@ func relocate(p Package, move func(string) string) Package {
 // storeCached writes the result of a package under key, with its paths
 // relative to moduleDir and what its tests read; a rename makes it appear
 // whole or not at all.
-func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs) error {
+func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs, again []int) error {
 	if err := os.MkdirAll(r.opts.CacheDir, 0o750); err != nil {
 		return err
 	}
 	b, err := json.Marshal(cacheEntry{
 		Inputs: in, InputsHash: in.hash(moduleDir),
 		Result: relocate(p, func(path string) string { return relTo(moduleDir, path) }),
+		Again:  again,
 	})
 	if err != nil {
 		return err

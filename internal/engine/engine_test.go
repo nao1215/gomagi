@@ -857,7 +857,7 @@ for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test
 echo PASS`
 			r := newRunner(Options{}, "", 1)
 			u := &unit{flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
-			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, 0)
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, job{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -984,7 +984,7 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	dir := t.TempDir()
 	r := newRunner(Options{}, "", 1)
 	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
-	res, err := r.execute(context.Background(), &unit{}, run, share)
+	res, err := r.execute(context.Background(), &unit{}, run, share, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
