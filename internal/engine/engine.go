@@ -499,6 +499,7 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 		if !ok || markFallback(u, be.Errors) == 0 {
 			return err
 		}
+		r.noteFallback(u, be.Errors)
 	}
 	return errors.New("the rewritten package still does not compile after moving the failing sites")
 }
@@ -541,6 +542,20 @@ func (r *runner) writeRewrite(u *unit) (gotool.Overlay, error) {
 	}
 	overlay[schemata.RuntimePath(u.pkg.Dir)] = runtime
 	return overlay, nil
+}
+
+// noteFallback names each line of the rewritten sources the compiler
+// rejected. The mutant finder leaves out what is known not to compile, so
+// such a line points at a rewriting gomagi gets wrong.
+func (r *runner) noteFallback(u *unit, errs []gotool.CompileError) {
+	for _, e := range errs {
+		file := e.File
+		if orig, ok := u.original[file]; ok {
+			file = orig
+		}
+		r.note("%s: the rewritten %s:%d does not compile (%s); the sites around it compile one mutant at a time",
+			u.pkg.ImportPath, filepath.Base(file), e.Line, e.Text)
+	}
 }
 
 // markFallback moves every switchable site on a line a compiler error names

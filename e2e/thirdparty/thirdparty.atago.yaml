@@ -34,7 +34,9 @@ scenarios:
       - assert: &done
           exit_code: 0
           stderr:
-            not_contains: disagree with a separate build
+            # A disagreement or a rewritten line that does not compile is a
+            # bug in gomagi's rewriting.
+            not_contains: [disagree with a separate build, does not compile]
       - run: &status
           command: git status --porcelain
           cwd: src

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nao1215/gomagi/internal/gotool"
+	"github.com/nao1215/gomagi/internal/load"
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
@@ -592,6 +593,18 @@ func TestMarkFallbackMovesTheFunctionOfAnErrorNoSiteSpans(t *testing.T) {
 	}
 	if u.sites[0].Fallback || !u.sites[1].Fallback || !u.sites[2].Fallback {
 		t.Errorf("fallback = %v %v %v, want only g's sites", u.sites[0].Fallback, u.sites[1].Fallback, u.sites[2].Fallback)
+	}
+}
+
+func TestNoteFallbackNamesTheOriginalLine(t *testing.T) {
+	t.Parallel()
+	var progress notes
+	r := &runner{opts: Options{Observer: &progress}}
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, original: map[string]string{"/tmp/w/src/p.go": "/m/p.go"}}
+	r.noteFallback(u, []gotool.CompileError{{File: "/tmp/w/src/p.go", Line: 9, Text: "missing return"}})
+	const want = "example.com/p: the rewritten p.go:9 does not compile (missing return); the sites around it compile one mutant at a time"
+	if progress.String() != want {
+		t.Errorf("got %q, want %q", progress.String(), want)
 	}
 }
 
