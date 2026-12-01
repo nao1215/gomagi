@@ -2,6 +2,7 @@ package gotool
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -83,15 +84,45 @@ func TestLocalDepsListsTheModuleDirectoriesATestBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/good"}, "example.com/mixed")
+	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/good"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{filepath.Join(dir, "good")}; !slices.Equal(got, want) {
 		t.Errorf("LocalDeps = %v, want %v", got, want)
 	}
-	if _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/none", Tags: "x"}, "example.com/mixed"); err == nil {
+	if _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/none", Tags: "x"}); err == nil {
 		t.Error("LocalDeps of a missing package returned no error")
+	}
+}
+
+// TestLocalDepsIncludesAReplacedSiblingModule: a module that a replace
+// directive points at a local directory can change without go.sum changing,
+// so its files belong to the cache key as much as the module's own.
+func TestLocalDepsIncludesAReplacedSiblingModule(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for name, content := range map[string]string{
+		"app/go.mod": "module example.com/app\n\ngo 1.26\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ../dep\n",
+		"app/app.go": "package app\n\nimport \"example.com/dep\"\n\n// F adds one to dep.Input.\nfunc F() int { return dep.Input() + 1 }\n",
+		"dep/go.mod": "module example.com/dep\n\ngo 1.26\n",
+		"dep/dep.go": "package dep\n\n// Input returns two.\nfunc Input() int { return 2 }\n",
+	} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app := filepath.Join(root, "app")
+	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{app, filepath.Join(root, "dep")}; !slices.Equal(got, want) {
+		t.Errorf("LocalDeps = %v, want %v", got, want)
 	}
 }
 

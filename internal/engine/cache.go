@@ -21,7 +21,8 @@ import (
 // cacheKey hashes everything that can change the outcome of a package's
 // mutants: gomagi itself, the options that change outcomes, the go command's
 // settings, go.mod and go.sum, the mutants selected, and every file of the
-// package and of the module's packages its tests build, testdata included.
+// package and of the packages its tests build from the module or from a
+// module replaced by a local directory, testdata included.
 // A run with the same key would run the same tests against the same code.
 func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.Site) (string, error) {
 	h := sha256.New()
@@ -44,7 +45,7 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 			keyLine(h, "mutant %d %s:%d:%d %s %s\n", m.ID, relTo(p.ModuleDir, s.File), s.Line, s.Column, m.Kind, m.To)
 		}
 	}
-	dirs, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags}, p.ModulePath)
+	dirs, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})
 	if err != nil {
 		return "", err
 	}

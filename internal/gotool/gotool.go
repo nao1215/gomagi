@@ -438,11 +438,14 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 
-// LocalDeps returns the directories of the packages of module modulePath
-// that the tests of importPath build, the package's own included, so a
-// change in any of them can be noticed.
-func LocalDeps(ctx context.Context, o BuildOptions, modulePath string) ([]string, error) {
-	args := []string{"list", "-deps", "-test", "-buildvcs=false", "-f", `{{if .Module}}{{.Module.Path}}{{"\t"}}{{.Dir}}{{end}}`}
+// LocalDeps returns the directories of the packages the tests of
+// o.ImportPath build that can change without go.sum changing: those of the
+// main module, the package's own included, and those of a module a replace
+// directive points at a local directory.
+func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
+	// A local replacement has a directory and no version.
+	format := `{{with .Module}}{{if or .Main (and .Replace (not .Replace.Version))}}{{$.Dir}}{{end}}{{end}}`
+	args := []string{"list", "-deps", "-test", "-buildvcs=false", "-f", format}
 	if o.Tags != "" {
 		args = append(args, "-tags", o.Tags)
 	}
@@ -455,17 +458,9 @@ func LocalDeps(ctx context.Context, o BuildOptions, modulePath string) ([]string
 	if err != nil {
 		return nil, fmt.Errorf("go list -deps %s: %w: %s", o.ImportPath, err, strings.TrimSpace(stderr.String()))
 	}
-	seen := map[string]bool{}
-	var dirs []string
-	for line := range strings.SplitSeq(string(out), "\n") {
-		module, dir, ok := strings.Cut(line, "\t")
-		if ok && module == modulePath && dir != "" && !seen[dir] {
-			seen[dir] = true
-			dirs = append(dirs, dir)
-		}
-	}
+	dirs := strings.Fields(string(out))
 	slices.Sort(dirs)
-	return dirs, nil
+	return slices.Compact(dirs), nil
 }
 
 // Env returns the go command's settings that change what a build produces:

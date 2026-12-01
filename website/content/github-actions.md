@@ -59,7 +59,7 @@ jobs:
 
 ## Reusing results between runs
 
-`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, the files of the module's packages its tests build, go.mod, go.sum, the go settings, the mutants selected, the flags that change outcomes and the gomagi binary itself. It is off by default. Keep the directory between workflow runs with actions/cache:
+`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, the files of the packages its tests build from the module or from a module that a replace directive points at a local directory, go.mod, go.sum, the go settings, the mutants selected, the flags that change outcomes and the gomagi binary itself. It is off by default. Keep the directory between workflow runs with actions/cache:
 
 ```yaml
       - uses: actions/cache@v6
