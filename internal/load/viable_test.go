@@ -86,6 +86,7 @@ func TestPackagesMarksARemovedShiftOfAnotherTypeNotViable(t *testing.T) {
 // overflows a 32-bit int was taken as viable and its switched helper
 // wrapped around instead.
 func TestPackagesChecksViabilityWithTheTargetsSizes(t *testing.T) {
+	t.Setenv("GOOS", "linux") // 386 is no target of every GOOS, such as darwin.
 	t.Setenv("GOARCH", "386")
 	dir := t.TempDir()
 	for name, content := range map[string]string{
