@@ -135,6 +135,11 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
+	// Whatever is there now goes first: writing to it would follow a
+	// symbolic link a mutant left out of the package.
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
 	if err := copyFile(e.saved, path, e.mode.Perm()); err != nil {
 		return err
 	}
@@ -175,13 +180,15 @@ func changed(e entry, info fs.FileInfo) bool {
 	return info.Size() != e.size || !info.ModTime().Equal(e.mod) || info.Mode() != e.mode
 }
 
+// copyFile copies from to the new file to, refusing a path that exists, a
+// symbolic link included.
 func copyFile(from, to string, perm fs.FileMode) error {
 	in, err := os.Open(from) // #nosec G304 -- a file of the package gomagi runs, or gomagi's own copy of one.
 	if err != nil {
 		return err
 	}
-	defer in.Close()                                                      //nolint:errcheck // read only; the copy's own close is checked.
-	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, perm) // #nosec G304 -- see above.
+	defer in.Close()                                                     //nolint:errcheck // read only; the copy's own close is checked.
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm) // #nosec G304 -- see above; never through a link.
 	if err != nil {
 		return err
 	}

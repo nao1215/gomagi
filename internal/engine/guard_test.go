@@ -102,3 +102,37 @@ func TestGuardWithoutChangesDoesNothing(t *testing.T) {
 		t.Errorf("undo = %+v, want nothing", got)
 	}
 }
+
+// TestGuardReplacesALinkInsteadOfWritingThroughIt: a file a mutant turned
+// into a symbolic link used to be restored by writing through the link,
+// over the file it points to outside the package.
+func TestGuardReplacesALinkInsteadOfWritingThroughIt(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root := filepath.Join(base, "p")
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	write(t, filepath.Join(root, "fixture.txt"), "original\n")
+	important := filepath.Join(base, "important.txt")
+	write(t, important, "keep me\n")
+	g, err := snapshot(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := filepath.Join(root, "fixture.txt")
+	if err := os.Remove(fixture); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(important, fixture); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, important); got != "keep me\n" {
+		t.Errorf("the file outside the package became %q", got)
+	}
+	info, err := os.Lstat(fixture)
+	if err != nil || !info.Mode().IsRegular() || read(t, fixture) != "original\n" {
+		t.Errorf("fixture.txt is not the original regular file again: %v, %v", info, err)
+	}
+}
