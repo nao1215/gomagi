@@ -5,6 +5,7 @@ package gotool
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"unsafe"
 
@@ -78,10 +79,14 @@ func (g *group) join() error {
 // test process alone.
 func (g *group) kill() error {
 	if g.job == 0 {
-		if g.cmd.Process == nil {
+		// A process already waited for has nothing left to kill.
+		if g.cmd.Process == nil || g.cmd.ProcessState != nil {
 			return nil
 		}
-		return g.cmd.Process.Kill()
+		if err := g.cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+		return nil
 	}
 	return windows.TerminateJobObject(g.job, 1)
 }
