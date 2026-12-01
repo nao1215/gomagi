@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -159,6 +160,19 @@ func TestReportsFailOnAClosedWriter(t *testing.T) {
 		if err := write(); err == nil {
 			t.Errorf("%s to a closed writer succeeded", name)
 		}
+	}
+}
+
+func TestJSONWritesEmptyListsForARunWithoutMutants(t *testing.T) {
+	t.Parallel()
+	var b bytes.Buffer
+	if err := JSON(&b, "/m", []engine.Package{{ImportPath: "example.com/m/zap", Module: "example.com/m"}}, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// Tools that read the gremlins layout iterate over files; a null
+	// stops them, as it stopped embargo's mutation gate.
+	if !strings.Contains(b.String(), `"files": []`) {
+		t.Errorf("the report does not hold an empty files list:\n%s", b.String())
 	}
 }
 

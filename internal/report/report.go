@@ -163,7 +163,10 @@ type jsonPackage struct {
 // JSON writes the results in the gremlins report layout plus gomagi's fields.
 func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration) error {
 	t := Count(pkgs)
+	// Files and Packages are empty lists rather than null when nothing
+	// was mutated, as the gremlins layout readers expect.
 	r := jsonReport{
+		Files: []jsonFile{}, Packages: []jsonPackage{},
 		MutantsTotal: t.Executed(), Statistics: map[string]int{},
 		TestEfficacy: t.Score(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
 	}
