@@ -217,8 +217,8 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	if len(pkgs) != 1 {
 		t.Fatalf("got %d packages, want 1", len(pkgs))
 	}
-	if !strings.Contains(progress.String(), "its mutants run one at a time") {
-		t.Errorf("the progress does not say the mutants run one at a time:\n%s", progress.String())
+	if !strings.Contains(progress.String(), "the runs that include it run one at a time") {
+		t.Errorf("the progress does not say the runs run one at a time:\n%s", progress.String())
 	}
 	// Run beside each other, the tests fail or skip and every mutant looks
 	// killed or lived by accident; run apart, only the unchecked boundary
@@ -230,6 +230,137 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	want := map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "partcollide"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want 1", len(pkgs))
+	}
+	const want = "example.com/partcollide: TestCap failed beside a copy of the suite and passed alone; the runs that include it run one at a time"
+	if !strings.Contains(progress.String(), want) {
+		t.Errorf("the progress does not name only TestCap:\n%s", progress.String())
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	wantStatus := map[string]Status{
+		"9:7 CONDITIONALS_BOUNDARY": Lived, "9:7 CONDITIONALS_NEGATION": Killed, "17:11 ARITHMETIC_BASE": Killed,
+	}
+	if !reflect.DeepEqual(got, wantStatus) {
+		t.Errorf("got %v, want %v", got, wantStatus)
+	}
+	// TestCap runs after the other runs and covers the negated condition,
+	// so its kill is not one the rest of the suite made.
+	for _, m := range pkgs[0].Mutants {
+		if place(m) == "9:7 CONDITIONALS_NEGATION" && (m.SuiteOnly || !reflect.DeepEqual(m.KilledBy, []string{"TestCap"})) {
+			t.Errorf("the negated condition was killed by %v, suite only %v; want TestCap, not suite only", m.KilledBy, m.SuiteOnly)
+		}
+	}
+}
+
+func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "skewcollide"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want 1", len(pkgs))
+	}
+	const want = "example.com/skewcollide: TestServe failed beside a copy of the suite and passed alone"
+	if !strings.Contains(progress.String(), want) {
+		t.Errorf("the collision of TestServe went unseen:\n%s", progress.String())
+	}
+}
+
+func TestSetApart(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		collides []bool
+		excluded []bool
+		want     []int
+	}{
+		{"no test collides", []bool{false, false}, []bool{false, false}, nil},
+		{"one test collides", []bool{false, true}, []bool{false, false}, []int{1}},
+		{"every test collides", []bool{true, true}, []bool{false, false}, nil},
+		{"a colliding test fails alone", []bool{false, true, true}, []bool{false, false, true}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: make([]string, len(c.collides)), collides: c.collides, excluded: c.excluded}
+			if got := u.setApart(); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("setApart() = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestExclusive(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		collides []bool
+		indexes  []int
+		want     bool
+	}{
+		{"the whole suite of a package without collisions is shared", []bool{false, false}, nil, false},
+		{"the whole suite of a package with a collision is exclusive", []bool{false, true}, nil, true},
+		{"tests that do not collide are shared", []bool{false, true}, []int{0}, false},
+		{"a colliding test is exclusive", []bool{false, true}, []int{0, 1}, true},
+		{"no tests are shared", []bool{true}, []int{}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{collides: c.collides}
+			if got := u.exclusive(c.indexes); got != c.want {
+				t.Errorf("exclusive(%v) with %v = %v, want %v", c.indexes, c.collides, got, c.want)
+			}
+		})
+	}
+}
+
+func TestMarkColliding(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		names     []string
+		want      []bool
+		wantNamed bool
+	}{
+		{"a named test", []string{"TestB"}, []bool{false, true, false}, true},
+		{"a subtest marks its top-level test", []string{"TestC/sub"}, []bool{false, false, true}, true},
+		{"an unknown name marks nothing", []string{"TestZ"}, []bool{false, false, false}, true},
+		{"no name marks every test", nil, []bool{true, true, true}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: []string{"TestA", "TestB", "TestC"}, collides: make([]bool, 3)}
+			named := u.markColliding(c.names)
+			if named != c.wantNamed || !reflect.DeepEqual(u.collides, c.want) {
+				t.Errorf("markColliding(%q) = %v, %v; want %v, %v", c.names, named, u.collides, c.wantNamed, c.want)
+			}
+		})
 	}
 }
 
@@ -249,7 +380,7 @@ func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 	}
 	// The tests write one name under os.TempDir; they collide only when
 	// their processes share a temporary directory.
-	if strings.Contains(progress.String(), "its mutants run one at a time") {
+	if strings.Contains(progress.String(), "run one at a time") {
 		t.Errorf("the tests collided:\n%s", progress.String())
 	}
 	got := map[string]Status{}
@@ -470,6 +601,42 @@ func TestBatches(t *testing.T) {
 			t.Parallel()
 			if got := batches(c.tests, c.duration); !reflect.DeepEqual(got, c.want) {
 				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRunApart(t *testing.T) {
+	t.Parallel()
+	if got, want := runApart([]string{"TestA"}), "the runs that include it run one at a time"; got != want {
+		t.Errorf("runApart of one test = %q, want %q", got, want)
+	}
+	if got, want := runApart([]string{"TestA", "TestB"}), "the runs that include them run one at a time"; got != want {
+		t.Errorf("runApart of two tests = %q, want %q", got, want)
+	}
+}
+
+func TestSuiteFrom(t *testing.T) {
+	t.Parallel()
+	const ms = time.Millisecond
+	duration := []time.Duration{ms, 2 * ms, 4 * ms, 60 * ms}
+	cases := []struct {
+		name   string
+		full   time.Duration
+		groups [][]int
+		want   int
+	}{
+		{"a slow last batch is replaced by the suite", 100 * ms, [][]int{{0}, {1}, {2}, {3}}, 3},
+		{"cheap batches before the suite run", 125 * ms, [][]int{{0}, {1}, {2}, {3}}, 2},
+		{"batches far shorter than the suite all run", 1000 * ms, [][]int{{0}, {1}, {2}, {3}}, 4},
+		{"no batch", 100 * ms, nil, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: []string{"TestA", "TestB", "TestC", "TestD"}, duration: duration, full: c.full}
+			if got := u.suiteFrom(c.groups); got != c.want {
+				t.Errorf("suiteFrom(%v) with a %v suite = %d, want %d", c.groups, c.full, got, c.want)
 			}
 		})
 	}

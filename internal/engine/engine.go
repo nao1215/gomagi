@@ -283,9 +283,15 @@ type unit struct {
 	// loop.
 	runs []int64
 	full time.Duration
-	// alone is set when a test collides with other test processes of the
-	// package; its mutants then run one at a time.
-	alone bool
+	// collides marks, by index in tests, the tests that fail beside other
+	// test processes of the package and pass alone. A run that includes one
+	// holds gate exclusively; every other run shares it.
+	collides []bool
+	gate     sync.RWMutex
+	// apart lists the colliding tests when the other tests of the package
+	// do not collide and each colliding test passes alone. Mutants run
+	// without them side by side, and settle runs them afterwards.
+	apart []int
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
@@ -588,6 +594,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.tests = tests
+	u.collides = make([]bool, len(tests))
 	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 	if err != nil {
 		return err
@@ -630,6 +637,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
 		return err
 	}
+	u.apart = u.setApart()
 	for s := range u.covering {
 		sort.Slice(u.covering[s], func(a, b int) bool {
 			return u.duration[u.covering[s][a]] < u.duration[u.covering[s][b]]
@@ -689,16 +697,25 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 }
 
 // collide runs two copies of the whole suite at once, as mutants run the
-// same tests side by side. Each test ran once while it was measured, so a
-// test that holds a fixed resource, such as a port or a file, never met a
-// copy of itself; when a copy fails here, though the suite passed alone,
-// every mutant of the package runs alone.
+// same tests side by side, the second collideSkew after the first. Each
+// test ran once while it was measured, so a test that holds a fixed
+// resource, such as a port or a file, never met a copy of itself; when a
+// copy fails here, though the suite passed alone,
+// the runs that include a failing test run alone, and every run does when
+// no test is named.
 func (r *runner) collide(ctx context.Context, u *unit) error {
 	if r.opts.Workers < 2 {
 		return nil
 	}
 	runs := make([]gotool.Result, 2)
 	err := parallel(ctx, 2, 2, func(_, i int) error {
+		if i == 1 {
+			select {
+			case <-time.After(collideSkew):
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		res, err := r.execute(ctx, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
 			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
@@ -719,17 +736,95 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 		return nil
 	}
 	slices.Sort(failed)
-	u.alone = true
-	r.note("%s: %s failed beside a copy of the suite and passed alone; its mutants run one at a time",
-		u.pkg.ImportPath, listOrNone(slices.Compact(failed)))
+	failed = slices.Compact(failed)
+	if !u.markColliding(failed) {
+		r.note("%s: the suite failed beside a copy of itself and passed alone; its mutants run one at a time", u.pkg.ImportPath)
+		return nil
+	}
+	r.note("%s: %s failed beside a copy of the suite and passed alone; %s",
+		u.pkg.ImportPath, listOrNone(failed), runApart(failed))
 	return nil
+}
+
+// runApart says that the runs that include the colliding tests run alone.
+func runApart(tests []string) string {
+	if len(tests) == 1 {
+		return "the runs that include it run one at a time"
+	}
+	return "the runs that include them run one at a time"
+}
+
+// collideSkew is how much later the second copy of the suite starts in
+// collide. A test that starts a server on a fixed port and ignores the
+// error passes beside a copy that started with it, since each reaches the
+// first server while it is up; a copy that starts later finds it closed.
+const collideSkew = 50 * time.Millisecond
+
+// markColliding marks the top-level tests of the named tests, subtests
+// included, as colliding. With no name it marks every test, and it reports
+// whether a name was given.
+func (u *unit) markColliding(names []string) bool {
+	if len(names) == 0 {
+		for i := range u.collides {
+			u.collides[i] = true
+		}
+		return false
+	}
+	for _, name := range names {
+		top, _, _ := strings.Cut(name, "/")
+		if i := slices.Index(u.tests, top); i >= 0 {
+			u.collides[i] = true
+		}
+	}
+	return true
+}
+
+// setApart returns the colliding tests, or none when no test collides,
+// every test does, or a colliding test fails alone: then every run that
+// includes a colliding test waits for the other runs instead.
+func (u *unit) setApart() []int {
+	var apart []int
+	for i, c := range u.collides {
+		if !c {
+			continue
+		}
+		if u.excluded[i] {
+			return nil
+		}
+		apart = append(apart, i)
+	}
+	if len(apart) == len(u.tests) {
+		return nil
+	}
+	return apart
+}
+
+// hold waits until a run of the tests at indexes may start and returns the
+// function that ends it. A run that must be exclusive waits for every other
+// run of the package and keeps them waiting.
+func (u *unit) hold(indexes []int) func() {
+	if u.exclusive(indexes) {
+		u.gate.Lock()
+		return u.gate.Unlock
+	}
+	u.gate.RLock()
+	return u.gate.RUnlock
+}
+
+// exclusive reports whether a run of the tests at indexes includes a
+// colliding test; nil indexes stand for the whole suite.
+func (u *unit) exclusive(indexes []int) bool {
+	if indexes == nil {
+		return slices.Contains(u.collides, true)
+	}
+	return slices.ContainsFunc(indexes, func(i int) bool { return u.collides[i] })
 }
 
 // coverAlone runs, one at a time, the tests that failed or skipped beside
 // other test processes. A test that then passes without skipping collides
 // with other processes of its package, such as one that starts a service on
-// a fixed port or writes a fixed path; which other tests it collides with,
-// itself included, is unknown, so every mutant of the package runs alone.
+// a fixed port or writes a fixed path, so the runs that include it run
+// alone.
 func (r *runner) coverAlone(ctx context.Context, u *unit, tests []int, covdata string, mu *sync.Mutex) error {
 	slices.Sort(tests)
 	var collided []string
@@ -743,19 +838,11 @@ func (r *runner) coverAlone(ctx context.Context, u *unit, tests []int, covdata s
 		}
 	}
 	if len(collided) > 0 {
-		u.alone = true
-		r.note("%s: %s failed or skipped beside other test processes and passed alone; its mutants run one at a time",
-			u.pkg.ImportPath, strings.Join(collided, ", "))
+		u.markColliding(collided)
+		r.note("%s: %s failed or skipped beside other test processes and passed alone; %s",
+			u.pkg.ImportPath, strings.Join(collided, ", "), runApart(collided))
 	}
 	return nil
-}
-
-// workers is how many test processes of the package may run at once.
-func (r *runner) workers(u *unit) int {
-	if u.alone {
-		return 1
-	}
-	return r.opts.Workers
 }
 
 type job struct {
@@ -781,16 +868,25 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 		}
 	}
 	out := make([]Mutant, len(jobs))
-	err := parallel(ctx, r.workers(u), len(jobs), func(w, i int) error {
+	err := parallel(ctx, r.opts.Workers, len(jobs), func(w, i int) error {
 		res, err := r.one(ctx, u, w, jobs[i])
 		out[i] = res
-		if err == nil {
+		if err == nil && (res.Status != Lived || len(r.apartFor(u, jobs[i])) == 0) {
 			r.finished(u, res)
 		}
 		return err
 	})
 	if err != nil {
 		return nil, err
+	}
+	for i := range out {
+		if out[i].Status != Lived || len(r.apartFor(u, jobs[i])) == 0 {
+			continue
+		}
+		if err := r.settle(ctx, u, jobs[i], &out[i]); err != nil {
+			return nil, err
+		}
+		r.finished(u, out[i])
 	}
 	verifyErr := r.verify(ctx, u, jobs, out)
 	results = append(results, out...)
@@ -837,54 +933,59 @@ func by(tests []string) string {
 	return " by " + strings.Join(tests, ", ")
 }
 
-// verify compiles up to Options.Verify switched mutants one at a time, spread
-// evenly over the package, and compares their outcome with the shared run.
-func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutant) error {
+// pick returns the indexes of up to Options.Verify switched jobs, spread
+// evenly over jobs.
+func (r *runner) pick(u *unit, jobs []job) []int {
 	var picks []int
 	for i := range jobs {
 		if !u.sites[jobs[i].site].Fallback {
 			picks = append(picks, i)
 		}
 	}
-	if r.opts.Verify <= 0 || len(picks) == 0 {
+	if r.opts.Verify <= 0 {
 		return nil
 	}
-	if len(picks) > r.opts.Verify {
-		step := float64(len(picks)) / float64(r.opts.Verify)
-		spread := make([]int, r.opts.Verify)
-		for k := range spread {
-			spread[k] = picks[int(float64(k)*step)]
-		}
-		picks = spread
+	if len(picks) <= r.opts.Verify {
+		return picks
 	}
-	again := make([]Mutant, len(picks))
-	err := parallel(ctx, r.workers(u), len(picks), func(w, k int) error {
-		res, err := r.rebuilt(ctx, u, w, jobs[picks[k]])
-		again[k] = res
-		return err
-	})
+	step := float64(len(picks)) / float64(r.opts.Verify)
+	spread := make([]int, r.opts.Verify)
+	for k := range spread {
+		spread[k] = picks[int(float64(k)*step)]
+	}
+	return spread
+}
+
+// verify compiles up to Options.Verify switched mutants one at a time, spread
+// evenly over the package, and compares their outcome with the shared run.
+func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutant) error {
+	picks := r.pick(u, jobs)
+	if len(picks) == 0 {
+		return nil
+	}
+	picked := make([]job, len(picks))
+	for k, i := range picks {
+		picked[k] = jobs[i]
+	}
+	again, err := r.runEach(ctx, u, picked, r.rebuilt)
 	if err != nil {
 		return err
 	}
 	var differ []int
+	var differing []job
 	for k, i := range picks {
 		if !sameOutcome(again[k], shared[i]) {
 			differ = append(differ, k)
+			differing = append(differing, picked[k])
 		}
 	}
 	// A flaky test can kill a mutant in one run and not in the next, so a
 	// difference counts only when both sides give their outcome again.
-	sharedAgain := make([]Mutant, len(differ))
-	rebuiltAgain := make([]Mutant, len(differ))
-	err = parallel(ctx, r.workers(u), len(differ), func(w, d int) error {
-		j := jobs[picks[differ[d]]]
-		var err error
-		if sharedAgain[d], err = r.one(ctx, u, w, j); err != nil {
-			return err
-		}
-		rebuiltAgain[d], err = r.rebuilt(ctx, u, w, j)
+	sharedAgain, err := r.runEach(ctx, u, differing, r.one)
+	if err != nil {
 		return err
-	})
+	}
+	rebuiltAgain, err := r.runEach(ctx, u, differing, r.rebuilt)
 	if err != nil {
 		return err
 	}
@@ -917,12 +1018,17 @@ func (r *runner) one(ctx context.Context, u *unit, w int, j job) (Mutant, error)
 	if site.Fallback {
 		return r.rebuilt(ctx, u, w, j)
 	}
-	env := []string{
+	return r.evaluate(ctx, u, j, newResult(site, j.m, Lived), u.bin, r.switchEnv(u, j))
+}
+
+// switchEnv is the environment that activates j's mutant in the shared
+// binary.
+func (r *runner) switchEnv(u *unit, j job) []string {
+	return []string{
 		schemata.EnvActive + "=" + strconv.Itoa(j.m.ID),
 		schemata.EnvHitLimit + "=" + strconv.FormatInt(hitLimit(u.runs[j.site]), 10),
 		schemata.EnvMemoryLimit + "=" + strconv.FormatUint(r.opts.MemoryLimit, 10),
 	}
-	return r.evaluate(ctx, u, j, newResult(site, j.m, Lived), u.bin, env)
 }
 
 // rebuilt compiles the package with only j's mutant applied and runs it.
@@ -942,25 +1048,39 @@ func (r *runner) rebuilt(ctx context.Context, u *unit, w int, j job) (Mutant, er
 }
 
 // evaluate runs the tests that cover j's site against bin, fastest first,
-// and the whole suite when they all pass.
+// and the whole suite when they all pass. When the covering tests still to
+// run take as long as half the suite, the suite runs in their place: it
+// includes them, and a mutant they let live would run it next anyway. The
+// colliding tests are left out when some tests of the package do not
+// collide; settle runs them afterwards for the mutants still alive.
 func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string) (Mutant, error) {
-	groups := [][]int{u.covering[j.site]}
+	covering, skip := r.withoutApart(u, j)
+	groups := [][]int{covering}
 	if !r.opts.Matrix {
 		// A test binary runs the tests -test.run selects in source order,
 		// so the order by duration needs separate runs.
-		groups = batches(u.covering[j.site], u.duration)
+		groups = batches(covering, u.duration)
+	}
+	ran := len(groups)
+	if !r.opts.Matrix && !r.opts.SkipSuite {
+		ran = u.suiteFrom(groups)
 	}
 	// A test that builds the package with the go command, as a test of a
 	// command often does, gets the same sources as bin: the switched ones
 	// with the active mutant in its environment, or the one mutant.
 	env = append(env, overlayEnv(bin)...)
-	for _, g := range groups {
+	for _, g := range groups[:ran] {
+		if len(g) == 0 {
+			continue
+		}
 		selected, budget := u.names(g)
+		release := u.hold(g)
 		run, err := r.execute(ctx, gotool.Run{
 			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 			// --matrix runs every covering test, to see which kill.
 			Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
 		})
+		release()
 		if err != nil {
 			return res, err
 		}
@@ -974,17 +1094,134 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	// The whole suite runs, covering tests included and in source order, as
 	// it passed without a mutant: a test that reads what a covering test
 	// left behind sees the mutant's effect only after that test ran.
-	suite, err := r.execute(ctx, gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-		Args: gotool.Selection{FailFast: true}.Args(),
-	})
+	suite, err := r.suite(ctx, u, bin, env, skip)
 	if err != nil {
 		return res, err
 	}
 	if outcome(&res, suite) {
-		res.SuiteOnly = true
+		res.SuiteOnly = ran == len(groups) || (res.Status == Killed && !u.anyCovers(j.site, res.KilledBy))
 	}
 	return res, nil
+}
+
+// withoutApart returns the tests that cover j's site and the tests the
+// suite skips, leaving out the colliding tests that settle runs later.
+func (r *runner) withoutApart(u *unit, j job) ([]int, []string) {
+	covering := u.covering[j.site]
+	if r.opts.Matrix || len(u.apart) == 0 {
+		return covering, nil
+	}
+	skip, _ := u.names(u.apart)
+	return slices.DeleteFunc(slices.Clone(covering), func(i int) bool { return slices.Contains(u.apart, i) }), skip
+}
+
+// suite runs the whole suite against bin but the skipped tests, stopping at
+// the first failure. With no test skipped, a colliding test is among those
+// that run, and the run waits for the other runs of the package.
+func (r *runner) suite(ctx context.Context, u *unit, bin string, env, skip []string) (gotool.Result, error) {
+	indexes := []int(nil)
+	if skip != nil {
+		indexes = []int{}
+	}
+	release := u.hold(indexes)
+	defer release()
+	return r.execute(ctx, gotool.Run{
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Args: gotool.Selection{Skip: skip, FailFast: true}.Args(),
+	})
+}
+
+// runEach runs each of jobs with run on the workers, then settles the
+// outcomes.
+func (r *runner) runEach(ctx context.Context, u *unit, jobs []job, run func(context.Context, *unit, int, job) (Mutant, error)) ([]Mutant, error) {
+	out := make([]Mutant, len(jobs))
+	err := parallel(ctx, r.opts.Workers, len(jobs), func(w, i int) error {
+		res, err := run(ctx, u, w, jobs[i])
+		out[i] = res
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if err := r.settle(ctx, u, jobs[i], &out[i]); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// apartFor returns the colliding tests that evaluate left out and j's
+// mutant still has to pass: all of them, or with --covering-only those
+// that cover its site.
+func (r *runner) apartFor(u *unit, j job) []int {
+	if r.opts.Matrix || len(u.apart) == 0 {
+		return nil
+	}
+	if !r.opts.SkipSuite {
+		return u.apart
+	}
+	return slices.DeleteFunc(slices.Clone(u.apart), func(i int) bool { return !slices.Contains(u.covering[j.site], i) })
+}
+
+// settle runs, one mutant at a time after every other run of the package,
+// the colliding tests that evaluate left out, for a mutant the other tests
+// let live. A separately compiled mutant is compiled again on worker 0,
+// which no other run uses by then.
+func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error {
+	tests := r.apartFor(u, j)
+	if res.Status != Lived || len(tests) == 0 {
+		return nil
+	}
+	bin, env := u.bin, r.switchEnv(u, j)
+	if res.Rebuilt {
+		built, viable, err := r.buildSingle(ctx, u, 0, &u.sites[j.site], j.m)
+		if err != nil {
+			return err
+		}
+		if !viable {
+			res.Status = NotViable
+			return nil
+		}
+		bin, env = built, nil
+	}
+	names, took := u.names(tests)
+	run, err := r.execute(ctx, gotool.Run{
+		Bin: bin, Dir: u.pkg.Dir, Env: append(env, overlayEnv(bin)...), Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Args: gotool.Selection{Only: names, FailFast: true}.Args(),
+	})
+	if err != nil {
+		return err
+	}
+	if outcome(res, run) {
+		res.SuiteOnly = res.Status == Killed && !u.anyCovers(j.site, res.KilledBy)
+	}
+	return nil
+}
+
+// suiteFrom returns the index of the last of groups whose run, with the
+// runs after it, takes at least half as long as the whole suite; the suite
+// runs from there instead. It returns len(groups) when no such group exists.
+func (u *unit) suiteFrom(groups [][]int) int {
+	var rest time.Duration
+	for k, g := range slices.Backward(groups) {
+		_, took := u.names(g)
+		rest += took
+		if 2*rest >= u.full {
+			return k
+		}
+	}
+	return len(groups)
+}
+
+// anyCovers reports whether one of the named tests covers site.
+func (u *unit) anyCovers(site int, names []string) bool {
+	for _, i := range u.covering[site] {
+		if slices.Contains(names, u.tests[i]) {
+			return true
+		}
+	}
+	return false
 }
 
 // names returns the names of the tests at indexes and the time they took

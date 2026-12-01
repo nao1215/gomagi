@@ -165,6 +165,7 @@ func TestSelectionArgs(t *testing.T) {
 		{"the whole suite", Selection{}, []string{"-test.count=1"}},
 		{"covering tests, fastest first", Selection{Only: []string{"TestB", "TestA"}, FailFast: true}, []string{"-test.count=1", "-test.run", "^(TestB|TestA)$", "-test.failfast"}},
 		{"the whole suite, stopping at a failure", Selection{FailFast: true}, []string{"-test.count=1", "-test.failfast"}},
+		{"the suite without colliding tests", Selection{Skip: []string{"TestPort", "TestFile"}, FailFast: true}, []string{"-test.count=1", "-test.skip", "^(TestPort|TestFile)$", "-test.failfast"}},
 		{"one test with coverage", Selection{Only: []string{"TestA"}, Verbose: true, CoverProfile: "c.out"}, []string{"-test.count=1", "-test.run", "^(TestA)$", "-test.v", "-test.coverprofile", "c.out"}},
 	}
 	for _, c := range cases {
