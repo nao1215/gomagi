@@ -699,7 +699,7 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 	}
 	runs := make([]gotool.Result, 2)
 	err := parallel(ctx, 2, 2, func(_, i int) error {
-		res, err := gotool.Execute(ctx, gotool.Run{
+		res, err := r.execute(ctx, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
 			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		})
@@ -929,7 +929,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	env = append(env, overlayEnv(bin)...)
 	for _, g := range groups {
 		selected, budget := u.names(g)
-		run, err := gotool.Execute(ctx, gotool.Run{
+		run, err := r.execute(ctx, gotool.Run{
 			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 			// --matrix runs every covering test, to see which kill.
 			Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
@@ -947,7 +947,7 @@ func (r *runner) evaluate(ctx context.Context, u *unit, j job, res Mutant, bin s
 	// The whole suite runs, covering tests included and in source order, as
 	// it passed without a mutant: a test that reads what a covering test
 	// left behind sees the mutant's effect only after that test ran.
-	suite, err := gotool.Execute(ctx, gotool.Run{
+	suite, err := r.execute(ctx, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: gotool.Selection{FailFast: true}.Args(),
 	})
@@ -1042,6 +1042,23 @@ const (
 
 func hitLimit(runs int64) int64 {
 	return max(runs*hitFactor, minHits)
+}
+
+// retryFactor multiplies the time limit of a run that hit it once.
+const retryFactor = 4
+
+// execute runs a test binary under a computed time limit. The limit comes
+// from runs without a mutant on a quieter machine than the one the mutants
+// share, so a run that hits it runs once more with retryFactor times the
+// time before it counts as timed out. A mutant that loops stops itself by
+// its run count instead; one that blocks waits out both runs.
+func (r *runner) execute(ctx context.Context, run gotool.Run) (gotool.Result, error) {
+	res, err := gotool.Execute(ctx, run)
+	if err != nil || !res.TimedOut {
+		return res, err
+	}
+	run.Timeout *= retryFactor
+	return gotool.Execute(ctx, run)
 }
 
 // limit is the time a run of bin may take when the same tests took d

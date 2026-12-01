@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -107,43 +108,50 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 	cases := []struct {
 		fixture string
 		want    map[string]Status
+		// noVerify leaves out --verify, whose separate builds wait out
+		// the time limit of every endless loop.
+		noVerify bool
 	}{
 		// The whole-suite run of a lived mutant skipped the covering tests,
 		// and a test that passes only after one of them then failed without
 		// the mutant's help.
-		{"dependent", map[string]Status{"15:33 ARITHMETIC_BASE": Lived}},
+		{"dependent", map[string]Status{"15:33 ARITHMETIC_BASE": Lived}, false},
 		// The condition and the post statement of a for loop lie in the
 		// block that starts the loop, which runs once per call, so a loop of
 		// millions of iterations stopped itself as endless with a mutant
 		// that only adds one.
-		{"longloop", map[string]Status{"9:16 CONDITIONALS_BOUNDARY": Lived, "9:16 CONDITIONALS_NEGATION": Killed, "9:22 INCREMENT_DECREMENT": TimedOut}},
+		{"longloop", map[string]Status{"9:16 CONDITIONALS_BOUNDARY": Lived, "9:16 CONDITIONALS_NEGATION": Killed, "9:22 INCREMENT_DECREMENT": TimedOut}, true},
 		// A test that builds the command with go build built the original
 		// sources, so a mutant only that test detects lived.
-		{"builds", map[string]Status{"13:35 ARITHMETIC_BASE": Killed}},
+		{"builds", map[string]Status{"13:35 ARITHMETIC_BASE": Killed}, false},
 		// A separate build swapped the operator token alone, so the inner
 		// && of a && b && c became a || b && c, which groups as
 		// a || (b && c), and --verify reported a mismatch.
-		{"chain", map[string]Status{"22:11 INVERT_LOGICAL": Lived}},
+		{"chain", map[string]Status{"22:11 INVERT_LOGICAL": Lived}, false},
 		// The rewritten files call generic helpers, which a module that
 		// declares go 1.16 could not compile.
-		{"oldgo", map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}},
+		{"oldgo", map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}, false},
 		// A coverage profile does not record the initializer of a package
 		// variable, which runs before any test, so its mutants were
 		// reported as not covered.
-		{"initvar", map[string]Status{"6:15 ARITHMETIC_BASE": Killed, "9:41 ARITHMETIC_BASE": Killed}},
+		{"initvar", map[string]Status{"6:15 ARITHMETIC_BASE": Killed, "9:41 ARITHMETIC_BASE": Killed}, false},
 		// The whole-suite run skipped the covering tests, so a test that
 		// reads what a covering test left saw nothing and the mutant lived.
-		{"state", map[string]Status{"9:24 ARITHMETIC_BASE": Killed}},
+		{"state", map[string]Status{"9:24 ARITHMETIC_BASE": Killed}, false},
 		// Each test ran once while it was measured, so a test that holds a
 		// fixed resource never met a copy of itself until two mutants ran it
 		// at once, and the one that lost was counted as killed.
-		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}},
+		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
 			t.Parallel()
 			got := map[string]Status{}
-			for _, m := range runFixture(t, c.fixture, Options{Verify: 100}).Mutants {
+			o := Options{Verify: 100}
+			if c.noVerify {
+				o.Verify = 0
+			}
+			for _, m := range runFixture(t, c.fixture, o).Mutants {
 				got[place(m)] = m.Status
 			}
 			for k, w := range c.want {
@@ -501,5 +509,26 @@ func TestSameOutcome(t *testing.T) {
 				t.Errorf("sameOutcome(%s, %s) = %t, want %t", c.a.Status, c.b.Status, got, c.want)
 			}
 		})
+	}
+}
+
+// TestExecuteGivesATimedOutRunASecondChance: the time limit comes from runs
+// on a quieter machine than the one the mutants share, so a run that hits
+// it once runs again with more time before it counts as timed out. The
+// script is slow the first time only, as a run on a busy machine is.
+func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	dir := t.TempDir()
+	r := &runner{}
+	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
+	res, err := r.execute(context.Background(), run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TimedOut || !res.Passed {
+		t.Errorf("the second run: timed out %t, passed %t; want a pass", res.TimedOut, res.Passed)
 	}
 }
