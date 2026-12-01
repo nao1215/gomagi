@@ -8,16 +8,14 @@ import (
 	"testing"
 )
 
-// The outcome of a mutant has no oracle, but changing how gomagi runs must
-// not change it. These metamorphic relations run each fixture twice, once
-// with the option changed, and compare the outcomes mutant by mutant.
-
-// metamorphicFixtures hold every behavior the relations could disturb:
-// operators of each kind and an endless loop (calc), a kill only the whole
-// suite makes (state), whole-suite groups that split (grouped), a test that
+// Changing how gomagi runs, such as its number of workers, must not change
+// the outcome of any mutant. These metamorphic relations run each fixture
+// with and without an option and compare the outcomes mutant by mutant.
+// The fixtures hold every behavior the relations could disturb: operators
+// of each kind and an endless loop (calc), a kill only the whole suite
+// makes (state), whole-suite kills next to survivors (grouped), a test that
 // needs another (dependent), a test that collides with copies of itself
 // (partcollide) and a colliding test another test needs (apartdep).
-var metamorphicFixtures = []string{"calc", "state", "grouped", "dependent", "partcollide", "apartdep"}
 
 // copyFixture copies testdata/fixture into a new directory. A fixture runs
 // several times at once, and a test of it may hold a lock file in its
@@ -52,74 +50,50 @@ func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
 	return got
 }
 
-func TestRunGivesTheSameOutcomesWithAnyNumberOfWorkers(t *testing.T) {
+// metamorphic runs fixture six times and checks every relation on the
+// outcomes: a second default run, --workers 1 and 4, --covering-only, and
+// the odd lines alone, as --diff would select them.
+func metamorphic(t *testing.T, fixture string) {
+	t.Helper()
 	t.Parallel()
-	for _, fixture := range metamorphicFixtures {
-		t.Run(fixture, func(t *testing.T) {
-			t.Parallel()
-			one := outcomes(t, fixture, Options{Workers: 1})
-			four := outcomes(t, fixture, Options{Workers: 4})
-			if !maps.Equal(one, four) {
-				t.Errorf("--workers 1 gives\n%v\n--workers 4 gives\n%v", one, four)
-			}
-		})
+	first := outcomes(t, fixture, Options{})
+	if second := outcomes(t, fixture, Options{}); !maps.Equal(first, second) {
+		t.Errorf("the first run gives\n%v\nthe second gives\n%v", first, second)
+	}
+	one, four := outcomes(t, fixture, Options{Workers: 1}), outcomes(t, fixture, Options{Workers: 4})
+	if !maps.Equal(one, four) {
+		t.Errorf("--workers 1 gives\n%v\n--workers 4 gives\n%v", one, four)
+	}
+	// --covering-only skips the whole-suite check, so it can only turn a
+	// kill into a survivor.
+	covering := outcomes(t, fixture, Options{SkipSuite: true})
+	if len(first) != len(covering) {
+		t.Fatalf("%d mutants with the whole suite, %d with --covering-only", len(first), len(covering))
+	}
+	for m, c := range covering {
+		if w := first[m]; c != w && (c != Lived || w != Killed) {
+			t.Errorf("%s: %s with --covering-only, %s with the whole suite", m, c, w)
+		}
+	}
+	// Whatever lines --diff keeps, their mutants end as in a run of every
+	// line.
+	odd := outcomes(t, fixture, Options{Include: func(_ string, line int) bool { return line%2 == 1 }})
+	for m, s := range odd {
+		if first[m] != s {
+			t.Errorf("%s: %s on odd lines only, %s in the whole run", m, s, first[m])
+		}
 	}
 }
 
-func TestRunGivesTheSameOutcomesTwice(t *testing.T) {
-	t.Parallel()
-	for _, fixture := range metamorphicFixtures {
-		t.Run(fixture, func(t *testing.T) {
-			t.Parallel()
-			first := outcomes(t, fixture, Options{})
-			second := outcomes(t, fixture, Options{})
-			if !maps.Equal(first, second) {
-				t.Errorf("the first run gives\n%v\nthe second gives\n%v", first, second)
-			}
-		})
-	}
-}
+// Each fixture is a test of its own, so a mutation run of gomagi selects
+// the one whose coverage reaches a mutant instead of all of them.
 
-// TestRunCoveringOnlyKillsNoMoreThanTheWholeSuite: --covering-only skips the
-// whole-suite check, so it can only turn a kill into a survivor.
-func TestRunCoveringOnlyKillsNoMoreThanTheWholeSuite(t *testing.T) {
-	t.Parallel()
-	for _, fixture := range metamorphicFixtures {
-		t.Run(fixture, func(t *testing.T) {
-			t.Parallel()
-			whole := outcomes(t, fixture, Options{})
-			covering := outcomes(t, fixture, Options{SkipSuite: true})
-			if len(whole) != len(covering) {
-				t.Fatalf("%d mutants with the whole suite, %d with --covering-only", len(whole), len(covering))
-			}
-			for m, c := range covering {
-				w := whole[m]
-				if c != w && (c != Lived || w != Killed) {
-					t.Errorf("%s: %s with --covering-only, %s with the whole suite", m, c, w)
-				}
-			}
-		})
-	}
-}
-
-// TestRunGivesASubsetOfLinesTheirWholeRunOutcomes: --diff keeps the sites
-// on changed lines; whatever lines it keeps, their mutants end as they do
-// in a run of every line.
-func TestRunGivesASubsetOfLinesTheirWholeRunOutcomes(t *testing.T) {
-	t.Parallel()
-	for _, fixture := range metamorphicFixtures {
-		t.Run(fixture, func(t *testing.T) {
-			t.Parallel()
-			whole := outcomes(t, fixture, Options{})
-			odd := outcomes(t, fixture, Options{Include: func(_ string, line int) bool { return line%2 == 1 }})
-			for m, s := range odd {
-				if whole[m] != s {
-					t.Errorf("%s: %s on odd lines only, %s in the whole run", m, s, whole[m])
-				}
-			}
-		})
-	}
-}
+func TestRunIsMetamorphicOnCalc(t *testing.T)        { metamorphic(t, "calc") }
+func TestRunIsMetamorphicOnState(t *testing.T)       { metamorphic(t, "state") }
+func TestRunIsMetamorphicOnGrouped(t *testing.T)     { metamorphic(t, "grouped") }
+func TestRunIsMetamorphicOnDependent(t *testing.T)   { metamorphic(t, "dependent") }
+func TestRunIsMetamorphicOnPartcollide(t *testing.T) { metamorphic(t, "partcollide") }
+func TestRunIsMetamorphicOnApartdep(t *testing.T)    { metamorphic(t, "apartdep") }
 
 // TestRunDoesNoMoreWorkThanItDid bounds the test binaries a run compiles
 // and the test processes it starts on fixtures. Unlike time these counts do

@@ -13,8 +13,9 @@ import (
 type group struct{ cmd *exec.Cmd }
 
 // newGroup makes cmd start a process group of its own and makes
-// cancellation kill the whole group, so a child process a test starts
-// cannot outlive it. It is called before cmd starts.
+// cancellation kill the whole group, with every child process a test
+// starts that does not leave it, as one with Setsid does. It is called
+// before cmd starts.
 func newGroup(cmd *exec.Cmd) *group {
 	g := &group{cmd: cmd}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

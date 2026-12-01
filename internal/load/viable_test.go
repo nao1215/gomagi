@@ -80,3 +80,29 @@ func TestPackagesMarksARemovedShiftOfAnotherTypeNotViable(t *testing.T) {
 		t.Errorf("not viable %v, want %v", got, want)
 	}
 }
+
+// TestPackagesChecksViabilityWithTheTargetsSizes: the type checks ran with
+// the sizes of amd64 whatever GOARCH was, so on 386 a constant that
+// overflows a 32-bit int was taken as viable and its switched helper
+// wrapped around instead.
+func TestPackagesChecksViabilityWithTheTargetsSizes(t *testing.T) {
+	t.Setenv("GOOS", "linux") // 386 is no target of every GOOS, such as darwin.
+	t.Setenv("GOARCH", "386")
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":       "module example.com/wide\n\ngo 1.26\n",
+		"wide.go":      "package wide\n\n// F returns the largest int but one.\nfunc F() int {\n\treturn 2147483647 - 1\n}\n",
+		"wide_test.go": "package wide\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs[0].Sites) != 1 || !pkgs[0].Sites[0].Mutants[0].NotViable {
+		t.Errorf("sites %+v, want 2147483647 + 1 not viable on 386", pkgs[0].Sites)
+	}
+}

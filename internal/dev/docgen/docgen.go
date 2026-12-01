@@ -74,7 +74,7 @@ func Sync(root, rel string) (string, error) {
 			errs = append(errs, fmt.Errorf("%s: section %q ends with %q", rel, m[2], m[5]))
 			return block
 		}
-		body, err := Section(root, m[2])
+		body, err := section(root, m[2])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
 			return block
@@ -83,7 +83,7 @@ func Sync(root, rel string) (string, error) {
 	})
 	text = outputRE.ReplaceAllStringFunc(text, func(block string) string {
 		m := outputRE.FindStringSubmatch(block)
-		out, err := Output(root, m[2])
+		out, err := output(root, m[2])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", rel, err))
 			return block
@@ -93,9 +93,9 @@ func Sync(root, rel string) (string, error) {
 	return text, errors.Join(errs...)
 }
 
-// Section renders the generated section name; root is the repository root,
+// section renders the generated section name; root is the repository root,
 // for sections kept in a file of their own.
-func Section(root, name string) (string, error) {
+func section(root, name string) (string, error) {
 	switch name {
 	case "features", "speed", "features-brief", "speed-brief":
 		// The tables are kept next to the scripts that measure them. The
@@ -107,7 +107,7 @@ func Section(root, name string) (string, error) {
 		}
 		return briefly(base, string(b)), nil
 	case "flags":
-		flags, err := Flags()
+		flags, err := flags()
 		if err != nil {
 			return "", err
 		}
@@ -148,8 +148,8 @@ func briefly(name, text string) string {
 	return b.String()
 }
 
-// Flag is one flag of gomagi run as its help describes it.
-type Flag struct {
+// flag is one flag of gomagi run as its help describes it.
+type flag struct {
 	// Name is the flag with its dashes, such as --workers.
 	Name string
 	// Usage is the name with its argument, such as --workers N.
@@ -158,20 +158,20 @@ type Flag struct {
 	Meaning string
 }
 
-// Flags reads the flags of gomagi run from its help, which is the one place
+// flags reads the flags of gomagi run from its help, which is the one place
 // they are described.
-func Flags() ([]Flag, error) {
+func flags() ([]flag, error) {
 	var out, errOut bytes.Buffer
 	if code := cli.Run(context.Background(), []string{"--help"}, &out, &errOut); code != cli.ExitOK {
 		return nil, fmt.Errorf("gomagi --help exited %d: %s", code, errOut.String())
 	}
-	var flags []Flag
+	var flags []flag
 	for line := range strings.SplitSeq(out.String(), "\n") {
 		switch {
 		case strings.HasPrefix(line, "  --"):
 			usage, meaning, _ := strings.Cut(strings.TrimSpace(line), "  ")
 			name, _, _ := strings.Cut(usage, " ")
-			flags = append(flags, Flag{Name: name, Usage: usage, Meaning: strings.TrimSpace(meaning)})
+			flags = append(flags, flag{Name: name, Usage: usage, Meaning: strings.TrimSpace(meaning)})
 		case strings.HasPrefix(line, "     ") && len(flags) > 0:
 			flags[len(flags)-1].Meaning += " " + strings.TrimSpace(line)
 		}
@@ -182,10 +182,10 @@ func Flags() ([]Flag, error) {
 	return flags, nil
 }
 
-// Output runs gomagi run --workers 2 on the fixture module dir, relative to
+// output runs gomagi run --workers 2 on the fixture module dir, relative to
 // root, and returns what it writes, progress first, as a terminal shows it
 // when both streams go to one place.
-func Output(root, dir string) (string, error) {
+func output(root, dir string) (string, error) {
 	wd, err := os.Getwd()
 	if err != nil {
 		return "", err
@@ -212,7 +212,7 @@ func Check(root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	flags, err := Flags()
+	flags, err := flags()
 	if err != nil {
 		return nil, err
 	}

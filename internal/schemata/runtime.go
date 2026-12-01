@@ -11,8 +11,7 @@ import (
 // The environment variables the rewritten package reads at start-up.
 const (
 	// EnvActive selects the one running mutant by ID; empty or 0 runs
-	// none. One mutant at a time is what mutation testing measures: two
-	// active at once can hide each other's effect.
+	// none.
 	EnvActive = "GOMAGI_ACTIVE"
 	// EnvHitLimit caps how often the active mutant may run before the process stops itself as an endless loop.
 	EnvHitLimit = "GOMAGI_HIT_LIMIT"

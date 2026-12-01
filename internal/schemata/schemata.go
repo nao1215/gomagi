@@ -62,7 +62,7 @@ func edits(s *mutant.Site) []edit {
 	switch s.Shape {
 	case mutant.ShapeOrdered:
 		op.text = ","
-		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+orderedIDs(s.Mutants)+", "), op, ins(s.End, closer, ")")}
+		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+pairIDs(s.Mutants, mutant.ConditionalsNegation)+", "), op, ins(s.End, closer, ")")}
 	case mutant.ShapeArithmetic, mutant.ShapeBitwise:
 		op.text = ","
 		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+ids+", "), op, ins(s.End, closer, ")")}
@@ -88,7 +88,7 @@ func edits(s *mutant.Site) []edit {
 			// %= has only the removal mutant.
 			return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", &("), op, ins(s.End, closer, ")")}
 		}
-		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+assignIDs(s.Mutants)+", &("), op, ins(s.End, closer, ")")}
+		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+pairIDs(s.Mutants, mutant.RemoveSelfAssignments)+", &("), op, ins(s.End, closer, ")")}
 	case mutant.ShapeEquality:
 		return []edit{ins(s.Start, prefix, "(("), ins(s.End, closer, ") != _gomagiOn("+ids+"))")}
 	case mutant.ShapeIncDec:
@@ -157,37 +157,26 @@ func apply(src []byte, es []edit) []byte {
 	return b.Bytes()
 }
 
-// orderedIDs lists the boundary and the negation mutant of an ordered
-// comparison, with 0, which never runs, for one a shard left out.
-func orderedIDs(ms []mutant.Mutant) string {
-	boundary, negation := 0, 0
+// pairIDs lists the IDs of a helper with two mutant slots: the mutant of
+// kind second goes last, the other first, and a missing one, such as a
+// mutant a shard left out, is 0, which never runs. An ordered comparison
+// lists its boundary and its negation, an assignment its inversion and its
+// removal.
+func pairIDs(ms []mutant.Mutant, second mutant.Kind) string {
+	a, b := 0, 0
 	for _, m := range ms {
-		if m.Kind == mutant.ConditionalsBoundary {
-			boundary = m.ID
+		if m.Kind == second {
+			b = m.ID
 		} else {
-			negation = m.ID
+			a = m.ID
 		}
 	}
-	return strconv.Itoa(boundary) + ", " + strconv.Itoa(negation)
+	return strconv.Itoa(a) + ", " + strconv.Itoa(b)
 }
 
 // identByte reports whether c can be part of a Go identifier or number.
 func identByte(c byte) bool {
 	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c >= 0x80
-}
-
-// assignIDs lists the inverted and the removal mutant of an assignment, with
-// 0, which never runs, for a missing one.
-func assignIDs(ms []mutant.Mutant) string {
-	inv, rem := 0, 0
-	for _, m := range ms {
-		if m.Kind == mutant.RemoveSelfAssignments {
-			rem = m.ID
-		} else {
-			inv = m.ID
-		}
-	}
-	return strconv.Itoa(inv) + ", " + strconv.Itoa(rem)
 }
 
 // helperNames maps each operator to the runtime helper that switches it.

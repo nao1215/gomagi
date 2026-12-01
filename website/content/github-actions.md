@@ -37,6 +37,8 @@ jobs:
 
 Set the floor a little below the score of a full run of your module. Equivalent mutants cannot be killed, so 100 is rarely reachable.
 
+How long the job takes depends on your tests more than on the number of mutants. Each mutant runs the tests that reach its line, and a mutant those tests let live runs the whole suite. gomagi's own pull request #6 (commit 61b823b) changed lines that held 104 mutants, and the job took 25 minutes on ubuntu-latest with `--workers 4` and GOMAXPROCS 4. 20 of those minutes went to internal/engine, whose 51 tests each build and run a fixture module; every other package took under a minute. If one package has a suite that slow, leave it out of the pull request's patterns and mutate it in a scheduled full run.
+
 ## A full run split across jobs
 
 `--shard K/N` gives each job of a matrix its share of the mutants; the shares together hold every mutant once.
@@ -59,7 +61,7 @@ jobs:
 
 ## Reusing results between runs
 
-`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, where its symbolic links point, the files of the packages its tests build from the module or from a module that a replace directive points at a local directory, go.mod, go.sum, the go settings, the mutants selected, the flags that change outcomes and the gomagi binary itself. It also checks what the tests read while they ran without a mutant, which the test binary logs as it does for go test's cache: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, by content rather than modification time, so a fresh checkout still hits. It is off by default and works the same on a laptop and on a runner. Keep the directory between workflow runs with actions/cache:
+`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, where its symbolic links point, the files of the packages its tests build from the module or from a module that a replace directive points at a local directory, go.mod, go.sum, the go settings and the go.work of a workspace, the mutants selected, the flags that change outcomes and the gomagi binary itself. It also checks what the tests read in every run, with a mutant or without, which the test binary logs as it does for go test's cache: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, by content rather than modification time, so a fresh checkout still hits. It is off by default and works the same on a laptop and on a runner. Keep the directory between workflow runs with actions/cache:
 
 ```yaml
       - uses: actions/cache@v6

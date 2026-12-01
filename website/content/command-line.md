@@ -65,7 +65,7 @@ Notes include tests that fail when run alone, packages whose tests collide with 
 
 The summary goes to standard output: the lived mutants, then the totals.
 
-`--output report.json` writes the results in the layout of the gremlins report, so a script written for gremlins reads it unchanged: `go_module`, `files[].file_name`, `files[].mutations[]` with `type`, `status`, `line`, `column`, `from` and `to`, `mutants_total`, `mutants_killed` and the other counts, `test_efficacy` (the mutation score), `mutations_coverage`, `mutator_statistics` and `elapsed_time`. gomagi adds `killed_by`, the tests that failed, `rebuilt`, `suite_only`, `out_of_memory` and per-package `packages[]` timings.
+`--output report.json` writes the results in the layout of the gremlins report, so a script written for gremlins reads it unchanged: `go_module`, `files[].file_name`, `files[].mutations[]` with `type`, `status`, `line`, `column`, `from` and `to`, `mutants_total`, `mutants_killed` and the other counts, `test_efficacy` (the mutation score), `mutations_coverage`, `mutator_statistics` and `elapsed_time`. gomagi adds `killed_by`, the tests that failed, `rebuilt`, `suite_only`, `out_of_memory` and per-package `packages[]` with timings, the test binaries compiled (`builds`) and the test processes started (`test_runs`).
 
 `--output report.html` writes one self-contained page: the totals, then each file with the lines that hold mutants, their source and the outcome and killing tests of each mutant. Files with a lived mutant start expanded.
 

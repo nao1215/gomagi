@@ -1,97 +1,57 @@
 package engine
 
 import (
-	"bufio"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/nao1215/gomagi/internal/gotool"
 )
 
-// testInputs is what the tests of a package read while they ran without a
-// mutant: environment variables, and files and directories inside the
-// module, by slash-separated path relative to it. The test binary logs
-// them itself under -test.testlogfile, as it does for go test's cache. A
-// cached result is reused only while every one of them is as it was.
+// testInputs is what the tests of a package read while they ran:
+// environment variables, and files and directories inside the module, by
+// slash-separated path relative to it. The test binary logs them itself
+// under -test.testlogfile, as it does for go test's cache, and every run
+// adds what it logged, so a branch only a mutant takes counts too. A cached
+// result is reused only while every one of them is as it was.
 type testInputs struct {
 	Env  []string `json:"env"`
 	Open []string `json:"open"`
 	Stat []string `json:"stat"`
 }
 
-// testLogHeader starts the log a test binary writes.
-const testLogHeader = "# test log\n"
-
 // runEnv are the environment variables gomagi sets for each test process,
 // with values of its own, such as a new temporary directory per run. Their
 // values say nothing about the user's environment.
 var runEnv = []string{"TMPDIR", "TMP", "TEMP", "PWD", "GOCOVERDIR", "GOFLAGS", "GOMAGI_ACTIVE", "GOMAGI_HIT_LIMIT", "GOMAGI_MEMORY_LIMIT"}
 
-// readTestLog reads the log at path that a test binary run in dir wrote,
-// keeping the paths inside moduleDir. Paths outside it, such as the
-// temporary directory, are left out, as go test leaves them out.
-func readTestLog(path, dir, moduleDir string) (testInputs, error) {
-	b, err := os.ReadFile(path) // #nosec G304 -- the log is in gomagi's work directory.
-	if err != nil {
-		return testInputs{}, err
-	}
-	if !bytes.HasPrefix(b, []byte(testLogHeader)) {
-		return testInputs{}, fmt.Errorf("%s is not a test log", path)
-	}
-	var in testInputs
-	pwd := dir
-	sc := bufio.NewScanner(bytes.NewReader(b[len(testLogHeader):]))
-	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
-	for sc.Scan() {
-		if err := in.add(sc.Text(), &pwd, moduleDir); err != nil {
-			return testInputs{}, err
+// add records what log names, keeping the paths inside moduleDir: paths
+// outside it, such as the temporary directory, are left out, as go test
+// leaves them out.
+func (in *testInputs) add(log gotool.TestLog, moduleDir string) {
+	for _, name := range log.Getenv {
+		if !slices.Contains(runEnv, name) {
+			in.Env = append(in.Env, name)
 		}
 	}
-	if err := sc.Err(); err != nil {
-		return testInputs{}, err
+	for _, p := range []struct {
+		from []string
+		to   *[]string
+	}{{log.Open, &in.Open}, {log.Stat, &in.Stat}} {
+		for _, name := range p.from {
+			if rel, inside := within(moduleDir, name); inside {
+				*p.to = append(*p.to, rel)
+			}
+		}
 	}
 	for _, list := range []*[]string{&in.Env, &in.Open, &in.Stat} {
 		slices.Sort(*list)
 		*list = slices.Compact(*list)
 	}
-	return in, nil
-}
-
-// add records one line of a test log; pwd follows the chdir lines, against
-// which relative paths resolve.
-func (in *testInputs) add(line string, pwd *string, moduleDir string) error {
-	op, name, ok := strings.Cut(line, " ")
-	if !ok {
-		return fmt.Errorf("malformed test log line %q", line)
-	}
-	switch op {
-	case "getenv":
-		if !slices.Contains(runEnv, name) {
-			in.Env = append(in.Env, name)
-		}
-	case "chdir":
-		*pwd = name
-	case "open", "stat":
-		if !filepath.IsAbs(name) {
-			name = filepath.Join(*pwd, name)
-		}
-		rel, inside := within(moduleDir, name)
-		switch {
-		case !inside:
-		case op == "open":
-			in.Open = append(in.Open, rel)
-		default:
-			in.Stat = append(in.Stat, rel)
-		}
-	default:
-		return fmt.Errorf("unknown test log action %q", op)
-	}
-	return nil
 }
 
 // within returns path relative to root, slash-separated, and whether path
@@ -126,9 +86,13 @@ func (in testInputs) hash(moduleDir string) string {
 			entries, err := os.ReadDir(path)
 			keyLine(h, "dir %t", err == nil)
 			for _, e := range entries {
-				keyLine(h, " %s", e.Name())
+				keyLine(h, " %s %t", e.Name(), e.IsDir())
 			}
 			keyLine(h, "\n")
+		case !info.Mode().IsRegular():
+			// A named pipe or a device could block a read, and its content
+			// is not the file's anyway.
+			keyLine(h, "special %v\n", info.Mode().Type())
 		default:
 			keyLine(h, "file %s\n", fileDigest(path))
 		}

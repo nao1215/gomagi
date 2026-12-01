@@ -13,7 +13,7 @@ gomagi run ./...
 
 A dot is a mutant some test killed, `L` one that lived and `T` one that ran until its time limit. The lived mutants are listed with their file, line and change after the run.
 
-gomagi is built to run on every pull request. One test binary per package holds every mutant behind a run-time switch, so a package compiles once instead of once per mutant, and each mutant runs only the tests whose coverage reaches its line, fastest first. [How it works](how-it-works/) shows the steps.
+gomagi is built to run on pull requests. One test binary per package holds every mutant behind a run-time switch, so a package compiles once instead of once per mutant, and each mutant runs only the tests whose coverage reaches its line, fastest first. [How it works](how-it-works/) shows the steps.
 
 - [Install](install/) the command, or [set it up in GitHub Actions](github-actions/).
 - [Getting started](getting-started/) walks through a first run and what to do with a lived mutant.

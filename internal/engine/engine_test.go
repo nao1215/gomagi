@@ -80,6 +80,8 @@ func place(m Mutant) string {
 	return fmt.Sprintf("%d:%d %s", m.Line, m.Column, m.Kind)
 }
 
+// TestRunTriesTheFastestCoveringTestFirst also runs without an observer,
+// which discards the progress.
 func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "order")
@@ -153,6 +155,13 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// does, could not find, so the package failed before any mutation.
 		{"golist", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
 		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false},
+		// TestOpen collides and is set apart, and it checks what TestStore
+		// kept. It used to run alone after the others, in a process where
+		// nothing was kept, so the mutant of Zero lived.
+		{"apartstate", map[string]Status{"11:11 ARITHMETIC_BASE": Killed}, false},
+		// TestUse skips alone, so its coverage alone held nothing and the
+		// mutant of Triple was not covered, though the suite kills it.
+		{"skipalone", map[string]Status{"16:11 ARITHMETIC_BASE": Killed}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
@@ -176,6 +185,20 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 
 // runFixture runs gomagi on the fixture module testdata/name with o and two
 // workers, and returns its one package.
+// TestRunDoesNotTakeAFailingSelectionForAKill: TestA and TestC, the tests
+// that cover Same, fail together without a mutant though each passes alone
+// and the whole suite passes. --matrix runs them in one process, which
+// killed the equivalent mutant of Same.
+func TestRunDoesNotTakeAFailingSelectionForAKill(t *testing.T) {
+	t.Parallel()
+	for _, o := range []Options{{}, {Matrix: true}} {
+		got := runFixture(t, "subsetfail", o).Mutants
+		if len(got) != 1 || got[0].Status != Lived {
+			t.Errorf("matrix %v: got %+v, want the mutant of Same to live", o.Matrix, got)
+		}
+	}
+}
+
 func runFixture(t *testing.T, name string, o Options) Package {
 	t.Helper()
 	dir := copyFixture(t, name)
@@ -352,17 +375,17 @@ func TestRunReportsMutantsWhereVerifyDisagrees(t *testing.T) {
 	dir := copyFixture(t, "verifydiff")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1, Observer: &progress})
-	mismatch, ok := errors.AsType[*MismatchError](err)
+	mismatch, ok := errors.AsType[*mismatchError](err)
 	if !ok {
-		t.Fatalf("got error %v, want a MismatchError", err)
+		t.Fatalf("got error %v, want a mismatchError", err)
 	}
 	if len(pkgs) != 1 {
 		t.Fatalf("got %d packages, want the package whose verification failed", len(pkgs))
 	}
-	if mismatch.Checked != 1 || len(mismatch.Mismatches) != 1 {
-		t.Fatalf("checked %d, %d disagree; want 1 and 1", mismatch.Checked, len(mismatch.Mismatches))
+	if mismatch.checked != 1 || len(mismatch.mismatches) != 1 {
+		t.Fatalf("checked %d, %d disagree; want 1 and 1", mismatch.checked, len(mismatch.mismatches))
 	}
-	m := mismatch.Mismatches[0]
+	m := mismatch.mismatches[0]
 	if m.Shared != Lived || m.Rebuilt != Killed || !reflect.DeepEqual(m.RebuiltKilledBy, []string{"TestHalf"}) {
 		t.Errorf("got shared %s, rebuilt %s by %v; want lived and killed by TestHalf", m.Shared, m.Rebuilt, m.RebuiltKilledBy)
 	}
@@ -594,18 +617,10 @@ func TestReportUndone(t *testing.T) {
 
 func TestMismatchErrorNamesEachMutant(t *testing.T) {
 	t.Parallel()
-	e := &MismatchError{Checked: 5, Mismatches: []Mismatch{{File: "/m/p.go", Line: 7, Mutation: "< -> <=", Shared: Lived, Rebuilt: Killed}}}
+	e := &mismatchError{checked: 5, mismatches: []mismatch{{File: "/m/p.go", Line: 7, Mutation: "< -> <=", Shared: Lived, Rebuilt: Killed}}}
 	want := "1 of 5 verified mutants disagree with a separate build:\n  /m/p.go:7 < -> <=: shared LIVED, rebuilt KILLED"
 	if e.Error() != want {
 		t.Errorf("got %q, want %q", e.Error(), want)
-	}
-}
-
-func TestRunWithoutAnObserverDiscardsProgress(t *testing.T) {
-	t.Parallel()
-	dir := copyFixture(t, "order")
-	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30}); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -807,10 +822,9 @@ func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
 	}
 }
 
-// TestExecuteGivesATimedOutRunASecondChance: the time limit comes from runs
-// on a quieter machine than the one the mutants share, so a run that hits
-// it once runs again with more time before it counts as timed out. The
-// script is slow the first time only, as a run on a busy machine is.
+// TestMutantRunRepeatsAFailureOnlyUnsureTestsMade: a run that only flaky or
+// colliding tests failed runs again, and the failure counts only when it
+// repeats.
 func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -944,6 +958,10 @@ echo PASS`
 	}
 }
 
+// TestExecuteGivesATimedOutRunASecondChance: the time limit comes from runs
+// on a quieter machine than the one the mutants share, so a run that hits
+// it once runs again with more time before it counts as timed out. The
+// script is slow the first time only, as a run on a busy machine is.
 func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

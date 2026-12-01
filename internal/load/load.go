@@ -20,8 +20,6 @@ import (
 type Package struct {
 	// ImportPath is the package path, for example github.com/nao1215/sqly/shell.
 	ImportPath string
-	// Name is the package clause name.
-	Name string
 	// Dir is the absolute directory of the package.
 	Dir string
 	// ModuleDir is the absolute root of the module that holds the package.
@@ -37,8 +35,8 @@ type Package struct {
 	Sites []mutant.Site
 }
 
-// ErrNoPackages is returned when the patterns match no package.
-var ErrNoPackages = errors.New("no packages matched")
+// errNoPackages is returned when the patterns match no package.
+var errNoPackages = errors.New("no packages matched")
 
 // Packages loads the packages that patterns name, resolved from dir, with
 // the given build tags (comma separated, may be empty), and finds their
@@ -47,7 +45,7 @@ var ErrNoPackages = errors.New("no packages matched")
 func Packages(ctx context.Context, dir string, patterns []string, tags string, include func(file string, line int) bool) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
-			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
+			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedTypesSizes | packages.NeedModule,
 		Context: ctx,
 		Dir:     dir,
 	}
@@ -84,7 +82,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, i
 		out = append(out, pkg)
 	}
 	if len(out) == 0 {
-		return nil, ErrNoPackages
+		return nil, errNoPackages
 	}
 	return out, nil
 }
@@ -112,7 +110,6 @@ func convert(p *packages.Package, include func(string, int) bool) (Package, erro
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,
-		Name:       p.Name,
 		Dir:        filepath.Dir(p.GoFiles[0]),
 		ModuleDir:  moduleDir,
 		GoVersion:  goVersion,

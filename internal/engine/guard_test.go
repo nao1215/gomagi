@@ -174,3 +174,80 @@ func TestGuardReplacesALinkedDirectoryInsteadOfWritingThroughIt(t *testing.T) {
 		t.Errorf("testdata/fixture.txt = %q, want the original", got)
 	}
 }
+
+// TestGuardPutsBackDirectoriesLinksAndNewModules covers what undo used to
+// miss: an empty directory a mutant removed, a symbolic link it removed or
+// pointed elsewhere, and a directory it created with a go.mod in it, which
+// looked like a nested module and was left.
+func TestGuardPutsBackDirectoriesLinksAndNewModules(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	write(t, filepath.Join(root, "testdata", "a.txt"), "a")
+	write(t, filepath.Join(root, "testdata", "b.txt"), "b")
+	if err := os.Mkdir(filepath.Join(root, "testdata", "empty"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, link := range []string{"gone", "moved"} {
+		if err := os.Symlink("a.txt", filepath.Join(root, "testdata", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := snapshot(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "testdata", "empty")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "testdata", "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "testdata", "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b.txt", filepath.Join(root, "testdata", "moved")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "out", "go.mod"), "module out\n")
+	write(t, filepath.Join(root, "out", "artifact"), "built")
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "testdata", "empty")); err != nil || !info.IsDir() {
+		t.Errorf("testdata/empty is not back: %v", err)
+	}
+	for _, link := range []string{"gone", "moved"} {
+		if target, err := os.Readlink(filepath.Join(root, "testdata", link)); err != nil || target != "a.txt" {
+			t.Errorf("testdata/%s points to %q (%v), want a.txt", link, target, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "out")); !os.IsNotExist(err) {
+		t.Errorf("out is left: %v", err)
+	}
+}
+
+// TestGuardFollowsAPackageDirectoryThatIsALink: walking a root that is a
+// symbolic link visited only the link, so nothing was recorded or undone.
+func TestGuardFollowsAPackageDirectoryThatIsALink(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	write(t, filepath.Join(target, "p.go"), "package p\n")
+	root := filepath.Join(base, "link")
+	if err := os.Symlink(target, root); err != nil {
+		t.Fatal(err)
+	}
+	g, err := snapshot(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "p.1"), "man page")
+	got, err := g.undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Removed, []string{"p.1"}) {
+		t.Errorf("removed %v, want p.1", got.Removed)
+	}
+}

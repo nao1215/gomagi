@@ -15,7 +15,7 @@
   <img src="doc/images/logo-small.png" alt="Go gopher holding goma-gi sticks over the gomagi title, with mutants marked killed and lived" width="320">
 </p>
 
-gomagi changes one operator of your Go code at a time, `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. It compiles each package once for all its mutants and runs each mutant against only the tests that reach it, so a run fits in a pull request.
+gomagi changes one operator of your Go code at a time, `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. It compiles one test binary per package that holds all its mutants and runs each mutant against only the tests that reach it, so a run takes about as long as those tests do; [GitHub Actions](https://nao1215.github.io/gomagi/github-actions/) shows the timing on gomagi itself, whose tests are slow.
 
 ![gomagi on nao1215/jose](doc/images/demo.gif)
 

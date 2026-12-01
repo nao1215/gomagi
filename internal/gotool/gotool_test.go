@@ -251,3 +251,50 @@ func TestListTestsStopsABinaryThatHangs(t *testing.T) {
 		t.Errorf("ListTests took %v to give up", took)
 	}
 }
+
+// TestEnvFollowsTheWorkspace: a go.work that replaces a dependency changes
+// what the build links without changing the module, and the cache key read
+// only the module's files.
+func TestEnvFollowsTheWorkspace(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	mod := filepath.Join(root, "mod")
+	if err := os.Mkdir(mod, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mod, "go.mod"), []byte("module example.com/mod\n\ngo 1.26\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	without, err := Env(context.Background(), mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(root, "go.work")
+	if err := os.WriteFile(work, []byte("go 1.26\n\nuse ./mod\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	with, err := Env(context.Background(), mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(work, []byte("go 1.26\n\nuse ./mod\n\nreplace example.com/dep => example.com/dep v1.0.1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := Env(context.Background(), mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without == with || with == replaced {
+		t.Errorf("Env did not change with the workspace:\n%s\n%s\n%s", without, with, replaced)
+	}
+}
+
+// TestGoCommandStopsItsWholeTree: a cancelled build killed the go command
+// alone, and a compiler it started could live on and keep its output open.
+func TestGoCommandStopsItsWholeTree(t *testing.T) {
+	t.Parallel()
+	cmd := goCommand(context.Background(), t.TempDir(), "version")
+	if cmd.Cancel == nil || cmd.WaitDelay == 0 {
+		t.Errorf("Cancel set %v, WaitDelay %v; want the group killed and a bounded wait", cmd.Cancel != nil, cmd.WaitDelay)
+	}
+}

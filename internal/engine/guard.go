@@ -37,6 +37,8 @@ type entry struct {
 	mode fs.FileMode
 	// saved is the path of the copy, or empty when none was kept.
 	saved string
+	// link is where a symbolic link pointed.
+	link string
 }
 
 type guard struct {
@@ -58,12 +60,17 @@ type undone struct {
 func snapshot(root, backup string) (*guard, error) {
 	g := &guard{root: root, entries: map[string]entry{}}
 	var total int64
-	err := g.walk(func(rel string, d fs.DirEntry) error {
+	err := walkPackage(g.root, func(rel string, d fs.DirEntry) error {
 		info, err := d.Info()
 		if err != nil {
 			return err
 		}
 		e := entry{dir: d.IsDir(), size: info.Size(), mod: info.ModTime(), mode: info.Mode()}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if e.link, err = os.Readlink(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+				return err
+			}
+		}
 		if info.Mode().IsRegular() && info.Size() <= backupFileLimit && total+info.Size() <= backupTotalLimit {
 			e.saved = filepath.Join(backup, strconv.Itoa(len(g.entries)))
 			if err := copyFile(filepath.Join(root, filepath.FromSlash(rel)), e.saved, 0o600); err != nil {
@@ -87,7 +94,7 @@ func (g *guard) undo() (undone, error) {
 	var errs []error
 	seen := map[string]bool{}
 	var added []string
-	err := g.walk(func(rel string, d fs.DirEntry) error {
+	err := walkPackage(g.root, func(rel string, d fs.DirEntry) error {
 		seen[rel] = true
 		e, ok := g.entries[rel]
 		if !ok {
@@ -103,7 +110,7 @@ func (g *guard) undo() (undone, error) {
 			errs = append(errs, g.dirAgain(rel))
 			return nil
 		}
-		if info, err := d.Info(); err == nil && !e.dir && changed(e, info) {
+		if info, err := d.Info(); err == nil && !e.dir && g.changed(rel, e, info) {
 			errs = append(errs, g.put(rel, e, &u))
 		}
 		return nil
@@ -118,7 +125,12 @@ func (g *guard) undo() (undone, error) {
 		u.Removed = append(u.Removed, rel)
 	}
 	for rel, e := range g.entries {
-		if !seen[rel] && !e.dir {
+		switch {
+		case seen[rel]:
+		case e.dir:
+			errs = append(errs, g.dirAgain(rel))
+			u.Restored = append(u.Restored, rel)
+		default:
 			errs = append(errs, g.put(rel, e, &u))
 		}
 	}
@@ -131,9 +143,10 @@ func (g *guard) undo() (undone, error) {
 	return u, nil
 }
 
-// put writes the saved copy of rel back, or records it as kept.
+// put writes the saved copy of rel back, or the link it was, or records it
+// as kept.
 func (g *guard) put(rel string, e entry, u *undone) error {
-	if e.saved == "" || gotool.IsSource(rel) {
+	if (e.saved == "" && e.link == "") || gotool.IsSource(rel) {
 		u.Kept = append(u.Kept, rel)
 		return nil
 	}
@@ -148,10 +161,13 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 	if err := os.RemoveAll(path); err != nil {
 		return err
 	}
+	u.Restored = append(u.Restored, rel)
+	if e.link != "" {
+		return os.Symlink(e.link, path)
+	}
 	if err := copyFile(e.saved, path, e.mode.Perm()); err != nil {
 		return err
 	}
-	u.Restored = append(u.Restored, rel)
 	return os.Chtimes(path, e.mod, e.mod)
 }
 
@@ -180,36 +196,46 @@ func (g *guard) dirAgain(rel string) error {
 	return nil
 }
 
-// walk calls fn for every file and directory under the guarded root that
-// belongs to the package, by slash-separated relative path.
-func (g *guard) walk(fn func(rel string, d fs.DirEntry) error) error {
-	return walkPackage(g.root, fn)
-}
-
 // walkPackage calls fn for every file and directory under root that belongs
 // to the package in root, by slash-separated relative path: the package's
 // files and its subdirectories that hold no other package, such as testdata.
+// fn sees a directory before the walk decides whether it holds another
+// package, so it can skip one it does not know. A root that is a symbolic
+// link is walked where it points.
 func walkPackage(root string, fn func(rel string, d fs.DirEntry) error) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	dir, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if path == root {
+		if path == dir {
 			return nil
 		}
-		rel, err := filepath.Rel(root, path)
+		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
 		rel = filepath.ToSlash(rel)
-		if d.IsDir() && gotool.ForeignDir(path, rel) {
+		if err := fn(rel, d); err != nil || !d.IsDir() {
+			return err
+		}
+		if gotool.ForeignDir(path, rel) {
 			return filepath.SkipDir
 		}
-		return fn(rel, d)
+		return nil
 	})
 }
 
-func changed(e entry, info fs.FileInfo) bool {
+// changed reports whether the file at rel differs from e: a link that
+// points elsewhere, or a file of another size, time or mode.
+func (g *guard) changed(rel string, e entry, info fs.FileInfo) bool {
+	if e.link != "" {
+		target, err := os.Readlink(filepath.Join(g.root, filepath.FromSlash(rel)))
+		return err != nil || target != e.link
+	}
 	return info.Size() != e.size || !info.ModTime().Equal(e.mod) || info.Mode() != e.mode
 }
 

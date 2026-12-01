@@ -10,10 +10,10 @@ import (
 	"golang.org/x/tools/go/ssa/ssautil"
 )
 
-// DeadCode reports the functions and methods of the module at root that no
+// deadCode reports the functions and methods of the module at root that no
 // main package reaches, computed with rapid type analysis from every main
 // and init function. Tests are not roots: a function only tests call is dead.
-func DeadCode(root string) ([]Finding, error) {
+func deadCode(root string) ([]Finding, error) {
 	prog, pkgs, err := buildModule(root)
 	if err != nil {
 		return nil, err

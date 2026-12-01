@@ -161,11 +161,12 @@ type Site struct {
 }
 
 // Find returns the sites of every file in files, in source order, with
-// mutant IDs numbered from 1. Generated files and cgo files are skipped.
+// mutant IDs numbered from 1. Generated files, cgo files and files with a
+// //line directive are skipped.
 func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package) []Site {
 	var sites []Site
 	for _, file := range files {
-		if ast.IsGenerated(file) || importsC(file) {
+		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
 			continue
 		}
 		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info)}
@@ -197,18 +198,32 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 	return sites
 }
 
-// IgnoreDirective is the comment that keeps gomagi away from code: at the
+// hasLineDirective reports whether file moves its positions with a //line
+// or /*line comment. Positions would then name another file and line than
+// the source gomagi rewrites, and coverage reports them there too.
+func hasLineDirective(file *ast.File) bool {
+	for _, g := range file.Comments {
+		for _, c := range g.List {
+			if strings.HasPrefix(c.Text, "//line ") || strings.HasPrefix(c.Text, "/*line ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ignoreDirective is the comment that keeps gomagi away from code: at the
 // end of a line it ignores the mutants of that line, and in the doc comment
 // of a function it ignores the whole function. Text may follow it after a
 // space, such as the reason.
-const IgnoreDirective = "//gomagi:ignore"
+const ignoreDirective = "//gomagi:ignore"
 
 func directive(c *ast.Comment) bool {
-	return c.Text == IgnoreDirective || strings.HasPrefix(c.Text, IgnoreDirective+" ")
+	return c.Text == ignoreDirective || strings.HasPrefix(c.Text, ignoreDirective+" ")
 }
 
 // ignored reports, by line and byte offset, which positions of file an
-// IgnoreDirective covers.
+// ignoreDirective covers.
 func ignored(fset *token.FileSet, file *ast.File) func(line, offset int) bool {
 	lines := map[int]bool{}
 	for _, group := range file.Comments {
@@ -233,7 +248,7 @@ func ignored(fset *token.FileSet, file *ast.File) func(line, offset int) bool {
 }
 
 // ignoredFuncs returns the byte ranges of the functions whose doc comment
-// holds an IgnoreDirective.
+// holds an ignoreDirective.
 func ignoredFuncs(fset *token.FileSet, file *ast.File) [][2]int {
 	var spans [][2]int
 	for _, decl := range file.Decls {
@@ -541,6 +556,13 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 	// context, as 1 << 10 does in a map[string]float64; only integers have
 	// a helper for it.
 	if untyped(t) || (s.Shape == ShapeBitwise && !integer(t)) {
+		s.Fallback = true
+		return
+	}
+	// The compiler evaluates a constant expression exactly and rounds only
+	// its result; a helper would round each float operand first, so 0.1 +
+	// 0.2 would differ from 0.3 with no mutant active.
+	if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&(types.IsFloat|types.IsComplex) != 0 {
 		s.Fallback = true
 		return
 	}
