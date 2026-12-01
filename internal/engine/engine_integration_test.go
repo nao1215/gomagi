@@ -21,11 +21,25 @@ var metamorphicFixtures = []string{"calc", "state", "grouped", "dependent", "par
 
 func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
 	t.Helper()
-	// A copy per run: partcollide holds a lock file in its directory, and
-	// the relations run each fixture several times at once.
+	// A copy of the sources per run: partcollide holds a lock file in its
+	// directory, and the fixture runs several times at once, here and in
+	// other tests.
 	dir := t.TempDir()
-	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "testdata", fixture))); err != nil {
+	src := filepath.Join("..", "..", "testdata", fixture)
+	entries, err := os.ReadDir(src)
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if name := e.Name(); name == "go.mod" || filepath.Ext(name) == ".go" {
+			b, err := os.ReadFile(filepath.Join(src, name)) // #nosec G304 -- a fixture of this repository.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	o.Dir, o.Patterns, o.MemoryLimit = dir, []string{"."}, 1<<30
 	if o.Workers == 0 {
