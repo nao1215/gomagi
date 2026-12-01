@@ -1073,6 +1073,9 @@ func (r *runner) pick(u *unit, jobs []job) []int {
 
 // verify compiles up to Options.Verify switched mutants one at a time, spread
 // evenly over the package, and compares their outcome with the shared run.
+// A mutant whose shared outcome came from a whole-suite group and differs
+// from its outcome alone, which both separate builds repeat, takes its
+// outcome alone.
 func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutant) error {
 	picks := r.pick(u, jobs)
 	if len(picks) == 0 {
@@ -1107,6 +1110,15 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	e := &MismatchError{Checked: len(picks)}
 	for d, k := range differ {
 		i := picks[k]
+		if alone := sharedAgain[d]; !sameOutcome(shared[i], alone) && sameOutcome(alone, again[k]) && sameOutcome(alone, rebuiltAgain[d]) {
+			// Mutants that ran the whole suite in one group can cancel
+			// each other out: alone, this one gives the outcome its
+			// separate builds give.
+			r.note("%s:%d %s -> %s: %s alone, %s beside the other mutants of its whole-suite group",
+				shared[i].File, shared[i].Line, shared[i].From, shared[i].To, alone.Status, shared[i].Status)
+			shared[i] = alone
+			continue
+		}
 		if !disagree(shared[i], again[k], sharedAgain[d], rebuiltAgain[d]) {
 			r.note("%s:%d %s -> %s: outcome not repeatable (shared %s then %s, rebuilt %s then %s); a test may be flaky",
 				shared[i].File, shared[i].Line, shared[i].From, shared[i].To,

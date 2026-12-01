@@ -982,3 +982,28 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 		t.Errorf("the second run: timed out %t, passed %t; want a pass", res.TimedOut, res.Passed)
 	}
 }
+
+// TestRunVerifyFindsMutantsAGroupCancelled: two mutants that cancel each
+// other out pass the whole suite together. Without --verify both are
+// reported as living; --verify runs each alone, sees the suite kill it, and
+// used to put that down to a flaky test.
+func TestRunVerifyFindsMutantsAGroupCancelled(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "cancel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 2, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{"10:30 ARITHMETIC_BASE": Killed, "13:31 ARITHMETIC_BASE": Killed}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v\n%s", got, want, progress.String())
+	}
+}
