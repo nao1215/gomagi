@@ -288,3 +288,13 @@ func TestEnvFollowsTheWorkspace(t *testing.T) {
 		t.Errorf("Env did not change with the workspace:\n%s\n%s\n%s", without, with, replaced)
 	}
 }
+
+// TestGoCommandStopsItsWholeTree: a cancelled build killed the go command
+// alone, and a compiler it started could live on and keep its output open.
+func TestGoCommandStopsItsWholeTree(t *testing.T) {
+	t.Parallel()
+	cmd := goCommand(context.Background(), t.TempDir(), "version")
+	if cmd.Cancel == nil || cmd.WaitDelay == 0 {
+		t.Errorf("Cancel set %v, WaitDelay %v; want the group killed and a bounded wait", cmd.Cancel != nil, cmd.WaitDelay)
+	}
+}

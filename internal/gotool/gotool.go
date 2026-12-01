@@ -138,6 +138,10 @@ func goCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PWD="+dir)
+	// Cancelling kills the compilers and tools the go command started too,
+	// and a descendant that keeps the output open is not waited for long.
+	newGroup(cmd)
+	cmd.WaitDelay = time.Second
 	return cmd
 }
 
