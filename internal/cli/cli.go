@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -33,8 +34,19 @@ const (
 	ExitThreshold = 3
 )
 
-// Version is the gomagi version, set at build time.
+// Version is the gomagi version, set at build time. Left at "devel", the
+// version the go command recorded is printed instead, such as v0.1.0 for
+// go install github.com/nao1215/gomagi/cmd/gomagi@v0.1.0.
 var Version = "devel"
+
+// version returns set, or the main module version in info when set was not
+// given at build time and the go command recorded one.
+func version(set string, info *debug.BuildInfo, ok bool) string {
+	if set != "devel" || !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return set
+	}
+	return info.Main.Version
+}
 
 const usage = `Usage: gomagi run [flags] [packages]
        gomagi --version
@@ -77,7 +89,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	case "run":
 		return run(ctx, args[1:], stdout, stderr)
 	case "version", "--version":
-		return exitAfter(printTo(stdout, "gomagi "+Version+"\n"), ExitOK)
+		info, ok := debug.ReadBuildInfo()
+		return exitAfter(printTo(stdout, "gomagi "+version(Version, info, ok)+"\n"), ExitOK)
 	case "help", "--help", "-h":
 		return exitAfter(printTo(stdout, usage), ExitOK)
 	}

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -201,6 +202,32 @@ func TestJudge(t *testing.T) {
 			f := &runFlags{minScore: c.minScore}
 			if code := f.judge(&stderr, c.totals); code != c.code || !strings.Contains(stderr.String(), c.stderr) {
 				t.Errorf("judge = %d, %q; want %d with %q", code, stderr.String(), c.code, c.stderr)
+			}
+		})
+	}
+}
+
+func TestVersionFallsBackToTheVersionTheGoCommandRecorded(t *testing.T) {
+	t.Parallel()
+	built := func(v string) *debug.BuildInfo { return &debug.BuildInfo{Main: debug.Module{Version: v}} }
+	tests := []struct {
+		name string
+		set  string
+		info *debug.BuildInfo
+		ok   bool
+		want string
+	}{
+		{name: "set by ldflags", set: "v0.2.0", info: built("v0.1.0"), ok: true, want: "v0.2.0"},
+		{name: "go install with a version", set: "devel", info: built("v0.1.0"), ok: true, want: "v0.1.0"},
+		{name: "built in the repository", set: "devel", info: built("(devel)"), ok: true, want: "devel"},
+		{name: "no build info", set: "devel", info: nil, ok: false, want: "devel"},
+		{name: "empty version", set: "devel", info: built(""), ok: true, want: "devel"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := version(tt.set, tt.info, tt.ok); got != tt.want {
+				t.Errorf("version(%q, %v, %v) = %q, want %q", tt.set, tt.info, tt.ok, got, tt.want)
 			}
 		})
 	}
