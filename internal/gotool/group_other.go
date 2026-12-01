@@ -1,12 +1,22 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package gotool
 
 import "os/exec"
 
-// ownGroup leaves cmd as it is where process groups do not exist;
-// cancellation kills the test process only.
-func ownGroup(*exec.Cmd) {}
+// group is the test process alone where neither process groups nor job
+// objects exist.
+type group struct{ cmd *exec.Cmd }
 
-// killGroup has nothing to kill beyond the process itself.
-func killGroup(*exec.Cmd) error { return nil }
+func newGroup(cmd *exec.Cmd) *group { return &group{cmd: cmd} }
+
+func (*group) started() error { return nil }
+
+func (g *group) kill() error {
+	if g.cmd.Process == nil {
+		return nil
+	}
+	return g.cmd.Process.Kill()
+}
+
+func (*group) close() {}

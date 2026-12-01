@@ -11,6 +11,7 @@ excludeFiles:
   - '^.*_test\.go$'
 vendors:
   xtools: { in: [golang.org/x/tools, "golang.org/x/tools/**"] }
+  xsys: { in: [golang.org/x/sys, "golang.org/x/sys/**"] }
 components:
   main: { in: cmd/gomagi }
   cli: { in: internal/cli }
@@ -41,6 +42,9 @@ deps:
     canUse: [xtools]
   schemata:
     mayDependOn: [mutant]
+  gotool:
+    # Job objects keep a test's children from outliving it on Windows.
+    canUse: [xsys]
   haraiMain:
     mayDependOn: [harai]
   docgenMain:

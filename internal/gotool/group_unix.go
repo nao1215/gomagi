@@ -8,24 +8,35 @@ import (
 	"syscall"
 )
 
-// ownGroup starts cmd in a process group of its own and makes cancellation
-// kill the whole group, so a child process a test starts cannot outlive it.
-func ownGroup(cmd *exec.Cmd) {
+// group holds the processes of one run: the test binary and the children it
+// starts, in a process group of their own.
+type group struct{ cmd *exec.Cmd }
+
+// newGroup makes cmd start a process group of its own and makes
+// cancellation kill the whole group, so a child process a test starts
+// cannot outlive it. It is called before cmd starts.
+func newGroup(cmd *exec.Cmd) *group {
+	g := &group{cmd: cmd}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error {
-		return killGroup(cmd)
-	}
+	cmd.Cancel = g.kill
+	return g
 }
 
-// killGroup kills every process left in cmd's group. A group that has
-// already ended is not an error.
-func killGroup(cmd *exec.Cmd) error {
-	if cmd.Process == nil {
+// started has nothing to do once the process runs: the group came with it.
+func (*group) started() error { return nil }
+
+// kill kills every process left in the group. A group that has already
+// ended is not an error.
+func (g *group) kill() error {
+	if g.cmd.Process == nil {
 		return nil
 	}
-	err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	err := syscall.Kill(-g.cmd.Process.Pid, syscall.SIGKILL)
 	if err == nil || errors.Is(err, syscall.ESRCH) {
 		return nil
 	}
 	return err
 }
+
+// close releases nothing: a process group needs no handle.
+func (*group) close() {}

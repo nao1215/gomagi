@@ -287,7 +287,8 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	}
 	defer removeTemp()
 	cmd.WaitDelay = time.Second
-	ownGroup(cmd)
+	g := newGroup(cmd)
+	defer g.close()
 	out := &limitedBuffer{limit: maxOutput}
 	cmd.Stdout = out
 	cmd.Stderr = out
@@ -295,32 +296,20 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
-	var exceeded atomic.Bool
-	var killErr error
-	watchCtx, stopWatch := context.WithCancel(ctx)
-	watched := make(chan struct{})
-	go func() {
-		defer close(watched)
-		watchMemory(watchCtx, cmd.Process.Pid, r.Memory, func() {
-			exceeded.Store(true)
-			if err := killGroup(cmd); err != nil {
-				killErr = err
-			}
-		})
-	}()
-	err = cmd.Wait()
-	stopWatch()
-	<-watched
+	if err := g.started(); err != nil {
+		return Result{}, errors.Join(err, g.kill(), cmd.Wait())
+	}
+	err, exceeded, killErr := waitWatched(ctx, g, r.Memory)
 	// A test may leave a child process behind, and a mutant may keep one
 	// from ever ending; none may outlive the run.
-	if err := stopLeftovers(cmd, tmp); err != nil {
+	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
 	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: ")}
 	if killErr != nil {
 		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
 	}
-	if exceeded.Load() {
+	if exceeded {
 		res.OutOfMemory = true
 		return res, nil
 	}
@@ -364,16 +353,36 @@ func inherited() []string {
 	return env
 }
 
-// stopLeftovers kills what cmd left running: its process group, and, by
-// their temporary directory tmp, children that moved to a group of their own.
-func stopLeftovers(cmd *exec.Cmd, tmp string) error {
-	if err := killGroup(cmd); err != nil {
+// waitWatched waits for the group's process while watching its memory. It
+// returns what the wait returned, whether the process went past limit and
+// was killed for it, and the error of that kill.
+func waitWatched(ctx context.Context, g *group, limit uint64) (waitErr error, exceeded bool, killErr error) {
+	var over atomic.Bool
+	watchCtx, stopWatch := context.WithCancel(ctx)
+	watched := make(chan struct{})
+	go func() {
+		defer close(watched)
+		watchMemory(watchCtx, g.cmd.Process.Pid, limit, func() {
+			over.Store(true)
+			killErr = g.kill()
+		})
+	}()
+	waitErr = g.cmd.Wait()
+	stopWatch()
+	<-watched
+	return waitErr, over.Load(), killErr
+}
+
+// stopLeftovers kills what a run left running: its group, and, by their
+// temporary directory tmp, children that moved to a group of their own.
+func stopLeftovers(g *group, tmp string) error {
+	if err := g.kill(); err != nil {
 		return err
 	}
 	if tmp == "" {
 		return nil
 	}
-	return killStrays("TMPDIR="+tmp, cmd.Process.Pid)
+	return killStrays("TMPDIR="+tmp, g.cmd.Process.Pid)
 }
 
 // privateTemp makes a new directory under root the temporary directory of
