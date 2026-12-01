@@ -318,6 +318,10 @@ type unit struct {
 	// do not collide and each colliding test passes alone. Mutants run
 	// without them side by side, and settle runs them afterwards.
 	apart []int
+	// together records, by the joined names of a selection of tests,
+	// whether they pass in one process without a mutant.
+	togetherMu sync.Mutex
+	together   map[string]bool
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
@@ -1328,22 +1332,90 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 		if len(g) == 0 {
 			continue
 		}
-		selected, budget := u.names(g)
-		release := u.hold(g)
-		run, err := r.mutantRun(ctx, u, gotool.Run{
-			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-			// --matrix runs every covering test, to see which kill.
-			Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
-		})
-		release()
-		if err != nil {
+		decided, err := r.covering(ctx, u, &res, g, bin, env)
+		if err != nil || decided {
 			return res, false, false, err
-		}
-		if outcome(&res, run) {
-			return res, false, false, nil
 		}
 	}
 	return res, !r.opts.SkipSuite, ran < len(groups), nil
+}
+
+// covering runs the tests g against bin and reports whether that decided
+// the mutant. Tests that each pass alone can still fail together without a
+// mutant, when one leaves state another rejects and the test that would
+// repair it is not selected. A kill by such a selection would be the
+// selection's, so g then runs one test at a time.
+func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bin string, env []string) (bool, error) {
+	selected, budget := u.names(g)
+	release := u.hold(g)
+	run, err := r.mutantRun(ctx, u, gotool.Run{
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		// --matrix runs every covering test, to see which kill.
+		Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
+	})
+	release()
+	if err != nil {
+		return false, err
+	}
+	before := *res
+	if !outcome(res, run) {
+		return false, nil
+	}
+	if res.Status != Killed || len(g) == 1 {
+		return true, nil
+	}
+	if ok, err := r.passTogether(ctx, u, g); err != nil || ok {
+		return true, err
+	}
+	*res = before
+	var killedBy []string
+	for _, i := range g {
+		decided, err := r.covering(ctx, u, res, []int{i}, bin, env)
+		if err != nil {
+			return false, err
+		}
+		if !decided {
+			continue
+		}
+		if !r.opts.Matrix || res.Status != Killed {
+			return true, nil
+		}
+		killedBy = append(killedBy, res.KilledBy...)
+	}
+	if len(killedBy) > 0 {
+		res.KilledBy = killedBy
+		return true, nil
+	}
+	return false, nil
+}
+
+// passTogether reports whether the tests g pass in one process without a
+// mutant, running them once per package and selection.
+func (r *runner) passTogether(ctx context.Context, u *unit, g []int) (bool, error) {
+	names, took := u.names(g)
+	key := strings.Join(names, "\n")
+	u.togetherMu.Lock()
+	ok, known := u.together[key]
+	u.togetherMu.Unlock()
+	if known {
+		return ok, nil
+	}
+	release := u.hold(g)
+	run, err := r.execute(ctx, u, gotool.Run{
+		Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: u.limit(u.bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Args: gotool.Selection{Only: names}.Args(),
+	})
+	release()
+	if err != nil {
+		return false, err
+	}
+	u.togetherMu.Lock()
+	defer u.togetherMu.Unlock()
+	if u.together == nil {
+		u.together = map[string]bool{}
+	}
+	u.together[key] = run.Passed
+	return run.Passed, nil
 }
 
 // confirm runs the whole suite against bin for a mutant the covering tests

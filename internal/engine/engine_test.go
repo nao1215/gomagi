@@ -180,6 +180,20 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 
 // runFixture runs gomagi on the fixture module testdata/name with o and two
 // workers, and returns its one package.
+// TestRunDoesNotTakeAFailingSelectionForAKill: TestA and TestC, the tests
+// that cover Same, fail together without a mutant though each passes alone
+// and the whole suite passes. --matrix runs them in one process, which
+// killed the equivalent mutant of Same.
+func TestRunDoesNotTakeAFailingSelectionForAKill(t *testing.T) {
+	t.Parallel()
+	for _, o := range []Options{{}, {Matrix: true}} {
+		got := runFixture(t, "subsetfail", o).Mutants
+		if len(got) != 1 || got[0].Status != Lived {
+			t.Errorf("matrix %v: got %+v, want the mutant of Same to live", o.Matrix, got)
+		}
+	}
+}
+
 func runFixture(t *testing.T, name string, o Options) Package {
 	t.Helper()
 	dir := copyFixture(t, name)
