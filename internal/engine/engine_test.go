@@ -992,16 +992,20 @@ func TestExecuteGivesARunStoppedAsEndlessASecondChance(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
+	// Each script logs the run count it got, then ends as the case says.
+	const logged = `echo $GOMAGI_HIT_LIMIT >> limits; `
 	cases := []struct {
 		name     string
 		script   string
 		passed   bool
 		endless  bool
-		retried  int64
 		finished int64
 	}{
-		{"a run that ends under a higher limit stands", `[ "$GOMAGI_HIT_LIMIT" -gt 1000000 ] && exit 0; exit 97`, true, false, 1, 1},
-		{"a run that loops under the higher limit too is endless", `echo $GOMAGI_HIT_LIMIT >> limits; exit 97`, false, true, 1, 0},
+		{"a run that ends under a higher limit stands", logged + `[ "$GOMAGI_HIT_LIMIT" -gt 1000000 ] && exit 0; exit 97`, true, false, 1},
+		{"a run that loops under the higher limit too is endless", logged + `exit 97`, false, true, 0},
+		// calc's Countdown with n++ appends as it loops and can reach the
+		// memory limit before the higher count; it is still endless.
+		{"a run a guard stops on the second chance stays endless", logged + `[ "$GOMAGI_HIT_LIMIT" -gt 1000000 ] && exit 98; exit 97`, false, true, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1016,17 +1020,15 @@ func TestExecuteGivesARunStoppedAsEndlessASecondChance(t *testing.T) {
 			if res.Passed != c.passed || (res.ExitCode == schemata.ExitEndless) != c.endless {
 				t.Errorf("passed %t, exit %d; want passed %t, endless %t", res.Passed, res.ExitCode, c.passed, c.endless)
 			}
-			if r.endless.Load() != c.retried || r.endlessFinished.Load() != c.finished {
-				t.Errorf("counted %d second chances, %d finished; want %d and %d", r.endless.Load(), r.endlessFinished.Load(), c.retried, c.finished)
+			if r.endless.Load() != 1 || r.endlessFinished.Load() != c.finished {
+				t.Errorf("counted %d second chances, %d finished; want 1 and %d", r.endless.Load(), r.endlessFinished.Load(), c.finished)
 			}
-			if c.endless {
-				b, err := os.ReadFile(filepath.Join(dir, "limits")) // #nosec G304 -- the file is in this test's temporary directory.
-				if err != nil {
-					t.Fatal(err)
-				}
-				if got := strings.Fields(string(b)); !reflect.DeepEqual(got, []string{"1000000", "10000000"}) {
-					t.Errorf("limits %v, want 1000000 then 10000000", got)
-				}
+			b, err := os.ReadFile(filepath.Join(dir, "limits")) // #nosec G304 -- the file is in this test's temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Fields(string(b)); !reflect.DeepEqual(got, []string{"1000000", "10000000"}) {
+				t.Errorf("limits %v, want 1000000 then 10000000", got)
 			}
 		})
 	}

@@ -2074,11 +2074,22 @@ func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
 	res, err := u.execute(ctx, run, parts, mutant)
 	if err == nil && res.ExitCode == schemata.ExitEndless {
-		run.Env = raiseHitLimit(run.Env, endlessRetryFactor)
+		// The second run's outcome stands only when the run ends on its own;
+		// one that a guard or the clock stops is the endless loop it looked
+		// like, whichever guard trips first, as one that allocates as it loops
+		// may reach the memory limit before the higher count.
 		r.endless.Add(1)
-		if res, err = u.execute(ctx, run, parts, mutant); err == nil && res.ExitCode != schemata.ExitEndless {
-			r.endlessFinished.Add(1)
+		higher := run
+		higher.Env = raiseHitLimit(run.Env, endlessRetryFactor)
+		again, againErr := u.execute(ctx, higher, parts, mutant)
+		if againErr != nil {
+			return again, againErr
 		}
+		if !stopped(again) {
+			r.endlessFinished.Add(1)
+			return again, nil
+		}
+		return res, nil
 	}
 	if err != nil || !res.TimedOut {
 		return res, err
