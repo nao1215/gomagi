@@ -162,6 +162,23 @@ func TestFindKeepsAContinueOnlyWhereABreakCompiles(t *testing.T) {
 	}
 }
 
+// TestFindLeavesARecoverInTheRightOperandAlone: the right operand of && and
+// || moves into a function literal, where recover no longer stops a panic
+// because the deferred function does not call it directly.
+func TestFindLeavesARecoverInTheRightOperandAlone(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(ok bool) {\n\tdefer func() {\n\t\tif ok && recover() != nil {\n\t\t}\n\t\tif recover() != nil || ok {\n\t\t}\n\t}()\n}\n"
+	var got []string
+	for _, s := range find(t, src) {
+		if s.Shape == ShapeLogical {
+			got = append(got, fmt.Sprintf("%d %s", s.Line, s.Op))
+		}
+	}
+	if want := []string{"7 ||"}; !slices.Equal(got, want) {
+		t.Errorf("logical sites %v, want %v", got, want)
+	}
+}
+
 func TestAnchor(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(v int) int {\n\tswitch {\n\tcase v < 0:\n\t\treturn 1\n\t}\n\tfor i := 0; i < v; i++ {\n\t}\n\treturn 0\n}\n"

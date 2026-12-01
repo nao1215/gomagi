@@ -286,6 +286,26 @@ func (f *finder) mapElement(x ast.Expr) bool {
 	return isMap
 }
 
+// callsRecover reports whether e calls the builtin recover outside a
+// function literal of its own.
+func (f *finder) callsRecover(e ast.Expr) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			return false
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
+				if b, ok := f.info.Uses[id].(*types.Builtin); ok && b.Name() == "recover" {
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
 func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	// A union of a type constraint, such as int | float64, is no operation.
 	if f.info.Types[n].IsType() {
@@ -308,6 +328,11 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	case token.EQL, token.NEQ:
 		return f.boolean(n, stack, ShapeEquality, Mutant{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}), true
 	case token.LAND, token.LOR:
+		if f.callsRecover(n.Y) {
+			// The right operand runs inside a function literal once
+			// rewritten, where recover returns nil.
+			return Site{}, false
+		}
 		return f.boolean(n, stack, ShapeLogical, Mutant{Kind: InvertLogical, From: n.Op, To: logicalSwap[n.Op]}), true
 	case token.AND, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR:
 		if !integer(f.info.TypeOf(n.X)) {
