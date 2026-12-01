@@ -80,6 +80,8 @@ func place(m Mutant) string {
 	return fmt.Sprintf("%d:%d %s", m.Line, m.Column, m.Kind)
 }
 
+// TestRunTriesTheFastestCoveringTestFirst also runs without an observer,
+// which discards the progress.
 func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "order")
@@ -619,14 +621,6 @@ func TestMismatchErrorNamesEachMutant(t *testing.T) {
 	want := "1 of 5 verified mutants disagree with a separate build:\n  /m/p.go:7 < -> <=: shared LIVED, rebuilt KILLED"
 	if e.Error() != want {
 		t.Errorf("got %q, want %q", e.Error(), want)
-	}
-}
-
-func TestRunWithoutAnObserverDiscardsProgress(t *testing.T) {
-	t.Parallel()
-	dir := copyFixture(t, "order")
-	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30}); err != nil {
-		t.Fatal(err)
 	}
 }
 
