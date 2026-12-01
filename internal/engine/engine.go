@@ -1049,6 +1049,12 @@ const unsureRepeats = 2
 // that way stands. A test that failed and then passed is flaky from then on,
 // as gorilla/websocket's proxy tests are, which fail one run in thirty
 // without a mutant and would otherwise kill mutants they cannot detect.
+//
+// A repeat runs only the tests that failed, each of which passed alone
+// without a mutant, so most repeats cost one test rather than the tests
+// before it. A test can fail only after others, when the mutant changed
+// what they left behind; when the failing tests pass alone, the first run's
+// tests run again instead, and so does every later repeat.
 func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, error) {
 	first, err := r.execute(ctx, u, run, parts, j.m.ID)
 	if err != nil || !failedByTests(first) {
@@ -1058,9 +1064,15 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts i
 	if u.onlyUnsure(first, j.site) {
 		repeats = unsureRepeats
 	}
+	alone := run
+	alone.Args = gotool.Selection{Only: first.Failed}.Args()
 	res := first
 	for range repeats {
-		if res, err = r.execute(ctx, u, run, parts, j.m.ID); err != nil || !failedByTests(res) {
+		if res, err = r.execute(ctx, u, alone, parts, j.m.ID); err == nil && !failedByTests(res) && !slices.Equal(alone.Args, run.Args) {
+			alone = run
+			res, err = r.execute(ctx, u, run, parts, j.m.ID)
+		}
+		if err != nil || !failedByTests(res) {
 			break
 		}
 	}
