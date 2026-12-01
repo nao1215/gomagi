@@ -46,7 +46,7 @@ func Runtime(pkgName string) []byte {
 		fmt.Fprintf(&b, "\nfunc %s[T, U _gomagiInteger](id int, x T, y U) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.mutant, h.original)
 	}
 	for _, h := range orderedHelpers {
-		fmt.Fprintf(&b, "\nfunc %s[T cmp.Ordered](b, n int, x, y T) bool {\n\tswitch {\n\tcase _gomagiOn(b):\n\t\treturn x %s y\n\tcase _gomagiOn(n):\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
+		fmt.Fprintf(&b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch {\n\tcase _gomagiOn(b):\n\t\treturn x %s y\n\tcase _gomagiOn(n):\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
 	}
 	for _, h := range assignHelpers {
 		params, set := "T "+h.constraint, "y"
@@ -67,22 +67,22 @@ func Runtime(pkgName string) []byte {
 // unlike the generated families.
 const runtimeCore = `
 import (
-	"cmp"
-	"os"
-	"runtime/metrics"
-	"strconv"
-	"sync/atomic"
+	_gomagiCmp "cmp"
+	_gomagiOS "os"
+	_gomagiMetrics "runtime/metrics"
+	_gomagiStrconv "strconv"
+	_gomagiAtomic "sync/atomic"
 )
 
 var (
 	_gomagiActive = int(_gomagiEnv(%[1]q))
 	_gomagiLimit  = _gomagiEnv(%[2]q)
 	_gomagiMemory = _gomagiEnv(%[3]q)
-	_gomagiHits   atomic.Int64
+	_gomagiHits   _gomagiAtomic.Int64
 )
 
 func _gomagiEnv(name string) int64 {
-	n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
+	n, err := _gomagiStrconv.ParseInt(_gomagiOS.Getenv(name), 10, 64)
 	if err != nil {
 		return 0
 	}
@@ -96,10 +96,10 @@ func _gomagiOn(id int) bool {
 	}
 	n := _gomagiHits.Add(1)
 	if _gomagiLimit > 0 && n > _gomagiLimit {
-		_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+strconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
+		_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
 	}
 	if _gomagiMemory > 0 && n%%%[5]d == 0 && _gomagiHeld() > _gomagiMemory {
-		_gomagiStop(%[6]d, "gomagi: the mutant holds more than "+strconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
+		_gomagiStop(%[6]d, "gomagi: the mutant holds more than "+_gomagiStrconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
 	}
 	return true
 }
@@ -107,17 +107,17 @@ func _gomagiOn(id int) bool {
 // _gomagiHeld returns the memory the Go runtime holds and has not returned
 // to the operating system.
 func _gomagiHeld() int64 {
-	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
-	metrics.Read(s)
-	if s[0].Value.Kind() != metrics.KindUint64 || s[1].Value.Kind() != metrics.KindUint64 {
+	s := []_gomagiMetrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	_gomagiMetrics.Read(s)
+	if s[0].Value.Kind() != _gomagiMetrics.KindUint64 || s[1].Value.Kind() != _gomagiMetrics.KindUint64 {
 		return 0
 	}
 	return int64(s[0].Value.Uint64() - s[1].Value.Uint64())
 }
 
 func _gomagiStop(code int, msg string) {
-	_, _ = os.Stderr.WriteString(msg)
-	os.Exit(code)
+	_, _ = _gomagiOS.Stderr.WriteString(msg)
+	_gomagiOS.Exit(code)
 }
 
 type _gomagiInteger interface {
