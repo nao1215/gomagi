@@ -51,11 +51,11 @@ func TestGomagiFlags(t *testing.T) {
 
 func TestFlagsReadTheHelp(t *testing.T) {
 	t.Parallel()
-	flags, err := Flags()
+	flags, err := flags()
 	if err != nil {
 		t.Fatal(err)
 	}
-	byName := map[string]Flag{}
+	byName := map[string]flag{}
 	for _, f := range flags {
 		byName[f.Name] = f
 	}
@@ -115,7 +115,7 @@ func TestOutputOfAFailingRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Output(root, "testdata/mixed"); err == nil {
+	if _, err := output(root, "testdata/mixed"); err == nil {
 		t.Error("Output of a module whose tests fail succeeded")
 	}
 }

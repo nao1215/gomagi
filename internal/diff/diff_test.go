@@ -36,7 +36,7 @@ deleted file mode 100644
 func TestParse(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/repo")
-	got, err := Parse([]byte(unified), root)
+	got, err := parse([]byte(unified), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestParse(t *testing.T) {
 
 func TestParseRejectsAMalformedHunk(t *testing.T) {
 	t.Parallel()
-	if _, err := Parse([]byte("+++ b/a.go\n@@ -1 +x @@\n"), "/repo"); err == nil {
+	if _, err := parse([]byte("+++ b/a.go\n@@ -1 +x @@\n"), "/repo"); err == nil {
 		t.Error("Parse accepted a hunk without a line number")
 	}
 }
@@ -70,7 +70,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("+++ b/q.go\n@@ -1 +1,0 @@\n@@ x\n"))
 	f.Fuzz(func(t *testing.T, out []byte) {
 		root := filepath.FromSlash("/r")
-		lines, err := Parse(out, root)
+		lines, err := parse(out, root)
 		if err != nil {
 			return
 		}

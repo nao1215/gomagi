@@ -17,11 +17,11 @@ var sharedTestFiles = map[string]bool{
 	"benchmark_test.go": true,
 }
 
-// TestFiles reports test files under root named after no source file: name
+// testFiles reports test files under root named after no source file: name
 // x_test.go tests x.go. A test of behavior that spans files goes in a
 // *_integration_test.go file, and examples, fuzz targets and benchmarks in
 // their shared files.
-func TestFiles(root string) ([]Finding, error) {
+func testFiles(root string) ([]Finding, error) {
 	var out []Finding
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {

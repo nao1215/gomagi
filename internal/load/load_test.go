@@ -24,8 +24,8 @@ func TestPackages(t *testing.T) {
 		t.Fatalf("got %d packages, want 1", len(pkgs))
 	}
 	p := pkgs[0]
-	if p.ImportPath != "example.com/calc" || p.ModulePath != "example.com/calc" || p.Name != "calc" {
-		t.Errorf("package = %q in module %q named %q", p.ImportPath, p.ModulePath, p.Name)
+	if p.ImportPath != "example.com/calc" || p.ModulePath != "example.com/calc" {
+		t.Errorf("package = %q in module %q", p.ImportPath, p.ModulePath)
 	}
 	if p.Dir != dir || p.ModuleDir != dir {
 		t.Errorf("dir = %q, module dir = %q, want %q", p.Dir, p.ModuleDir, dir)

@@ -103,7 +103,7 @@ func normalize(e Executed) Executed {
 			continue
 		}
 		sorted := slices.Clone(blocks)
-		slices.SortFunc(sorted, func(a, b Block) int {
+		slices.SortFunc(sorted, func(a, b span) int {
 			return cmp.Or(a.Start.compare(b.Start), a.End.compare(b.End), cmp.Compare(a.Count, b.Count))
 		})
 		out[file] = sorted

@@ -5,9 +5,9 @@ import "errors"
 // Lint runs every check on the module at root and returns the findings in
 // file and line order.
 func Lint(root string) ([]Finding, error) {
-	dead, deadErr := DeadCode(root)
-	dup, dupErr := Duplicates(root, DefaultDuplicate)
-	tests, testErr := TestFiles(root)
+	dead, deadErr := deadCode(root)
+	dup, dupErr := findDuplicates(root, defaultDuplicate)
+	tests, testErr := testFiles(root)
 	if err := errors.Join(deadErr, dupErr, testErr); err != nil {
 		return nil, err
 	}

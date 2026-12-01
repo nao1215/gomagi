@@ -14,7 +14,7 @@ import (
 )
 
 // Executed holds the executed blocks of each file, by absolute path.
-type Executed map[string][]Block
+type Executed map[string][]span
 
 // Pos is a 1-based line and byte column.
 type Pos struct {
@@ -26,8 +26,8 @@ func (p Pos) compare(q Pos) int {
 	return cmp.Or(cmp.Compare(p.Line, q.Line), cmp.Compare(p.Column, q.Column))
 }
 
-// Block is a counted source range, from Start to End inclusive.
-type Block struct {
+// span is a counted source range, from Start to End inclusive.
+type span struct {
 	Start Pos
 	End   Pos
 	// Count is how many times the block ran; profiles written in set mode
@@ -35,7 +35,7 @@ type Block struct {
 	Count int64
 }
 
-func (b Block) contains(p Pos) bool {
+func (b span) contains(p Pos) bool {
 	return b.Start.compare(p) <= 0 && p.compare(b.End) <= 0
 }
 
@@ -70,7 +70,7 @@ func (e Executed) Runs(file string, p, anchor Pos) int64 {
 // of a loop body runs once per iteration, whether the compiler starts it at
 // the opening brace or at the first statement.
 func (e Executed) FirstIn(file string, from, to Pos) int64 {
-	var first *Block
+	var first *span
 	for i := range e[file] {
 		b := &e[file][i]
 		if from.compare(b.Start) <= 0 && b.Start.compare(to) <= 0 && (first == nil || b.Start.compare(first.Start) < 0) {
@@ -118,28 +118,28 @@ func Parse(profile []byte, importPath, dir string) (Executed, error) {
 }
 
 // parseBlock reads "startLine.startCol,endLine.endCol statements count".
-func parseBlock(block string) (Block, int64, error) {
+func parseBlock(block string) (span, int64, error) {
 	fields := strings.Fields(block)
 	if len(fields) != 3 {
-		return Block{}, 0, fmt.Errorf("coverage profile: malformed block %q", block)
+		return span{}, 0, fmt.Errorf("coverage profile: malformed block %q", block)
 	}
 	from, to, ok := strings.Cut(fields[0], ",")
 	if !ok {
-		return Block{}, 0, fmt.Errorf("coverage profile: malformed range %q", fields[0])
+		return span{}, 0, fmt.Errorf("coverage profile: malformed range %q", fields[0])
 	}
 	start, err := parsePos(from)
 	if err != nil {
-		return Block{}, 0, err
+		return span{}, 0, err
 	}
 	end, err := parsePos(to)
 	if err != nil {
-		return Block{}, 0, err
+		return span{}, 0, err
 	}
 	count, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil {
-		return Block{}, 0, fmt.Errorf("coverage profile: malformed count %q", fields[2])
+		return span{}, 0, fmt.Errorf("coverage profile: malformed count %q", fields[2])
 	}
-	return Block{Start: start, End: end}, count, nil
+	return span{Start: start, End: end}, count, nil
 }
 
 func parsePos(s string) (Pos, error) {

@@ -14,10 +14,10 @@ import (
 )
 
 // Lines holds the changed line ranges of each file, by absolute path.
-type Lines map[string][]Range
+type Lines map[string][]lineRange
 
-// Range is an inclusive range of added or changed lines in the new file.
-type Range struct {
+// lineRange is an inclusive range of added or changed lines in the new file.
+type lineRange struct {
 	Start int
 	End   int
 }
@@ -53,7 +53,7 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Parse(out, root)
+	return parse(out, root)
 }
 
 // spelledLike returns the repository top as dir spells it. git names the
@@ -97,9 +97,9 @@ func newPath(name string) (string, bool) {
 	return strings.CutPrefix(name, "b/")
 }
 
-// Parse reads a unified diff with zero context lines. Paths in the diff are
+// parse reads a unified diff with zero context lines. Paths in the diff are
 // relative to root.
-func Parse(out []byte, root string) (Lines, error) {
+func parse(out []byte, root string) (Lines, error) {
 	lines := Lines{}
 	var file string
 	sc := bufio.NewScanner(bytes.NewReader(out))
@@ -130,23 +130,23 @@ func Parse(out []byte, root string) (Lines, error) {
 
 // hunk reads the new-file range of "@@ -a,b +c,d @@": lines c to c+d-1,
 // where a missing d means 1 and d = 0 means a pure deletion.
-func hunk(header string) (Range, error) {
+func hunk(header string) (lineRange, error) {
 	fields := strings.Fields(header)
 	if len(fields) < 3 || !strings.HasPrefix(fields[2], "+") {
-		return Range{}, fmt.Errorf("read diff: malformed hunk %q", header)
+		return lineRange{}, fmt.Errorf("read diff: malformed hunk %q", header)
 	}
 	start, count, hasCount := strings.Cut(strings.TrimPrefix(fields[2], "+"), ",")
 	first, err := strconv.Atoi(start)
 	if err != nil {
-		return Range{}, fmt.Errorf("read diff: malformed hunk %q", header)
+		return lineRange{}, fmt.Errorf("read diff: malformed hunk %q", header)
 	}
 	n := 1
 	if hasCount {
 		if n, err = strconv.Atoi(count); err != nil {
-			return Range{}, fmt.Errorf("read diff: malformed hunk %q", header)
+			return lineRange{}, fmt.Errorf("read diff: malformed hunk %q", header)
 		}
 	}
-	return Range{Start: first, End: first + n - 1}, nil
+	return lineRange{Start: first, End: first + n - 1}, nil
 }
 
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {

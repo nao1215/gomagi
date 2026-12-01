@@ -12,8 +12,8 @@ import (
 	"strings"
 )
 
-// DuplicateOptions bounds what counts as a duplicate.
-type DuplicateOptions struct {
+// duplicateOptions bounds what counts as a duplicate.
+type duplicateOptions struct {
 	// Statements is how many consecutive statements a window holds.
 	Statements int
 	// Tokens is the fewest tokens a window must hold to be compared, so that
@@ -21,8 +21,8 @@ type DuplicateOptions struct {
 	Tokens int
 }
 
-// DefaultDuplicate is the bound make lint uses.
-var DefaultDuplicate = DuplicateOptions{Statements: 4, Tokens: 60}
+// defaultDuplicate is the bound make lint uses.
+var defaultDuplicate = duplicateOptions{Statements: 4, Tokens: 60}
 
 type window struct {
 	file      string
@@ -30,11 +30,11 @@ type window struct {
 	endLine   int
 }
 
-// Duplicates reports runs of consecutive statements in the non-test Go files
+// findDuplicates reports runs of consecutive statements in the non-test Go files
 // under root that appear again elsewhere once identifiers and literals are
 // replaced by placeholders. Each repeated run is reported once, at its later
 // copy, naming the earlier one.
-func Duplicates(root string, o DuplicateOptions) ([]Finding, error) {
+func findDuplicates(root string, o duplicateOptions) ([]Finding, error) {
 	files, err := sourceFiles(root)
 	if err != nil {
 		return nil, err
@@ -48,10 +48,10 @@ func Duplicates(root string, o DuplicateOptions) ([]Finding, error) {
 	return d.out, nil
 }
 
-// duplicates is the state of one Duplicates run: the first place each
+// duplicates is the state of one findDuplicates run: the first place each
 // normalized window was seen, and the last report per pair of files.
 type duplicates struct {
-	opts     DuplicateOptions
+	opts     duplicateOptions
 	seen     map[string]window
 	reported map[string]window
 	out      []Finding

@@ -40,7 +40,7 @@ type htmlReport struct {
 // read is listed without its text.
 func HTML(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration, read func(string) ([]byte, error)) error {
 	t := Count(pkgs)
-	r := htmlReport{Totals: t, Score: t.Score(), Coverage: t.Coverage(), Elapsed: elapsed.Round(time.Millisecond).String()}
+	r := htmlReport{Totals: t, Score: t.Score(), Coverage: t.coverage(), Elapsed: elapsed.Round(time.Millisecond).String()}
 	byFile := map[string][]engine.Mutant{}
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {

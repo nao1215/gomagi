@@ -20,8 +20,6 @@ import (
 type Package struct {
 	// ImportPath is the package path, for example github.com/nao1215/sqly/shell.
 	ImportPath string
-	// Name is the package clause name.
-	Name string
 	// Dir is the absolute directory of the package.
 	Dir string
 	// ModuleDir is the absolute root of the module that holds the package.
@@ -112,7 +110,6 @@ func convert(p *packages.Package, include func(string, int) bool) (Package, erro
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,
-		Name:       p.Name,
 		Dir:        filepath.Dir(p.GoFiles[0]),
 		ModuleDir:  moduleDir,
 		GoVersion:  goVersion,

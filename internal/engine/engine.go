@@ -508,7 +508,7 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 	u.bin = gotool.TestBinary(u.work, u.pkg.ImportPath)
 	overlayFile := filepath.Join(u.work, overlayName)
 	for range maxRewriteAttempts {
-		overlay, err := r.writeRewrite(u)
+		overlay, err := writeRewrite(u)
 		if err != nil {
 			return err
 		}
@@ -535,7 +535,7 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 	return errors.New("the rewritten package still does not compile after moving the failing sites")
 }
 
-func (r *runner) writeRewrite(u *unit) (gotool.Overlay, error) {
+func writeRewrite(u *unit) (gotool.Overlay, error) {
 	files := schemata.Rewrite(u.pkg.Sources, u.sites)
 	overlay := gotool.Overlay{}
 	if len(files) == 0 {
@@ -1150,7 +1150,6 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 // mismatch is a mutant whose outcome in the shared binary differs from its
 // outcome when it is compiled on its own.
 type mismatch struct {
-	ID       int
 	File     string
 	Line     int
 	Shared   Status
@@ -1252,7 +1251,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 			continue
 		}
 		e.mismatches = append(e.mismatches, mismatch{
-			ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
+			File: shared[i].File, Line: shared[i].Line,
 			Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
 			SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
 		})

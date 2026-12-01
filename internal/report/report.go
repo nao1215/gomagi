@@ -28,9 +28,9 @@ type Totals struct {
 	Total int `json:"-"`
 }
 
-// Executed counts the mutants gremlins reports as mutants_total: those that
+// executed counts the mutants gremlins reports as mutants_total: those that
 // compiled and ran to a verdict, plus those that did not compile.
-func (t Totals) Executed() int {
+func (t Totals) executed() int {
 	return t.Killed + t.Lived + t.NotViable
 }
 
@@ -44,8 +44,8 @@ func (t Totals) Score() float64 {
 	return 100 * float64(t.Killed) / float64(t.Killed+t.Lived)
 }
 
-// Coverage is the share of mutants some test executed, in percent.
-func (t Totals) Coverage() float64 {
+// coverage is the share of mutants some test executed, in percent.
+func (t Totals) coverage() float64 {
 	ran := t.Killed + t.Lived + t.TimedOut
 	if ran+t.NotCovered == 0 {
 		return 0
@@ -107,7 +107,7 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	}
 	_, err := fmt.Fprintf(w, "\nKilled: %s, Lived: %s, Not covered: %d\nTimed out: %s, Not viable: %d\nMutation score: %s\nMutant coverage: %.2f%%\nElapsed: %s\n",
 		when(t.Killed, green), when(t.Lived, boldRed), t.NotCovered, when(t.TimedOut, yellow), t.NotViable,
-		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.Coverage(), elapsed.Round(time.Millisecond))
+		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.coverage(), elapsed.Round(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
@@ -169,8 +169,8 @@ func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	// was mutated, as the gremlins layout readers expect.
 	r := jsonReport{
 		Files: []jsonFile{}, Packages: []jsonPackage{},
-		MutantsTotal: t.Executed(), Statistics: map[string]int{},
-		TestEfficacy: t.Score(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
+		MutantsTotal: t.executed(), Statistics: map[string]int{},
+		TestEfficacy: t.Score(), Coverage: t.coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
 	}
 	files := map[string]*jsonFile{}
 	for _, p := range pkgs {
