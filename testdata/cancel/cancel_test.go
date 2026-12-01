@@ -1,9 +1,6 @@
 package cancel
 
-import (
-	"testing"
-	"time"
-)
+import "testing"
 
 func TestStore(t *testing.T) {
 	Store(5)
@@ -15,10 +12,4 @@ func TestLoad(t *testing.T) {
 	if v := Load(); v != -1 && v != 1 && v != 5 {
 		t.Errorf("Load() = %d, want 5", v)
 	}
-}
-
-// TestSlow takes a second, so the whole suite is slow enough for mutants to
-// run it in groups.
-func TestSlow(t *testing.T) {
-	time.Sleep(time.Second)
 }

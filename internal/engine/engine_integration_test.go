@@ -14,7 +14,7 @@ import (
 
 // metamorphicFixtures hold every behavior the relations could disturb:
 // operators of each kind and an endless loop (calc), a kill only the whole
-// suite makes (state), whole-suite groups that split (grouped), a test that
+// suite makes (state), whole-suite kills next to survivors (grouped), a test that
 // needs another (dependent), a test that collides with copies of itself
 // (partcollide) and a colliding test another test needs (apartdep).
 var metamorphicFixtures = []string{"calc", "state", "grouped", "dependent", "partcollide", "apartdep"}
