@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -827,8 +828,7 @@ func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
 // TestMutantRunRepeatsAFailureOnlyUnsureTestsMade: a run that only flaky or
 // colliding tests failed runs again, and the failure counts only when it
 // repeats.
-func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
-	t.Parallel()
+func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
@@ -839,29 +839,35 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 		passed bool
 		runs   int
 	}{
-		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 2},
+		// A repeat that passes runs the first run's tests again before the
+		// failure is set aside: hence three runs.
+		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 3},
 		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
 		{"a failure of a test that is not flaky counts when it repeats once", "1 2 3", "TestSteady", false, 2},
 		// gorilla/websocket's proxy tests fail one run in thirty without a
 		// mutant; one such failure must not kill.
-		{"a test that fails once and then passes does not kill", "1", "TestSteady", true, 2},
-		{"a test set apart as colliding is as unsure as a flaky one", "1", "TestCollide", true, 2},
+		{"a test that fails once and then passes does not kill", "1", "TestSteady", true, 3},
+		{"a test set apart as colliding is as unsure as a flaky one", "1", "TestCollide", true, 3},
 		// A whole-suite run fails by a test that never reached the mutant's
 		// site; under load such a test may fail by chance, as gorilla/websocket's
 		// proxy tests did, so its kill must repeat.
-		{"a test that does not reach the site is unsure", "1", "TestElsewhere", true, 2},
+		{"a test that does not reach the site is unsure", "1", "TestElsewhere", true, 3},
 		{"a test that does not reach the site kills when it repeats", "1 2 3", "TestElsewhere", false, 3},
 	}
-	for _, c := range cases {
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = writeScript(t, `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
+for f in `+c.fails+`; do if [ "$f" = "$n" ]; then echo "--- FAIL: `+c.test+` (0.00s)"; echo FAIL; exit 1; fi; done
+echo PASS`)
+	}
+	t.Parallel()
+	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			script := `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
-for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test + ` (0.00s)"; echo FAIL; exit 1; fi; done
-echo PASS`
 			r := newRunner(Options{}, "", 1)
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
-			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, job{})
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bins[i], Dir: dir, Timeout: 10 * time.Second}, share, job{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -877,6 +883,72 @@ echo PASS`
 			}
 		})
 	}
+}
+
+func TestMutantRunRepeatsOnlyTheTestsThatFailed(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	// Each run appends its arguments to the file runs. TestOrder fails only
+	// after TestFirst, as a test does when the mutant changed what an earlier
+	// test left behind; TestAlways fails with the mutant whatever runs.
+	cases := []struct {
+		name   string
+		failer string
+		passed bool
+		runs   []string
+	}{
+		{"a test that fails again alone kills after one more run of it alone", "TestAlways", false, []string{
+			"-test.count=1 -test.failfast",
+			"-test.count=1 -test.run ^(TestAlways)$",
+		}},
+		{"a test that passes alone kills when the first run's tests fail again", "TestOrder", false, []string{
+			"-test.count=1 -test.failfast",
+			"-test.count=1 -test.run ^(TestOrder)$",
+			"-test.count=1 -test.failfast",
+		}},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = writeScript(t, `echo "$*" >> runs
+case "$*" in *-test.run*) [ `+strconv.Quote(c.failer)+` = TestAlways ] || { echo PASS; exit 0; } ;; esac
+echo "--- FAIL: `+c.failer+` (0.00s)"; echo FAIL; exit 1`)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			r := newRunner(Options{}, "", 1)
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, tests: []string{"TestFirst", "TestOrder", "TestAlways"}, covering: [][]int{{0, 1, 2}}}
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bins[i], Dir: dir, Args: gotool.Selection{FailFast: true}.Args(), Timeout: 10 * time.Second}, share, job{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "runs")) // #nosec G304 -- the file is in this test's temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := strings.Split(strings.TrimSpace(string(b)), "\n")
+			if res.Passed != c.passed || !slices.Equal(runs, c.runs) || !slices.Equal(res.Failed, []string{c.failer}) {
+				t.Errorf("passed %t, failed %v after runs %q; want passed %t, failed [%s] after %q", res.Passed, res.Failed, runs, c.passed, c.failer, c.runs)
+			}
+			if len(u.flaky) > 0 {
+				t.Errorf("flaky %v, want none", u.flaky)
+			}
+		})
+	}
+}
+
+// writeScript writes an executable shell script with body to a temporary
+// directory of t and returns its path.
+func writeScript(t *testing.T, body string) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "p.test")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+		t.Fatal(err)
+	}
+	return bin
 }
 
 func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see below.
