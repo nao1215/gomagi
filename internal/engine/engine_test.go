@@ -21,10 +21,7 @@ import (
 
 func TestRunOnFixture(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "calc")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -85,10 +82,7 @@ func place(m Mutant) string {
 
 func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "order")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -180,10 +174,7 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 // workers, and returns its one package.
 func runFixture(t *testing.T, name string, o Options) Package {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, name)
 	o.Dir, o.Patterns, o.Workers, o.MemoryLimit = dir, []string{"."}, 2, 1<<30
 	pkgs, err := Run(context.Background(), o)
 	if err != nil {
@@ -197,10 +188,7 @@ func runFixture(t *testing.T, name string, o Options) Package {
 
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "reexec")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -218,10 +206,7 @@ func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 
 func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "collide"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "collide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -248,10 +233,7 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 
 func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "partcollide"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "partcollide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -304,10 +286,7 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 		// than collideSkew, so the second copy may reach the test first.
 		t.Skip("process start-up on Windows varies by more than the skew")
 	}
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "skewcollide"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "skewcollide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -324,10 +303,7 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 
 func TestRunKillsInTheWholeSuiteWhatTheCoveringTestsMiss(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "grouped"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "grouped")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -357,10 +333,7 @@ func TestRunKillsInTheWholeSuiteWhatTheCoveringTestsMiss(t *testing.T) {
 
 func TestRunNamesTheTestBinaryAsGoTestDoes(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "binname"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "binname")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -372,10 +345,7 @@ func TestRunNamesTheTestBinaryAsGoTestDoes(t *testing.T) {
 
 func TestRunReportsMutantsWhereVerifyDisagrees(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "verifydiff"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "verifydiff")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1, Observer: &progress})
 	mismatch, ok := errors.AsType[*MismatchError](err)
@@ -486,10 +456,7 @@ func TestMarkColliding(t *testing.T) {
 
 func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "tmpfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "tmpfile")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -515,10 +482,7 @@ func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 
 func TestRunShardsSplitTheMutants(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "calc")
 	run := func(shard Shard) map[string]Status {
 		t.Helper()
 		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: shard})
@@ -635,10 +599,7 @@ func TestMismatchErrorNamesEachMutant(t *testing.T) {
 
 func TestRunWithoutAnObserverDiscardsProgress(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "order")
 	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
@@ -661,10 +622,7 @@ func TestRunOnFixtureShapes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", c.fixture))
-			if err != nil {
-				t.Fatal(err)
-			}
+			dir := copyFixture(t, c.fixture)
 			var progress notes
 			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: c.shard, Observer: &progress})
 			if err != nil {
@@ -1002,10 +960,7 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 // group that passed let both live though the suite kills each alone.
 func TestRunJudgesEachMutantAlone(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "cancel"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "cancel")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {

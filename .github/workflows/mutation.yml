@@ -44,7 +44,10 @@ jobs:
         run: '"$RUNNER_TEMP/gomagi" run --workers 4 --diff "$BASE_SHA" --output mutation.json ./...'
       - name: Mutate every package
         if: github.event_name != 'pull_request'
-        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --verify 20 --output mutation.json ./...'
+        # 86.67% when last measured (2026-12-01); the floor keeps a few points
+        # of room. Pull requests carry no floor: a change of a few lines holds
+        # a few mutants, and one survivor moves their score by tens of points.
+        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --verify 20 --min-score 80 --output mutation.json ./...'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

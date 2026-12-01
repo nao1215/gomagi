@@ -19,27 +19,15 @@ import (
 // (partcollide) and a colliding test another test needs (apartdep).
 var metamorphicFixtures = []string{"calc", "state", "grouped", "dependent", "partcollide", "apartdep"}
 
-// copyFixture copies the sources of testdata/fixture into a new directory:
-// partcollide holds a lock file in its directory, and a fixture runs
-// several times at once, here and in other tests.
+// copyFixture copies testdata/fixture into a new directory. A fixture runs
+// several times at once, and a test of it may hold a lock file in its
+// directory or a mutant of gomagi may make it write there: the repository's
+// copy, outside this package and its guard, must stay as it is.
 func copyFixture(t *testing.T, fixture string) string {
 	t.Helper()
 	dir := t.TempDir()
-	src := filepath.Join("..", "..", "testdata", fixture)
-	entries, err := os.ReadDir(src)
-	if err != nil {
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "testdata", fixture))); err != nil {
 		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if name := e.Name(); name == "go.mod" || filepath.Ext(name) == ".go" {
-			b, err := os.ReadFile(filepath.Join(src, name)) // #nosec G304 -- a fixture of this repository.
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil { // #nosec G703 -- a name read from the fixture directory.
-				t.Fatal(err)
-			}
-		}
 	}
 	return dir
 }
