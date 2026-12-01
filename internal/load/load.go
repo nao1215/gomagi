@@ -47,7 +47,7 @@ var errNoPackages = errors.New("no packages matched")
 func Packages(ctx context.Context, dir string, patterns []string, tags string, include func(file string, line int) bool) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
-			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
+			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedTypesSizes | packages.NeedModule,
 		Context: ctx,
 		Dir:     dir,
 	}
