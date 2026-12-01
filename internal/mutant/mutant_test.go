@@ -142,6 +142,7 @@ func TestFindKeepsAContinueOnlyWhereABreakCompiles(t *testing.T) {
 		// Only the switch's break becomes a continue; the loop's continue stays.
 		{"a break of a nested switch leaves the loop endless", "for {\n\t\tswitch {\n\t\tcase wait():\n\t\t\tbreak\n\t\t}\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}", 1},
 		{"a labeled break may leave the loop", "L:\n\tfor {\n\t\tfor wait() {\n\t\t\tbreak L\n\t\t}\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}\n\treturn 0", 1},
+		{"a labeled break of an inner loop leaves the outer loop endless", "for {\n\tW:\n\t\tfor wait() {\n\t\t\tbreak W\n\t\t}\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}", 0},
 		{"a range loop is never endless", "for range 3 {\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t}\n\treturn 1", 1},
 		{"an endless loop in a function literal with results", "g := func() int {\n\t\tfor {\n\t\t\tif wait() {\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\treturn 1\n\t\t}\n\t}\n\treturn g()", 0},
 	}
@@ -157,6 +158,36 @@ func TestFindKeepsAContinueOnlyWhereABreakCompiles(t *testing.T) {
 			}
 			if n != c.sites {
 				t.Errorf("%d branch sites, want %d\n%s", n, c.sites, src)
+			}
+		})
+	}
+}
+
+func TestFindMovesASiteWhoseTypeNameIsHidden(t *testing.T) {
+	t.Parallel()
+	// The constant a - b takes the type of the other operand, which the
+	// helper call spells out.
+	cases := []struct {
+		name     string
+		body     string
+		fallback bool
+	}{
+		{"a type named as declared", "for _, v := range xs {\n\t\tn += int(v + (a - b))\n\t}", false},
+		{"a variable hides the type", "for _, index := range xs {\n\t\tn += int(index + (a - b))\n\t}", true},
+		{"a variable hides a predeclared type", "var y uint8 = 4\n\tuint8 := 0\n\t_ = uint8\n\tn += int(y * (a - b))", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package p\ntype index int\nconst a, b = 3, 1\nfunc f(xs []index) (n int) {\n\t" + c.body + "\n\treturn n\n}"
+			var got []bool
+			for _, s := range find(t, src) {
+				if s.Shape == ShapeArithmetic && s.Op == token.SUB {
+					got = append(got, s.Fallback)
+				}
+			}
+			if len(got) != 1 || got[0] != c.fallback {
+				t.Errorf("the constant site falls back %v, want one that falls back %v\n%s", got, c.fallback, src)
 			}
 		})
 	}

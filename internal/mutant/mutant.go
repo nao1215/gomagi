@@ -377,7 +377,7 @@ func (f *finder) boolean(n *ast.BinaryExpr, stack []ast.Node, shape Shape, m Mut
 // sends the site to the one-at-a-time path when the file cannot name it.
 func (f *finder) nameResult(s *Site, n ast.Expr) {
 	t := f.info.TypeOf(n)
-	name, ok := f.typeName(t)
+	name, ok := f.typeName(t, n.Pos())
 	if !ok || untyped(t) {
 		s.Fallback = true
 		return
@@ -447,7 +447,13 @@ func endsFunction(stack []ast.Node) bool {
 		case *ast.RangeStmt:
 			return false
 		case *ast.ForStmt:
-			return n.Cond == nil && !breaks(n) && hasResults(stack[:i])
+			label := ""
+			if i > 0 {
+				if l, ok := stack[i-1].(*ast.LabeledStmt); ok && l.Stmt == n {
+					label = l.Label.Name
+				}
+			}
+			return n.Cond == nil && !breaks(n, label) && hasResults(stack[:i])
 		case *ast.FuncLit, *ast.FuncDecl:
 			return false
 		}
@@ -455,16 +461,18 @@ func endsFunction(stack []ast.Node) bool {
 	return false
 }
 
-// breaks reports whether a break leaves loop: an unlabeled break outside
-// any nested loop, switch or select, or any labeled break, which may name it.
-func breaks(loop *ast.ForStmt) bool {
+// breaks reports whether a break refers to loop, whose label is label or
+// empty: an unlabeled break outside any nested loop, switch or select, or a
+// break that names the label. A break that names an inner statement leaves
+// loop running, so loop still ends its function.
+func breaks(loop *ast.ForStmt, label string) bool {
 	found := false
 	var visit func(n ast.Node, nested bool)
 	visit = func(n ast.Node, nested bool) {
 		ast.Inspect(n, func(c ast.Node) bool {
 			switch c := c.(type) {
 			case *ast.BranchStmt:
-				if c.Tok == token.BREAK && (c.Label != nil || !nested) {
+				if c.Tok == token.BREAK && ((c.Label == nil && !nested) || (c.Label != nil && c.Label.Name == label)) {
 					found = true
 				}
 			case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
@@ -529,7 +537,7 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		s.Fallback = true
 		return
 	}
-	name, ok := f.typeName(t)
+	name, ok := f.typeName(t, n.Pos())
 	if !ok {
 		s.Fallback = true
 		return
@@ -541,8 +549,8 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 // typeName spells t as it must appear in this file, or reports false when the
 // file cannot name it (an unexported type of another package, or a package
 // the file does not import).
-func (f *finder) typeName(t types.Type) (string, bool) {
-	ok := true
+func (f *finder) typeName(t types.Type, pos token.Pos) (string, bool) {
+	ok := f.visible(t, pos)
 	name := types.TypeString(t, func(p *types.Package) string {
 		if p == f.pkg {
 			return ""
@@ -554,6 +562,74 @@ func (f *finder) typeName(t types.Type) (string, bool) {
 		return local
 	})
 	return name, ok
+}
+
+// visible reports whether every name that spells t means at pos what it
+// means at package level: no local variable or type hides a type of the
+// package, a predeclared type or the name of an imported package, as a
+// range variable called index hides the type index in sergi/go-diff.
+func (f *finder) visible(t types.Type, pos token.Pos) bool {
+	scope := f.pkg.Scope().Innermost(pos)
+	if scope == nil {
+		return true
+	}
+	same := func(name string, want func(types.Object) bool) bool {
+		_, obj := scope.LookupParent(name, pos)
+		return obj != nil && want(obj)
+	}
+	ok := true
+	seen := map[types.Type]bool{}
+	var walk func(t types.Type)
+	walk = func(t types.Type) {
+		if !ok || t == nil || seen[t] {
+			return
+		}
+		seen[t] = true
+		switch t := t.(type) {
+		case *types.Basic:
+			ok = same(t.Name(), func(o types.Object) bool { return o == types.Universe.Lookup(t.Name()) })
+		case *types.Named:
+			ok = f.spelled(t.Obj(), same)
+			for a := range t.TypeArgs().Types() {
+				walk(a)
+			}
+		case *types.Alias:
+			ok = f.spelled(t.Obj(), same)
+		case *types.TypeParam:
+			ok = same(t.Obj().Name(), func(o types.Object) bool { return o == t.Obj() })
+		case *types.Map:
+			walk(t.Key())
+			walk(t.Elem())
+		case interface{ Elem() types.Type }:
+			// A pointer, slice, array or channel.
+			walk(t.Elem())
+		}
+	}
+	walk(t)
+	return ok
+}
+
+// spelled reports whether obj, a named type, is spelled at the position
+// same looks from by its own name, or by the local name of its package.
+func (f *finder) spelled(obj *types.TypeName, same func(string, func(types.Object) bool) bool) bool {
+	switch {
+	case obj.Pkg() == nil:
+		return same(obj.Name(), func(o types.Object) bool { return o == obj })
+	case obj.Pkg() == f.pkg:
+		return same(obj.Name(), func(o types.Object) bool { return o == obj })
+	}
+	local, imported := f.names[obj.Pkg().Path()]
+	if !imported {
+		return false
+	}
+	if local == "" {
+		// A dot import spells the type by its own name.
+		return same(obj.Name(), func(o types.Object) bool { return o == obj })
+	}
+	return same(local, func(o types.Object) bool {
+		p, isPkg := o.(*types.PkgName)
+		return isPkg && p.Imported() == obj.Pkg()
+	})
 }
 
 // anchor returns the position of the innermost statement around n that sits
