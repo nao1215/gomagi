@@ -59,7 +59,7 @@ jobs:
 
 ## Reusing results between runs
 
-`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, where its symbolic links point, the files of the packages its tests build from the module or from a module that a replace directive points at a local directory, go.mod, go.sum, the go settings, the mutants selected, the flags that change outcomes and the gomagi binary itself. It is off by default. Keep the directory between workflow runs with actions/cache:
+`--cache` stores the result of each package in the user cache directory, `~/.cache/gomagi` on a Linux runner, and a later run reuses it while nothing the result depends on has changed: the package's files and testdata, where its symbolic links point, the files of the packages its tests build from the module or from a module that a replace directive points at a local directory, go.mod, go.sum, the go settings, the mutants selected, the flags that change outcomes and the gomagi binary itself. It also checks what the tests read while they ran without a mutant, which the test binary logs as it does for go test's cache: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, by content rather than modification time, so a fresh checkout still hits. It is off by default and works the same on a laptop and on a runner. Keep the directory between workflow runs with actions/cache:
 
 ```yaml
       - uses: actions/cache@v6
@@ -70,7 +70,7 @@ jobs:
       - run: gomagi run --cache ./...
 ```
 
-A test that reads a file outside its package directory and the packages it builds, such as a testdata directory at the module root, a network service or an environment variable, can change its outcome without changing the key; leave the cache off for such packages.
+What the log does not show can still change an outcome without changing the result's key, as with go test's cache: files outside the module, a network service, the clock, an environment variable read while the package initializes, before the log starts, and what a child process the test starts reads. Leave the cache off for packages whose tests depend on those.
 
 ## setup-gomagi inputs
 

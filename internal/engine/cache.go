@@ -24,9 +24,9 @@ import (
 // settings, go.mod and go.sum, the mutants selected, and every file of the
 // package and of the packages its tests build from the module or from a
 // module replaced by a local directory, testdata included, with where each
-// symbolic link among them points. Other environment variables are not part
-// of it: a test that reads one sees the value of the run that stored it.
-// A run with the same key would run the same tests against the same code.
+// symbolic link among them points. What else the tests read, environment
+// variables and files elsewhere in the module, is checked when the result
+// is read back (see testInputs). A run with the same key would run the same tests against the same code.
 func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.Site) (string, error) {
 	h := sha256.New()
 	keyLine(h, "gomagi %s\n", r.self)
@@ -103,18 +103,27 @@ func relTo(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// loadCached returns the stored result for key, if there is one, with its
-// paths placed under moduleDir.
+// cacheEntry is a stored result with what the tests read when it was made.
+type cacheEntry struct {
+	Inputs testInputs
+	// InputsHash is the digest of the inputs when the result was made.
+	InputsHash string
+	Result     Package
+}
+
+// loadCached returns the stored result for key, if there is one and every
+// input the tests read is as it was then, with its paths placed under
+// moduleDir.
 func (r *runner) loadCached(key, moduleDir string) (Package, bool) {
 	b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
 	if err != nil {
 		return Package{}, false
 	}
-	var p Package
-	if err := json.Unmarshal(b, &p); err != nil {
+	var e cacheEntry
+	if err := json.Unmarshal(b, &e); err != nil || e.InputsHash == "" || e.Inputs.hash(moduleDir) != e.InputsHash {
 		return Package{}, false
 	}
-	return relocate(p, func(rel string) string { return filepath.Join(moduleDir, filepath.FromSlash(rel)) }), true
+	return relocate(e.Result, func(rel string) string { return filepath.Join(moduleDir, filepath.FromSlash(rel)) }), true
 }
 
 // relocate returns p with its directory and the file of each mutant passed
@@ -130,12 +139,16 @@ func relocate(p Package, move func(string) string) Package {
 }
 
 // storeCached writes the result of a package under key, with its paths
-// relative to moduleDir; a rename makes it appear whole or not at all.
-func (r *runner) storeCached(key, moduleDir string, p Package) error {
+// relative to moduleDir and what its tests read; a rename makes it appear
+// whole or not at all.
+func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs) error {
 	if err := os.MkdirAll(r.opts.CacheDir, 0o750); err != nil {
 		return err
 	}
-	b, err := json.Marshal(relocate(p, func(path string) string { return relTo(moduleDir, path) }))
+	b, err := json.Marshal(cacheEntry{
+		Inputs: in, InputsHash: in.hash(moduleDir),
+		Result: relocate(p, func(path string) string { return relTo(moduleDir, path) }),
+	})
 	if err != nil {
 		return err
 	}
