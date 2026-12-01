@@ -20,13 +20,4 @@ toc: true
 
 ## Testing
 
-| Technique | Bug class caught here |
-|---|---|
-| Unit tests with table cases | wrong mutants, rewrites, coverage reading, reports and flags |
-| Differential testing against an independent evaluator | a switched mutant that computes something else than the mutated source, including overflow and division by zero |
-| Generated properties | rewrites that break with operators nested in ways no hand-written case covers |
-| Fuzzing | crashes and lost data when reading coverage profiles, git diffs and command lines |
-| Golden files | unintended changes to the HTML report |
-| CLI E2E with atago | wrong behavior of the built command: exit codes, output, reports, sharding |
-| `--verify` on real modules | a shared binary whose outcome differs from a separate build of the same mutant |
-| Mutation testing with gomagi | logic no test of gomagi would notice going wrong |
+The [README](https://github.com/nao1215/gomagi#testing) lists the testing techniques and the bugs each one catches, with links to the tests.

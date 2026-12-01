@@ -828,10 +828,9 @@ func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
 	}
 }
 
-// TestExecuteGivesATimedOutRunASecondChance: the time limit comes from runs
-// on a quieter machine than the one the mutants share, so a run that hits
-// it once runs again with more time before it counts as timed out. The
-// script is slow the first time only, as a run on a busy machine is.
+// TestMutantRunRepeatsAFailureOnlyUnsureTestsMade: a run that only flaky or
+// colliding tests failed runs again, and the failure counts only when it
+// repeats.
 func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -965,6 +964,10 @@ echo PASS`
 	}
 }
 
+// TestExecuteGivesATimedOutRunASecondChance: the time limit comes from runs
+// on a quieter machine than the one the mutants share, so a run that hits
+// it once runs again with more time before it counts as timed out. The
+// script is slow the first time only, as a run on a busy machine is.
 func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

@@ -8,9 +8,10 @@ import (
 	"testing"
 )
 
-// The outcome of a mutant has no oracle, but changing how gomagi runs must
-// not change it. These metamorphic relations run each fixture twice, once
-// with the option changed, and compare the outcomes mutant by mutant.
+// Changing how gomagi runs, such as its number of workers, must not change
+// the outcome of any mutant. These metamorphic relations run each fixture
+// twice, once with the option changed, and compare the outcomes mutant by
+// mutant.
 
 // metamorphicFixtures hold every behavior the relations could disturb:
 // operators of each kind and an endless loop (calc), a kill only the whole
