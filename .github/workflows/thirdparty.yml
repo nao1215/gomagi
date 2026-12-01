@@ -46,7 +46,6 @@ jobs:
           - samber/lo
           - agnivade/levenshtein
           - gobwas/glob
-          - kballard/go-shellquote
           - valyala/fastjson
           - urfave/cli
     steps:

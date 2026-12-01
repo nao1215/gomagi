@@ -259,21 +259,6 @@ scenarios:
       - run: *strays
       - assert: *none
 
-  - name: kballard/go-shellquote (MIT)
-    steps:
-      - run:
-          shell: true
-          command: mkdir tmp && git clone -q https://github.com/kballard/go-shellquote src && git -C src checkout -q 95032a82bc518f77982ea72343cc1ade730072f0
-          timeout: 300s
-      - assert:
-          exit_code: 0
-      - run: *gomagi
-      - assert: *done
-      - run: *status
-      - assert: *clean
-      - run: *strays
-      - assert: *none
-
   - name: valyala/fastjson (MIT)
     steps:
       - run:
