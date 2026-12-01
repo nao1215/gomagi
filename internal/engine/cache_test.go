@@ -98,7 +98,7 @@ func TestLoadCachedIgnoresWhatIsNotAResult(t *testing.T) {
 	}
 	mod := filepath.Join(string(filepath.Separator)+"m", "mod")
 	want := Package{ImportPath: "example.com/p", Dir: filepath.Join(mod, "p"), Mutants: []Mutant{{Status: Killed, File: filepath.Join(mod, "p", "p.go")}}}
-	if err := r.storeCached("stored", mod, want); err != nil {
+	if err := r.storeCached("stored", mod, want, testInputs{}); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := r.loadCached("stored", mod); !ok || !reflect.DeepEqual(got, want) {
@@ -121,7 +121,7 @@ func TestStoreCachedReportsAnUnusableDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &runner{opts: Options{CacheDir: filepath.Join(file, "cache")}}
-	if err := r.storeCached("k", "", Package{}); err == nil {
+	if err := r.storeCached("k", "", Package{}, testInputs{}); err == nil {
 		t.Error("storeCached under a file returned no error")
 	}
 }
@@ -171,5 +171,46 @@ func TestRunPlacesACachedResultInTheCheckoutThatReadsIt(t *testing.T) {
 		if filepath.Dir(m.File) != dir {
 			t.Errorf("mutant %d is in %s, outside %s", m.ID, m.File, dir)
 		}
+	}
+}
+
+// TestRunReusesAResultOnlyWhileWhatTheTestsReadIsUnchanged: the key of a
+// result used to hold the code and go's settings only, so a test that reads
+// an environment variable or a file at the module root got the result of a
+// run that saw other values. It sets an environment variable, so it does
+// not run in parallel.
+func TestRunReusesAResultOnlyWhileWhatTheTestsReadIsUnchanged(t *testing.T) {
+	dir := copyFixture(t, "readsenv")
+	cache := t.TempDir()
+	run := func() bool {
+		t.Helper()
+		var progress notes
+		_, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(progress.String(), "from the cache")
+	}
+	t.Setenv("READSENV_MODE", "a")
+	if run() {
+		t.Fatal("the first run read the empty cache")
+	}
+	if !run() {
+		t.Fatal("a second run with nothing changed did not read the cache")
+	}
+	t.Setenv("READSENV_MODE", "b")
+	if run() {
+		t.Error("a run after the environment variable the test reads changed read the cache")
+	}
+	if !run() {
+		t.Fatal("a run with the new value stored did not read the cache")
+	}
+	// TMPDIR is gomagi's own per-run value; the tests read it through
+	// os.TempDir, and it must not keep the cache from working.
+	if err := os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("changed\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if run() {
+		t.Error("a run after the module-root file the test reads changed read the cache")
 	}
 }

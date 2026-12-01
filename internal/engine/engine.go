@@ -295,6 +295,9 @@ type unit struct {
 	duration []time.Duration
 	excluded []bool
 	covering [][]int
+	// inputs is what the tests read without a mutant, logged when the
+	// cache is on; nil otherwise.
+	inputs *testInputs
 	// reach marks the sites no test reaches alone that the whole suite
 	// reaches, such as code only a test that fails alone runs: their
 	// mutants go straight to the whole suite.
@@ -330,8 +333,8 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 		return cached, nil
 	}
 	res, err := r.run(ctx, p, u, res, index)
-	if key != "" && err == nil {
-		if err := r.storeCached(key, p.ModuleDir, res); err != nil {
+	if key != "" && err == nil && u.inputs != nil {
+		if err := r.storeCached(key, p.ModuleDir, res, *u.inputs); err != nil {
 			r.note("%s: could not store the result in the cache: %v", p.ImportPath, err)
 		}
 	}
@@ -812,7 +815,13 @@ const baselineTries = 3
 func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 	var failed []string
 	for range baselineTries {
-		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+		// With the cache on, the binary logs what the tests read, which
+		// the stored result then depends on.
+		sel := gotool.Selection{}
+		if r.opts.CacheDir != "" {
+			sel.TestLog = filepath.Join(u.work, "testlog")
+		}
+		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: sel.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 		if err != nil {
 			return full, err
 		}
@@ -820,6 +829,9 @@ func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 			return full, errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
 		}
 		if full.Passed {
+			if err := u.recordInputs(sel.TestLog); err != nil {
+				return full, err
+			}
 			if len(failed) > 0 {
 				slices.Sort(failed)
 				u.flaky = slices.Compact(failed)
@@ -835,6 +847,20 @@ func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 	}
 	slices.Sort(failed)
 	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
+}
+
+// recordInputs reads what the tests read from the log at path, when the
+// run wrote one.
+func (u *unit) recordInputs(path string) error {
+	if path == "" {
+		return nil
+	}
+	in, err := readTestLog(path, u.pkg.Dir, u.pkg.ModuleDir)
+	if err != nil {
+		return fmt.Errorf("read what the tests read: %w", err)
+	}
+	u.inputs = &in
+	return nil
 }
 
 // unsureRepeats is how many more times a run that only unsure tests failed

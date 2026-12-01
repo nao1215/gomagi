@@ -229,6 +229,9 @@ type Selection struct {
 	Verbose bool
 	// CoverProfile, when set, writes a coverage profile there.
 	CoverProfile string
+	// TestLog, when set, has the binary log there the environment variables
+	// and files the tests read, as go test has it do for its cache.
+	TestLog string
 }
 
 // Args returns the test binary flags of s.
@@ -248,6 +251,9 @@ func (s Selection) Args() []string {
 	}
 	if s.CoverProfile != "" {
 		args = append(args, "-test.coverprofile", s.CoverProfile)
+	}
+	if s.TestLog != "" {
+		args = append(args, "-test.testlogfile", s.TestLog)
 	}
 	return args
 }
