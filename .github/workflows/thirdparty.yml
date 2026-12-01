@@ -18,9 +18,11 @@ on:
 permissions:
   contents: read
 
+# A run that started finishes: cancelling it on every push to main meant no
+# run ever finished. Later pushes wait, and only the newest of them runs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   thirdparty:
