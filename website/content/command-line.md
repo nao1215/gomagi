@@ -17,7 +17,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 <!-- BEGIN GENERATED: flags -->
 | Flag | Meaning |
 |---|---|
-| `--workers N` | test binaries run at the same time (default: half the CPUs) |
+| `--workers N` | test binaries run at the same time (default: half the CPUs); on Linux, ones whose tests mostly wait count as a part of one, up to 8 per worker |
 | `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
 | `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
 | `--tags TAG,...` | build tags |

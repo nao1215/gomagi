@@ -56,7 +56,8 @@ Runs mutation testing on the go packages the patterns name, ./... when none is g
 binary per package holds every mutant behind a run-time switch, and each mutant runs only the
 tests whose coverage reaches it.
 
-  --workers N               test binaries run at the same time (default: half the CPUs)
+  --workers N               test binaries run at the same time (default: half the CPUs); on Linux,
+                            ones whose tests mostly wait count as a part of one, up to 8 per worker
   --covering-only           report a mutant the covering tests let live as lived without running the
                             whole suite; faster, but misses kills by tests whose coverage is not
                             recorded, such as tests that run a built binary

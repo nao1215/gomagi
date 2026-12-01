@@ -1,0 +1,204 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestPoolNeverHandsOutMoreSlotsThanItHas(t *testing.T) {
+	t.Parallel()
+	const slots = 3
+	p := newPool(slots)
+	var running, most atomic.Int64
+	var wg sync.WaitGroup
+	for k := range 40 {
+		wg.Go(func() {
+			if err := p.acquire(context.Background(), k%4, share); err != nil {
+				t.Error(err)
+				return
+			}
+			n := running.Add(1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
+			time.Sleep(time.Millisecond)
+			running.Add(-1)
+			p.release(share)
+		})
+	}
+	wg.Wait()
+	if most.Load() > slots {
+		t.Errorf("%d holders at once, want at most %d", most.Load(), slots)
+	}
+	if p.free != slots*share {
+		t.Errorf("%d parts free at the end, want %d", p.free, slots*share)
+	}
+}
+
+// waiting returns how many callers wait for a slot of p.
+func waiting(p *pool) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.waiting)
+}
+
+// TestPoolServesTheLowestRankFirst: the package that started first gets
+// the next free worker, whatever order the waiters came in, and waiters of
+// one rank keep their order.
+func TestPoolServesTheLowestRankFirst(t *testing.T) {
+	t.Parallel()
+	p := newPool(1)
+	if err := p.acquire(context.Background(), 0, share); err != nil {
+		t.Fatal(err)
+	}
+	type arrival struct{ rank, seq int }
+	var mu sync.Mutex
+	var order []arrival
+	var wg sync.WaitGroup
+	for seq, rank := range []int{5, 2, 9, 2, 1} {
+		wg.Go(func() {
+			if err := p.acquire(context.Background(), rank, share); err != nil {
+				t.Error(err)
+				return
+			}
+			mu.Lock()
+			order = append(order, arrival{rank, seq})
+			mu.Unlock()
+			p.release(share)
+		})
+		for waiting(p) < seq+1 {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	p.release(share)
+	wg.Wait()
+	want := []arrival{{1, 4}, {2, 1}, {2, 3}, {5, 0}, {9, 2}}
+	if !reflect.DeepEqual(order, want) {
+		t.Errorf("served %v, want %v", order, want)
+	}
+}
+
+func TestPoolLeavesNoSlotTakenWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+	p := newPool(1)
+	if err := p.acquire(context.Background(), 0, share); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error)
+	go func() { done <- p.acquire(ctx, 1, 1) }()
+	for waiting(p) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire returned %v, want %v", err, context.Canceled)
+	}
+	p.release(share)
+	if p.free != share || waiting(p) != 0 {
+		t.Errorf("free %d, waiting %d; want %d free and none waiting", p.free, waiting(p), share)
+	}
+}
+
+func TestNilPoolDoesNotBound(t *testing.T) {
+	t.Parallel()
+	var p *pool
+	for range 3 {
+		if err := p.acquire(context.Background(), 0, share); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.release(share)
+}
+
+// TestPoolFitsSmallParts: runs whose tests mostly wait take a part of a
+// worker each, so one worker holds share of them at once, and a whole
+// worker waits until every part is back.
+func TestPoolFitsSmallParts(t *testing.T) {
+	t.Parallel()
+	p := newPool(1)
+	for range share {
+		if err := p.acquire(context.Background(), 0, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error)
+	go func() { done <- p.acquire(context.Background(), 0, share) }()
+	for waiting(p) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	for k := range share {
+		select {
+		case err := <-done:
+			t.Fatalf("a whole worker started with %d parts still taken (%v)", share-k, err)
+		default:
+		}
+		p.release(1)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if p.free != 0 {
+		t.Errorf("%d parts free, want 0", p.free)
+	}
+}
+
+// TestSequenceKeepsThePackageOrder: packages that run at once report in the
+// order of the packages, each package's calls in the order it made them.
+func TestSequenceKeepsThePackageOrder(t *testing.T) {
+	t.Parallel()
+	var got notes
+	s := newSequence(&got, 3)
+	say := func(i int, line string) { s.call(i, func(o Observer) { o.Note(line) }) }
+	say(2, "c1")
+	say(1, "b1")
+	say(0, "a1")
+	say(2, "c2")
+	s.finish(2)
+	say(0, "a2")
+	s.finish(0)
+	say(1, "b2")
+	s.finish(1)
+	if want := "a1\na2\nb1\nb2\nc1\nc2"; got.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", got.String(), want)
+	}
+	if strings.Count(got.String(), "\n") != 5 {
+		t.Errorf("a call was repeated or lost:\n%s", got.String())
+	}
+}
+
+func TestPartsFollowTheProcessorTime(t *testing.T) {
+	t.Parallel()
+	ms := time.Millisecond
+	u := &unit{
+		full: 1000 * ms, fullCPU: 50 * ms,
+		duration: []time.Duration{1000 * ms, 100 * ms, 100 * ms},
+		cpu:      []time.Duration{10 * ms, 100 * ms, 0},
+	}
+	cases := []struct {
+		name    string
+		workers int
+		indexes []int
+		want    int
+	}{
+		{"a test that sleeps takes one part", 4, []int{0}, 1},
+		{"a test that computes takes a whole worker", 4, []int{1}, share},
+		{"a selection takes its share of the time", 4, []int{0, 1}, 1 + (share*110-1)/1100},
+		{"the suite takes what the suite used", 4, nil, 1},
+		{"an unknown time takes a whole worker", 4, []int{2}, share},
+		{"one worker runs one process at a time", 1, []int{0}, share},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := newRunner(Options{Workers: c.workers}, "", 1).parts(u, c.indexes); got != c.want {
+				t.Errorf("parts = %d, want %d", got, c.want)
+			}
+		})
+	}
+}

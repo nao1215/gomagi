@@ -50,3 +50,12 @@ func watchMemory(ctx context.Context, pid int, limit uint64, exceeded func()) {
 		}
 	}
 }
+
+// cpuTime returns the processor time a finished process used, including
+// the descendants it waited for, which wait4 adds to its own on Linux.
+func cpuTime(ps *os.ProcessState) time.Duration {
+	if ps == nil {
+		return 0
+	}
+	return ps.UserTime() + ps.SystemTime()
+}

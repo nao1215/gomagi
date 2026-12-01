@@ -320,6 +320,9 @@ type Result struct {
 	// ExitCode is the exit status of a process that ran to its end.
 	ExitCode int
 	Elapsed  time.Duration
+	// CPU is the processor time the process and the children it waited for
+	// used, on Linux; it is 0 elsewhere and when the process was stopped.
+	CPU time.Duration
 	// Failed lists the top-level tests the binary reported as failing.
 	Failed []string
 	// Skipped lists the top-level tests that skipped themselves or one of
@@ -378,7 +381,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
-	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
+	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
 	if killErr != nil {
 		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
 	}

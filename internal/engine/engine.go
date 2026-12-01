@@ -98,7 +98,10 @@ type Options struct {
 	Patterns []string
 	// Tags are build tags, comma separated.
 	Tags string
-	// Workers is how many test binaries run at the same time.
+	// Workers is how many test binaries run at the same time. On Linux a
+	// binary whose tests used little processor time without a mutant counts
+	// as a part of one, so up to eight times as many of those run at once;
+	// with one worker every binary runs alone.
 	Workers int
 	// Include, when set, keeps only the sites it accepts by file and line.
 	Include func(file string, line int) bool
@@ -210,34 +213,81 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 		return nil, fmt.Errorf("create work directory: %w", err)
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
-	r := &runner{opts: o, tmp: tmp}
+	r := newRunner(o, tmp, len(pkgs))
 	if o.CacheDir != "" {
 		if r.self, err = selfHash(); err != nil {
 			return nil, fmt.Errorf("identify gomagi for its cache: %w", err)
 		}
 	}
-	results := make([]Package, 0, len(pkgs))
-	var failures []error
+	// The shard follows the import paths, whatever order the packages run in.
+	sites := make([][]mutant.Site, len(pkgs))
 	for i := range pkgs {
-		res, err := r.pkg(ctx, &pkgs[i], i)
-		if ctx.Err() != nil {
-			return results, ctx.Err()
-		}
-		if err != nil {
-			// One package that cannot be mutated does not stop the others;
-			// its failure is reported with the results.
-			failures = append(failures, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err))
-		}
-		if _, disagree := errors.AsType[*mismatchError](err); err == nil || disagree {
-			results = append(results, res)
-		}
+		sites[i] = r.shard(pkgs[i].Sites)
+	}
+	done, errs, finished := r.all(ctx, pkgs, sites)
+	results, failures := collect(ctx, pkgs, done, errs, finished)
+	if ctx.Err() != nil {
+		return results, ctx.Err()
 	}
 	// A second chance that is never counted could hide a mutant that is
 	// slow only some of the time.
 	if n := r.retried.Load(); n > 0 {
-		r.note("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load())
+		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
 	}
 	return results, errors.Join(failures...)
+}
+
+// all runs the packages, several at once. Packages overlap: one builds and
+// measures while another's mutants run, and none leaves the workers idle
+// while it waits for its last mutant. The pool keeps the test processes of
+// all of them within Options.Workers, and the one with the most mutants
+// starts first. It reports each package's result and error and whether it
+// finished before ctx ended.
+func (r *runner) all(ctx context.Context, pkgs []load.Package, sites [][]mutant.Site) ([]Package, []error, []bool) {
+	done := make([]Package, len(pkgs))
+	errs := make([]error, len(pkgs))
+	finished := make([]bool, len(pkgs))
+	inFlight := make(chan struct{}, max(2, r.opts.Workers))
+	var wg sync.WaitGroup
+	for rank, i := range startOrder(sites) {
+		select {
+		case inFlight <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Go(func() {
+			defer func() { <-inFlight }()
+			done[i], errs[i] = r.pkg(ctx, &pkgs[i], sites[i], i, rank)
+			finished[i] = true
+			r.seq.finish(i)
+		})
+	}
+	wg.Wait()
+	return done, errs, finished
+}
+
+// collect returns, in the order of pkgs, the results to report and the
+// failures. A package that cannot be mutated does not stop the others; its
+// failure is reported with the results, and so is the result of one whose
+// verified mutants disagree. When ctx ended, a package it stopped is left
+// out.
+func collect(ctx context.Context, pkgs []load.Package, done []Package, errs []error, finished []bool) ([]Package, []error) {
+	results := make([]Package, 0, len(pkgs))
+	var failures []error
+	for i := range pkgs {
+		if !finished[i] || ctx.Err() != nil && errs[i] != nil {
+			continue
+		}
+		if err := errs[i]; err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err))
+		}
+		if _, disagree := errors.AsType[*mismatchError](errs[i]); errs[i] == nil || disagree {
+			results = append(results, done[i])
+		}
+	}
+	return results, failures
 }
 
 type runner struct {
@@ -247,37 +297,75 @@ type runner struct {
 	seen int
 	// self identifies the gomagi executable in cache keys.
 	self string
-	// mu serializes the calls to the observer; mutants finish on several
-	// workers at once.
-	mu sync.Mutex
+	// pool bounds the test processes and builds of all packages together.
+	pool *pool
+	// gate is held shared by every test process and exclusively by a run
+	// that must be the only one on the machine, such as one that includes a
+	// test that fails beside other test processes.
+	gate sync.RWMutex
+	// seq passes the observer calls on in the order of the packages, one
+	// call at a time.
+	seq *sequence
 	// retried counts the runs that hit the clock and ran again with a
 	// longer limit, retriedInTime those that then ended in time.
 	retried, retriedInTime atomic.Int64
 }
 
-// note sends one line about a package to the observer.
-func (r *runner) note(format string, args ...any) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.opts.Observer.Note(fmt.Sprintf(format, args...))
+// newRunner returns the runner of a run over the given number of packages,
+// working in tmp.
+func newRunner(o Options, tmp string, packages int) *runner {
+	if o.Observer == nil {
+		o.Observer = discard{}
+	}
+	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages)}
+}
+
+// note sends one line about u's package to the observer.
+func (r *runner) note(u *unit, format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	r.seq.call(u.index, func(o Observer) { o.Note(line) })
 }
 
 // started tells the observer that a package's mutants start to run.
-func (r *runner) started(st Start) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.opts.Observer.Started(st)
+func (r *runner) started(u *unit, st Start) {
+	r.seq.call(u.index, func(o Observer) { o.Started(st) })
 }
 
 // finished sends a mutant that ran to the observer.
 func (r *runner) finished(u *unit, m Mutant) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.opts.Observer.Finished(u.pkg.ImportPath, m)
+	r.seq.call(u.index, func(o Observer) { o.Finished(u.pkg.ImportPath, m) })
+}
+
+// startOrder returns the indexes of the packages in the order they start:
+// the most mutants first, as the package that takes longest decides when
+// the run ends.
+func startOrder(sites [][]mutant.Site) []int {
+	order := make([]int, len(sites))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return mutant.Count(sites[b]) - mutant.Count(sites[a]) })
+	return order
+}
+
+// hold waits until a run may start and returns the function that ends it.
+// An exclusive run waits for every other run of every package and keeps
+// them waiting.
+func (r *runner) hold(exclusive bool) func() {
+	if exclusive {
+		r.gate.Lock()
+		return r.gate.Unlock
+	}
+	r.gate.RLock()
+	return r.gate.RUnlock
 }
 
 // unit is everything known about one package while it is being mutated.
 type unit struct {
+	// index is the package's place in the results, rank its place in the
+	// order the packages start; a lower rank gets the next free worker.
+	index, rank int
+	pool        *pool
 	// builds and starts count the test binaries compiled and the test
 	// processes started for the package: the work of a run, which unlike
 	// its time does not depend on the machine.
@@ -314,11 +402,14 @@ type unit struct {
 	// loop.
 	runs []int64
 	full time.Duration
+	// fullCPU and cpu are the processor time the suite and each test used
+	// without a mutant, beside full and duration; 0 where it is not known.
+	fullCPU time.Duration
+	cpu     []time.Duration
 	// collides marks, by index in tests, the tests that fail beside other
 	// test processes of the package and pass alone. A run that includes one
 	// holds gate exclusively; every other run shares it.
 	collides []bool
-	gate     sync.RWMutex
 	// flaky lists the tests that failed without a mutant and then passed.
 	flaky []string
 	// apart lists the colliding tests when the other tests of the package
@@ -331,14 +422,14 @@ type unit struct {
 	together   map[string]bool
 }
 
-func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
+func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, index, rank int) (Package, error) {
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
-	u := &unit{pkg: p, sites: r.shard(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
+	u := &unit{index: index, rank: rank, pool: r.pool, pkg: p, sites: sites, lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
 	if mutant.Count(u.sites) == 0 {
-		r.started(Start{ImportPath: p.ImportPath, Module: p.ModulePath})
+		r.started(u, Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
 	}
-	key, cached, ok := r.fromCache(ctx, p, u.sites)
+	key, cached, ok := r.fromCache(ctx, u)
 	if ok {
 		r.replay(u, cached)
 		return cached, nil
@@ -346,7 +437,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	res, err := r.run(ctx, p, u, res, index)
 	if key != "" && err == nil && !u.inputsLost {
 		if err := r.storeCached(key, p.ModuleDir, res, u.inputs); err != nil {
-			r.note("%s: could not store the result in the cache: %v", p.ImportPath, err)
+			r.note(u, "%s: could not store the result in the cache: %v", p.ImportPath, err)
 		}
 	}
 	return res, err
@@ -354,18 +445,19 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 
 // fromCache returns the key of p's result when the cache is on, and the
 // result itself when it is stored.
-func (r *runner) fromCache(ctx context.Context, p *load.Package, sites []mutant.Site) (string, Package, bool) {
+func (r *runner) fromCache(ctx context.Context, u *unit) (string, Package, bool) {
 	if r.opts.CacheDir == "" {
 		return "", Package{}, false
 	}
-	key, err := r.cacheKey(ctx, p, sites)
+	p := u.pkg
+	key, err := r.cacheKey(ctx, p, u.sites)
 	if err != nil {
-		r.note("%s: running without the cache: %v", p.ImportPath, err)
+		r.note(u, "%s: running without the cache: %v", p.ImportPath, err)
 		return "", Package{}, false
 	}
 	cached, ok := r.loadCached(key, p.ModuleDir)
 	if ok {
-		r.note("%s: %d mutants from the cache", p.ImportPath, len(cached.Mutants))
+		r.note(u, "%s: %d mutants from the cache", p.ImportPath, len(cached.Mutants))
 	}
 	return key, cached, ok
 }
@@ -373,7 +465,7 @@ func (r *runner) fromCache(ctx context.Context, p *load.Package, sites []mutant.
 // replay sends a result read from the cache to the observer as if it had
 // just run.
 func (r *runner) replay(u *unit, res Package) {
-	r.started(Start{ImportPath: res.ImportPath, Module: res.Module, Mutants: len(res.Mutants), Tests: res.Tests, Build: res.Build, Coverage: res.Coverage})
+	r.started(u, Start{ImportPath: res.ImportPath, Module: res.Module, Mutants: len(res.Mutants), Tests: res.Tests, Build: res.Build, Coverage: res.Coverage})
 	for _, m := range res.Mutants {
 		r.finished(u, m)
 	}
@@ -411,7 +503,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	}
 	if _, err := os.Stat(u.coverBin); errors.Is(err, fs.ErrNotExist) {
 		// go test -c writes no binary for a package without test files.
-		r.note("%s: no test files; %d mutants not covered", p.ImportPath, mutant.Count(u.sites))
+		r.note(u, "%s: no test files; %d mutants not covered", p.ImportPath, mutant.Count(u.sites))
 		for i := range u.sites {
 			for _, m := range u.sites[i].Mutants {
 				res.Mutants = append(res.Mutants, newResult(&u.sites[i], m, NotCovered))
@@ -434,7 +526,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 			rebuilt += len(u.sites[i].Mutants)
 		}
 	}
-	r.started(Start{
+	r.started(u, Start{
 		ImportPath: p.ImportPath, Module: p.ModulePath, Mutants: mutant.Count(u.sites), Rebuilt: rebuilt,
 		Tests: len(u.tests), Build: res.Build, Coverage: res.Coverage,
 	})
@@ -453,19 +545,19 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	res.Mutation = time.Since(start)
 	res.Builds, res.Runs = int(u.builds.Load()), int(u.starts.Load())
 	undone, undoErr := g.undo()
-	r.reportUndone(p.ImportPath, undone)
+	r.reportUndone(u, undone)
 	return res, errors.Join(err, undoErr)
 }
 
 // reportUndone notes what the mutants of a package wrote into its directory
 // and what gomagi did about it.
-func (r *runner) reportUndone(importPath string, u undone) {
-	if n := len(u.Removed) + len(u.Restored); n > 0 {
-		r.note("%s: the mutants wrote into the package directory; removed %s, restored %s",
-			importPath, listOrNone(u.Removed), listOrNone(u.Restored))
+func (r *runner) reportUndone(u *unit, d undone) {
+	if n := len(d.Removed) + len(d.Restored); n > 0 {
+		r.note(u, "%s: the mutants wrote into the package directory; removed %s, restored %s",
+			u.pkg.ImportPath, listOrNone(d.Removed), listOrNone(d.Restored))
 	}
-	if len(u.Kept) > 0 {
-		r.note("%s: the mutants changed %s; gomagi left them as they are", importPath, strings.Join(u.Kept, ", "))
+	if len(d.Kept) > 0 {
+		r.note(u, "%s: the mutants changed %s; gomagi left them as they are", u.pkg.ImportPath, strings.Join(d.Kept, ", "))
 	}
 }
 
@@ -583,7 +675,7 @@ func (r *runner) noteFallback(u *unit, errs []gotool.CompileError) {
 		if orig, ok := u.original[file]; ok {
 			file = orig
 		}
-		r.note("%s: the rewritten %s:%d does not compile (%s); the sites around it compile one mutant at a time",
+		r.note(u, "%s: the rewritten %s:%d does not compile (%s); the sites around it compile one mutant at a time",
 			u.pkg.ImportPath, filepath.Base(file), e.Line, e.Text)
 	}
 }
@@ -634,22 +726,14 @@ func moveSites(u *unit, e gotool.CompileError, span func(*mutant.Site) (int, int
 // each top-level test alone in the coverage build to learn the lines it
 // executes and how long it takes.
 func (r *runner) measure(ctx context.Context, u *unit) error {
-	u.starts.Add(1)
-	tests, err := gotool.ListTests(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: startTimeout, TempRoot: r.tmp})
+	tests, err := r.listTests(ctx, u)
 	if err != nil {
 		return err
 	}
 	u.tests = tests
 	u.collides = make([]bool, len(tests))
-	full, err := r.baseline(ctx, u)
-	if err != nil {
-		return err
-	}
-	u.full = full.Elapsed
-	if err := r.collide(ctx, u); err != nil {
-		return err
-	}
 	u.duration = make([]time.Duration, len(tests))
+	u.cpu = make([]time.Duration, len(tests))
 	u.excluded = make([]bool, len(tests))
 	u.covering = make([][]int, len(u.sites))
 	u.runs = make([]int64, len(u.sites))
@@ -661,9 +745,22 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return fmt.Errorf("create coverage directory: %w", err)
 	}
 	var mu sync.Mutex
+	// The suite runs without a mutant while the tests are measured one by
+	// one: neither needs the other, and a failing suite stops both.
+	measuring, stop := context.WithCancel(ctx)
+	defer stop()
+	base := make(chan error, 1)
+	go func() {
+		full, err := r.baseline(measuring, u, &mu)
+		if err != nil {
+			stop()
+		}
+		u.full, u.fullCPU = full.Elapsed, full.CPU
+		base <- err
+	}()
 	var again []int
-	err = parallel(ctx, r.opts.Workers, len(tests), func(_, i int) error {
-		clean, err := r.cover(ctx, u, i, covdata, &mu, false)
+	err = parallel(measuring, r.opts.Workers, len(tests), func(_, i int) error {
+		clean, err := r.cover(measuring, u, i, covdata, &mu, false)
 		if err == nil && !clean {
 			mu.Lock()
 			again = append(again, i)
@@ -671,7 +768,13 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		}
 		return err
 	})
+	if baseErr := <-base; baseErr != nil {
+		return baseErr
+	}
 	if err != nil {
+		return err
+	}
+	if err := r.collide(ctx, u); err != nil {
 		return err
 	}
 	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
@@ -690,6 +793,17 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		})
 	}
 	return nil
+}
+
+// listTests lists the tests of u's shared binary, as one more run.
+func (r *runner) listTests(ctx context.Context, u *unit) ([]string, error) {
+	defer r.hold(false)()
+	if err := u.pool.acquire(ctx, u.rank, share); err != nil {
+		return nil, err
+	}
+	defer u.pool.release(share)
+	u.starts.Add(1)
+	return gotool.ListTests(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: startTimeout, TempRoot: r.tmp})
 }
 
 // cover runs test i on its own with coverage and adds the sites it reaches
@@ -719,7 +833,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	if !clean && !alone {
 		return false, nil
 	}
-	u.duration[i] = res.Elapsed
+	u.duration[i], u.cpu[i] = res.Elapsed, res.CPU
 	if len(res.Skipped) > 0 {
 		// A test that skips alone may reach in the whole suite what it
 		// did not reach here.
@@ -731,7 +845,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		// A test that only passes after others ran cannot be run alone;
 		// the whole-suite confirmation still uses it.
 		u.excluded[i] = true
-		r.note("%s: %s fails when run alone; it is used only in whole-suite runs", u.pkg.ImportPath, u.tests[i])
+		r.note(u, "%s: %s fails when run alone; it is used only in whole-suite runs", u.pkg.ImportPath, u.tests[i])
 		return false, nil
 	}
 	lines, err := readCoverage(ctx, u, profile, children)
@@ -802,15 +916,17 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 	if err := os.MkdirAll(children, 0o750); err != nil {
 		return err
 	}
+	release := r.hold(false)
 	res, err := u.execute(ctx, gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
 		Args: gotool.Selection{CoverProfile: profile}.Args(),
-	})
+	}, share)
+	release()
 	if err != nil {
 		return err
 	}
 	if !res.Passed {
-		r.note("%s: the whole suite failed with coverage; its mutants no test reaches alone run against the whole suite", u.pkg.ImportPath)
+		r.note(u, "%s: the whole suite failed with coverage; its mutants no test reaches alone run against the whole suite", u.pkg.ImportPath)
 		for s := range u.sites {
 			u.reach[s] = len(u.covering[s]) == 0
 		}
@@ -837,50 +953,73 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 const baselineTries = 3
 
 // baseline runs the whole suite without a mutant until it passes, at most
-// baselineTries times. A test that failed in a run before the one that
-// passed is flaky: a kill by it alone counts only when it repeats.
-func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
-	var failed []string
-	for range baselineTries {
-		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
-		if err != nil {
+// baselineTries times. The first run shares the machine with the other
+// packages; the runs after it have it to themselves. A test that failed
+// only beside other test processes collides with them, as one that holds a
+// file or port another package's tests take; one that failed alone and
+// then passed is flaky: a kill by it alone counts only when it repeats. mu
+// guards what the tests measured meanwhile change of u.
+func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex) (gotool.Result, error) {
+	var beside, failed []string
+	for try := range baselineTries {
+		alone := try > 0
+		release := r.hold(alone)
+		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}, share)
+		release()
+		switch {
+		case err != nil:
 			return full, err
-		}
-		if full.OutOfMemory {
+		case full.OutOfMemory:
 			return full, errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
-		}
-		if full.Passed {
-			if len(failed) > 0 {
-				slices.Sort(failed)
-				u.flaky = slices.Compact(failed)
-				r.note("%s: %s failed without a mutant and then passed; a kill by it counts only when it repeats",
-					u.pkg.ImportPath, listOrNone(u.flaky))
-			}
+		case full.Passed:
+			r.sortBaseline(u, mu, beside, failed)
 			return full, nil
-		}
-		if len(full.Failed) == 0 {
+		case !alone:
+			beside = full.Failed
+		case len(full.Failed) == 0:
 			return full, fmt.Errorf("the tests fail before any mutation (exit code %d)", full.ExitCode)
+		default:
+			failed = append(failed, full.Failed...)
 		}
-		failed = append(failed, full.Failed...)
 	}
 	slices.Sort(failed)
 	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
+}
+
+// sortBaseline marks the tests that failed beside other processes and
+// never alone as colliding, and those that failed alone as flaky.
+func (r *runner) sortBaseline(u *unit, mu *sync.Mutex, beside, failed []string) {
+	slices.Sort(failed)
+	failed = slices.Compact(failed)
+	slices.Sort(beside)
+	beside = slices.DeleteFunc(slices.Compact(beside), func(name string) bool { return slices.Contains(failed, name) })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(beside) > 0 && u.markColliding(beside) {
+		r.note(u, "%s: %s failed beside other test processes and passed alone; %s", u.pkg.ImportPath, listOrNone(beside), runApart(beside))
+	}
+	if len(failed) > 0 {
+		u.flaky = append(u.flaky, failed...)
+		r.note(u, "%s: %s failed without a mutant and then passed; a kill by it counts only when it repeats",
+			u.pkg.ImportPath, listOrNone(failed))
+	}
 }
 
 // unsureRepeats is how many more times a run that only unsure tests failed
 // runs before the failure counts.
 const unsureRepeats = 2
 
-// mutantRun runs a test binary with a mutant active. A run that only unsure
-// tests failed runs again, unsureRepeats more times at most, and the first
-// run that does not fail that way stands.
-func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
-	res, err := r.execute(ctx, u, run)
+// mutantRun runs a test binary with the mutant of site active, site -1 when
+// every test of the run reaches it. A run that only unsure tests failed runs
+// again, unsureRepeats more times at most, and the first run that does not
+// fail that way stands.
+func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts, site int) (gotool.Result, error) {
+	res, err := r.execute(ctx, u, run, parts)
 	for range unsureRepeats {
-		if err != nil || !u.onlyUnsure(res) {
+		if err != nil || !u.onlyUnsure(res, site) {
 			break
 		}
-		res, err = r.execute(ctx, u, run)
+		res, err = r.execute(ctx, u, run, parts)
 	}
 	return res, err
 }
@@ -890,14 +1029,20 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run) (gotool
 // when it is flaky or set apart as colliding: a test that fails beside
 // other processes and passes alone may as well fail by chance, as
 // fsnotify's TestScript does under load. When every test collides, none
-// is set apart, and each kill would otherwise cost three runs.
-func (u *unit) onlyUnsure(res gotool.Result) bool {
+// is set apart, and each kill would otherwise cost three runs. So is a
+// test that never reached site when it ran alone: it can fail because the
+// mutant changed what an earlier test left behind, which repeats, or by
+// chance, as gorilla/websocket's proxy tests do on a busy machine.
+func (u *unit) onlyUnsure(res gotool.Result, site int) bool {
 	if res.Passed || res.TimedOut || res.OutOfMemory || len(res.Failed) == 0 ||
 		res.ExitCode == schemata.ExitEndless || res.ExitCode == schemata.ExitMemory {
 		return false
 	}
 	return !slices.ContainsFunc(res.Failed, func(name string) bool {
 		i := slices.Index(u.tests, name)
+		if i >= 0 && site >= 0 && !slices.Contains(u.covering[site], i) {
+			return false
+		}
 		return !slices.Contains(u.flaky, name) && (i < 0 || !slices.Contains(u.apart, i))
 	})
 }
@@ -906,13 +1051,14 @@ func (u *unit) onlyUnsure(res gotool.Result) bool {
 // baselineTries times at most, as the suite without a mutant does: one that
 // then passes is flaky rather than one that needs other tests before it.
 func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, mu *sync.Mutex, alone bool) (gotool.Result, error) {
-	res, err := u.execute(ctx, run)
+	defer r.hold(alone)()
+	res, err := u.execute(ctx, run, share)
 	for try := 1; err == nil && alone && !res.Passed && try < baselineTries; try++ {
-		if res, err = u.execute(ctx, run); err == nil && res.Passed {
+		if res, err = u.execute(ctx, run, share); err == nil && res.Passed {
 			mu.Lock()
 			u.flaky = append(u.flaky, u.tests[i])
 			mu.Unlock()
-			r.note("%s: %s failed alone and then passed; a kill by it counts only when it repeats", u.pkg.ImportPath, u.tests[i])
+			r.note(u, "%s: %s failed alone and then passed; a kill by it counts only when it repeats", u.pkg.ImportPath, u.tests[i])
 		}
 	}
 	return res, err
@@ -930,6 +1076,8 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 		return nil
 	}
 	runs := make([]gotool.Result, 2)
+	// Only the two copies run, so a failure is theirs.
+	release := r.hold(true)
 	err := parallel(ctx, 2, 2, func(_, i int) error {
 		if i == 1 {
 			select {
@@ -941,10 +1089,11 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 		res, err := r.execute(ctx, u, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
 			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-		})
+		}, share)
 		runs[i] = res
 		return err
 	})
+	release()
 	if err != nil {
 		return err
 	}
@@ -960,10 +1109,10 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 	slices.Sort(failed)
 	failed = slices.Compact(failed)
 	if !u.markColliding(failed) {
-		r.note("%s: the suite failed beside a copy of itself and passed alone; its mutants run one at a time", u.pkg.ImportPath)
+		r.note(u, "%s: the suite failed beside a copy of itself and passed alone; its mutants run one at a time", u.pkg.ImportPath)
 		return nil
 	}
-	r.note("%s: %s failed beside a copy of the suite and passed alone; %s",
+	r.note(u, "%s: %s failed beside a copy of the suite and passed alone; %s",
 		u.pkg.ImportPath, listOrNone(failed), runApart(failed))
 	return nil
 }
@@ -1030,27 +1179,49 @@ func (r *runner) checkApart(ctx context.Context, u *unit) error {
 	}
 	skip, _ := u.names(u.apart)
 	run, indexes := r.suiteRun(u, u.bin, overlayEnv(u.bin), skip)
-	release := u.hold(indexes)
-	res, err := u.execute(ctx, run)
+	release := r.hold(u.exclusive(indexes))
+	res, err := u.execute(ctx, run, share)
 	release()
 	if err != nil || res.Passed {
 		return err
 	}
-	r.note("%s: the suite fails without %s; it runs whole, one run at a time", u.pkg.ImportPath, strings.Join(skip, ", "))
+	r.note(u, "%s: the suite fails without %s; it runs whole, one run at a time", u.pkg.ImportPath, strings.Join(skip, ", "))
 	u.apart = nil
 	return nil
 }
 
-// hold waits until a run of the tests at indexes may start and returns the
-// function that ends it. A run that must be exclusive waits for every other
-// run of the package and keeps them waiting.
-func (u *unit) hold(indexes []int) func() {
-	if u.exclusive(indexes) {
-		u.gate.Lock()
-		return u.gate.Unlock
+// runners returns how many runs may be in progress at once: share for each
+// worker, or one with a single worker.
+func (r *runner) runners() int {
+	if r.opts.Workers < 2 {
+		return 1
 	}
-	u.gate.RLock()
-	return u.gate.RUnlock
+	return r.opts.Workers * share
+}
+
+// parts returns how many parts of a worker a run of the tests at indexes
+// takes, nil standing for the whole suite: the processor time they used per
+// second when they ran without a mutant, in parts of one processor, rounded
+// up. A test that sleeps or waits on the network takes little, so more
+// such runs share the workers. A run takes a whole worker when that time is
+// unknown, as off Linux, and with one worker, which runs one process at a
+// time.
+func (r *runner) parts(u *unit, indexes []int) int {
+	if r.opts.Workers < 2 {
+		return share
+	}
+	cpu, wall := u.fullCPU, u.full
+	if indexes != nil {
+		cpu, wall = 0, 0
+		for _, i := range indexes {
+			cpu += u.cpu[i]
+			wall += u.duration[i]
+		}
+	}
+	if cpu <= 0 || wall <= 0 {
+		return share
+	}
+	return min(share, int((share*cpu+wall-1)/wall))
 }
 
 // exclusive reports whether a run of the tests at indexes includes a
@@ -1081,7 +1252,7 @@ func (r *runner) coverAlone(ctx context.Context, u *unit, tests []int, covdata s
 	}
 	if len(collided) > 0 {
 		u.markColliding(collided)
-		r.note("%s: %s failed or skipped beside other test processes and passed alone; %s",
+		r.note(u, "%s: %s failed or skipped beside other test processes and passed alone; %s",
 			u.pkg.ImportPath, strings.Join(collided, ", "), runApart(collided))
 	}
 	return nil
@@ -1245,7 +1416,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	for d, k := range differ {
 		i := picks[k]
 		if !disagree(shared[i], again[k], sharedAgain[d], rebuiltAgain[d]) {
-			r.note("%s:%d %s -> %s: outcome not repeatable (shared %s then %s, rebuilt %s then %s); a test may be flaky",
+			r.note(u, "%s:%d %s -> %s: outcome not repeatable (shared %s then %s, rebuilt %s then %s); a test may be flaky",
 				shared[i].File, shared[i].Line, shared[i].From, shared[i].To,
 				shared[i].Status, sharedAgain[d].Status, again[k].Status, rebuiltAgain[d].Status)
 			continue
@@ -1256,7 +1427,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 			SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
 		})
 	}
-	r.note("%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.mismatches))
+	r.note(u, "%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.mismatches))
 	if len(e.mismatches) > 0 {
 		return e
 	}
@@ -1346,12 +1517,12 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 // selection's, so g then runs one test at a time.
 func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bin string, env []string) (bool, error) {
 	selected, budget := u.names(g)
-	release := u.hold(g)
+	release := r.hold(u.exclusive(g))
 	run, err := r.mutantRun(ctx, u, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		// --matrix runs every covering test, to see which kill.
 		Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
-	})
+	}, r.parts(u, g), -1)
 	release()
 	if err != nil {
 		return false, err
@@ -1399,11 +1570,11 @@ func (r *runner) passTogether(ctx context.Context, u *unit, g []int) (bool, erro
 	if known {
 		return ok, nil
 	}
-	release := u.hold(g)
+	release := r.hold(u.exclusive(g))
 	run, err := r.execute(ctx, u, gotool.Run{
 		Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: u.limit(u.bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: gotool.Selection{Only: names}.Args(),
-	})
+	}, r.parts(u, g))
 	release()
 	if err != nil {
 		return false, err
@@ -1424,7 +1595,7 @@ func (r *runner) passTogether(ctx context.Context, u *unit, g []int) (bool, erro
 // covering tests to the suite, whose kill then need not be the suite's own.
 func (r *runner) confirm(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string, jumped bool) (Mutant, error) {
 	_, skip := r.withoutApart(u, j)
-	suite, err := r.suite(ctx, u, bin, append(slices.Clone(env), overlayEnv(bin)...), skip)
+	suite, err := r.suite(ctx, u, j.site, bin, append(slices.Clone(env), overlayEnv(bin)...), skip)
 	if err != nil {
 		return res, err
 	}
@@ -1471,7 +1642,10 @@ func (s *schedule) run(ctx context.Context) error {
 		s.queue <- task{job: i}
 	}
 	var workers sync.WaitGroup
-	for w := range min(s.r.opts.Workers, max(len(s.jobs), 1)) {
+	// The pool bounds what runs; runs whose tests mostly wait take a part of
+	// a worker each, so there are enough goroutines for share of them on
+	// every worker.
+	for w := range min(s.r.runners(), max(len(s.jobs), 1)) {
 		workers.Go(func() {
 			for t := range s.queue {
 				if err := s.do(ctx, w, t); err != nil {
@@ -1534,14 +1708,15 @@ func (r *runner) withoutApart(u *unit, j job) ([]int, []string) {
 	return slices.DeleteFunc(slices.Clone(covering), func(i int) bool { return slices.Contains(u.apart, i) }), skip
 }
 
-// suite runs the whole suite against bin but the skipped tests, stopping at
-// the first failure. With no test skipped, a colliding test is among those
-// that run, and the run waits for the other runs of the package.
-func (r *runner) suite(ctx context.Context, u *unit, bin string, env, skip []string) (gotool.Result, error) {
+// suite runs the whole suite against bin, with the mutant of site active,
+// but the skipped tests, stopping at the first failure. With no test
+// skipped, a colliding test is among those that run, and the run waits for
+// the other runs of the package.
+func (r *runner) suite(ctx context.Context, u *unit, site int, bin string, env, skip []string) (gotool.Result, error) {
 	run, indexes := r.suiteRun(u, bin, env, skip)
-	release := u.hold(indexes)
+	release := r.hold(u.exclusive(indexes))
 	defer release()
-	return r.mutantRun(ctx, u, run)
+	return r.mutantRun(ctx, u, run, r.parts(u, nil), site)
 }
 
 // suiteRun returns the run of the whole suite against bin but the skipped
@@ -1621,7 +1796,9 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 		names, took := u.names(u.covering[j.site])
 		whole.Timeout, whole.Args = u.limit(bin, took), gotool.Selection{Only: names, FailFast: true}.Args()
 	}
-	run, err := r.mutantRun(ctx, u, whole)
+	release := r.hold(true)
+	run, err := r.mutantRun(ctx, u, whole, share, j.site)
+	release()
 	if err != nil {
 		return err
 	}
@@ -1751,7 +1928,14 @@ const retryFactor = 4
 
 // execute starts one test process of u and counts it. With the cache on,
 // the process logs what its tests read, and u adds that to its inputs.
-func (u *unit) execute(ctx context.Context, run gotool.Run) (gotool.Result, error) {
+func (u *unit) execute(ctx context.Context, run gotool.Run, parts int) (gotool.Result, error) {
+	if parts <= 0 {
+		parts = share
+	}
+	if err := u.pool.acquire(ctx, u.rank, parts); err != nil {
+		return gotool.Result{}, err
+	}
+	defer u.pool.release(parts)
 	n := u.starts.Add(1)
 	if !u.logInputs {
 		return gotool.Execute(ctx, run)
@@ -1782,6 +1966,10 @@ func stopped(res gotool.Result) bool {
 
 // build compiles one test binary of u and counts it.
 func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
+	if err := u.pool.acquire(ctx, u.rank, share); err != nil {
+		return err
+	}
+	defer u.pool.release(share)
 	u.builds.Add(1)
 	return gotool.BuildTest(ctx, o)
 }
@@ -1791,14 +1979,14 @@ func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 // share, so a run that hits it runs once more with retryFactor times the
 // time before it counts as timed out. A mutant that loops stops itself by
 // its run count instead; one that blocks waits out both runs.
-func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
-	res, err := u.execute(ctx, run)
+func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts int) (gotool.Result, error) {
+	res, err := u.execute(ctx, run, parts)
 	if err != nil || !res.TimedOut {
 		return res, err
 	}
 	run.Timeout *= retryFactor
 	r.retried.Add(1)
-	res, err = u.execute(ctx, run)
+	res, err = u.execute(ctx, run, parts)
 	if err == nil && !res.TimedOut {
 		r.retriedInTime.Add(1)
 	}
