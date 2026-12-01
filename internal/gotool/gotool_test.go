@@ -206,3 +206,15 @@ func TestTestBinaryNamesTheBinaryAsGoTestDoes(t *testing.T) {
 		})
 	}
 }
+
+func TestCoverTextWritesNothingForAnEmptyDirectory(t *testing.T) {
+	t.Parallel()
+	out := filepath.Join(t.TempDir(), "children.out")
+	ok, err := CoverText(context.Background(), t.TempDir(), out)
+	if err != nil || ok {
+		t.Fatalf("CoverText = %v, %v; want false, nil", ok, err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("CoverText wrote %s: %v", out, err)
+	}
+}

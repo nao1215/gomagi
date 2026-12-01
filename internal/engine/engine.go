@@ -278,6 +278,10 @@ type unit struct {
 	duration []time.Duration
 	excluded []bool
 	covering [][]int
+	// reach marks the sites no test reaches alone that the whole suite
+	// reaches, such as code only a test that fails alone runs: their
+	// mutants go straight to the whole suite.
+	reach []bool
 	// runs is how many times each site ran across the whole suite without
 	// a mutant; it sets how often a mutant may run before it is an endless
 	// loop.
@@ -654,6 +658,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
 		return err
 	}
+	if err := r.reachBySuite(ctx, u, covdata); err != nil {
+		return err
+	}
 	u.apart = u.setApart()
 	for s := range u.covering {
 		sort.Slice(u.covering[s], func(a, b int) bool {
@@ -669,8 +676,17 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 // did not is left for coverAlone; alone, a failing test is excluded.
 func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *sync.Mutex, alone bool) (bool, error) {
 	profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
+	// Each test gets its own GOCOVERDIR, which holds what the child
+	// processes it starts from its binary executed.
+	children := filepath.Join(covdata, strconv.Itoa(i))
+	if err := os.RemoveAll(children); err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(children, 0o750); err != nil {
+		return false, err
+	}
 	run := gotool.Run{
-		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata}, TempRoot: r.tmp,
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
 		Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
 	}
 	res, err := r.coverRun(ctx, u, i, run, mu, alone)
@@ -689,29 +705,88 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		r.note("%s: %s fails when run alone; it is used only in whole-suite runs", u.pkg.ImportPath, u.tests[i])
 		return false, nil
 	}
-	b, err := os.ReadFile(profile) // #nosec G304 -- the profile path is inside gomagi's work directory.
+	lines, err := readCoverage(ctx, u, profile, children)
 	if err != nil {
 		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
-	}
-	lines, err := coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
-	if err != nil {
-		return false, err
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	for s := range u.sites {
 		site := &u.sites[s]
-		runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
+		runs := siteRuns(lines, site)
 		u.runs[s] += runs
-		if b := site.Body; b[0] > 0 {
-			// A loop header also runs once per iteration of the body.
-			u.runs[s] += lines.FirstIn(site.File, coverage.Pos{Line: b[0], Column: b[1]}, coverage.Pos{Line: b[2], Column: b[3]})
-		}
 		if site.Constant || site.Init || runs > 0 {
 			u.covering[s] = append(u.covering[s], i)
 		}
 	}
 	return clean, nil
+}
+
+// readCoverage reads the profile a test process wrote together with what
+// the child processes it started wrote into children.
+func readCoverage(ctx context.Context, u *unit, profile, children string) (coverage.Executed, error) {
+	b, err := os.ReadFile(profile) // #nosec G304 -- the profile path is inside gomagi's work directory.
+	if err != nil {
+		return nil, err
+	}
+	text := profile + ".children"
+	ok, err := gotool.CoverText(ctx, children, text)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		more, err := os.ReadFile(text) // #nosec G304 -- see above.
+		if err != nil {
+			return nil, err
+		}
+		b = append(append(b, '\n'), more...)
+	}
+	return coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
+}
+
+// siteRuns returns how many times lines ran the site.
+func siteRuns(lines coverage.Executed, site *mutant.Site) int64 {
+	runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
+	if b := site.Body; b[0] > 0 {
+		// A loop header also runs once per iteration of the body.
+		runs += lines.FirstIn(site.File, coverage.Pos{Line: b[0], Column: b[1]}, coverage.Pos{Line: b[2], Column: b[3]})
+	}
+	return runs
+}
+
+// reachBySuite runs the whole suite once in the coverage build when a test
+// failed alone, and marks the sites that only the suite reaches.
+func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) error {
+	u.reach = make([]bool, len(u.sites))
+	if !slices.Contains(u.excluded, true) || r.opts.SkipSuite {
+		return nil
+	}
+	profile := filepath.Join(u.work, "cover-suite.out")
+	children := filepath.Join(covdata, "suite")
+	if err := os.MkdirAll(children, 0o750); err != nil {
+		return err
+	}
+	res, err := gotool.Execute(ctx, gotool.Run{
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
+		Args: gotool.Selection{CoverProfile: profile}.Args(),
+	})
+	if err != nil || !res.Passed {
+		return err
+	}
+	lines, err := readCoverage(ctx, u, profile, children)
+	if err != nil {
+		return fmt.Errorf("read coverage of the whole suite: %w", err)
+	}
+	for s := range u.sites {
+		if len(u.covering[s]) > 0 {
+			continue
+		}
+		if runs := siteRuns(lines, &u.sites[s]); runs > 0 {
+			u.reach[s] = true
+			u.runs[s] += runs
+		}
+	}
+	return nil
 }
 
 // baselineTries is how many times the suite may run without a mutant
@@ -965,7 +1040,7 @@ func jobs(u *unit) ([]job, []Mutant) {
 			switch {
 			case m.NotViable:
 				results = append(results, newResult(site, m, NotViable))
-			case len(u.covering[s]) == 0:
+			case len(u.covering[s]) == 0 && !u.reach[s]:
 				results = append(results, newResult(site, m, NotCovered))
 			default:
 				out = append(out, job{site: s, m: m})

@@ -132,6 +132,21 @@ func parseCompileErrors(dir string, out []byte) []CompileError {
 	return errs
 }
 
+// CoverText converts the coverage data that instrumented processes wrote
+// into dir, through GOCOVERDIR, into a text profile at out. It reports
+// false, writing nothing, when dir holds no data.
+func CoverText(ctx context.Context, dir, out string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return false, err
+	}
+	cmd := exec.CommandContext(ctx, "go", "tool", "covdata", "textfmt", "-i="+dir, "-o="+out) // #nosec G204 -- both paths are in gomagi's work directory.
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return false, fmt.Errorf("go tool covdata textfmt: %w: %s", err, strings.TrimSpace(string(b)))
+	}
+	return true, nil
+}
+
 // ListTests returns the tests, examples and fuzz targets of a test binary,
 // in the order the binary lists them. Benchmarks are left out.
 func ListTests(ctx context.Context, bin, dir string) ([]string, error) {
