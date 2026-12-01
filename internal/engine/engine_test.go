@@ -157,6 +157,9 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// kept. It used to run alone after the others, in a process where
 		// nothing was kept, so the mutant of Zero lived.
 		{"apartstate", map[string]Status{"11:11 ARITHMETIC_BASE": Killed}, false},
+		// TestUse skips alone, so its coverage alone held nothing and the
+		// mutant of Triple was not covered, though the suite kills it.
+		{"skipalone", map[string]Status{"16:11 ARITHMETIC_BASE": Killed}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {

@@ -294,7 +294,10 @@ type unit struct {
 	tests    []string
 	duration []time.Duration
 	excluded []bool
-	covering [][]int
+	// skippedAlone reports that a test skipped something when it ran alone
+	// for its coverage.
+	skippedAlone bool
+	covering     [][]int
 	// logInputs has every test process log what it reads, when the cache
 	// is on. inputs gathers what all of them read; inputsLost is set when
 	// a log could not be read, and then the result is not stored.
@@ -717,6 +720,13 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		return false, nil
 	}
 	u.duration[i] = res.Elapsed
+	if len(res.Skipped) > 0 {
+		// A test that skips alone may reach in the whole suite what it
+		// did not reach here.
+		mu.Lock()
+		u.skippedAlone = true
+		mu.Unlock()
+	}
 	if !res.Passed {
 		// A test that only passes after others ran cannot be run alone;
 		// the whole-suite confirmation still uses it.
@@ -779,10 +789,12 @@ func siteRuns(lines coverage.Executed, site *mutant.Site) int64 {
 }
 
 // reachBySuite runs the whole suite once in the coverage build when a test
-// failed alone, and marks the sites that only the suite reaches.
+// failed or skipped alone, and marks the sites that only the suite reaches.
+// When that run fails, every site no test reached alone is marked, so its
+// mutants run the whole suite rather than count as not covered.
 func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) error {
 	u.reach = make([]bool, len(u.sites))
-	if !slices.Contains(u.excluded, true) || r.opts.SkipSuite {
+	if (!slices.Contains(u.excluded, true) && !u.skippedAlone) || r.opts.SkipSuite {
 		return nil
 	}
 	profile := filepath.Join(u.work, "cover-suite.out")
@@ -794,8 +806,15 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
 		Args: gotool.Selection{CoverProfile: profile}.Args(),
 	})
-	if err != nil || !res.Passed {
+	if err != nil {
 		return err
+	}
+	if !res.Passed {
+		r.note("%s: the whole suite failed with coverage; its mutants no test reaches alone run against the whole suite", u.pkg.ImportPath)
+		for s := range u.sites {
+			u.reach[s] = len(u.covering[s]) == 0
+		}
+		return nil
 	}
 	lines, err := readCoverage(ctx, u, profile, children)
 	if err != nil {
