@@ -289,6 +289,11 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 
 func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		// The start-up of a process on a Windows runner varies by more
+		// than collideSkew, so the second copy may reach the test first.
+		t.Skip("process start-up on Windows varies by more than the skew")
+	}
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "skewcollide"))
 	if err != nil {
 		t.Fatal(err)
