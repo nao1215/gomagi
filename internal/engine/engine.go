@@ -989,25 +989,11 @@ func (r *runner) first(ctx context.Context, u *unit, w int, j job) (_ Mutant, op
 
 func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 	jobs, results := jobs(u)
-	out := make([]Mutant, len(jobs))
-	open := make([]bool, len(jobs))
-	jumped := make([]bool, len(jobs))
-	reported := make([]bool, len(jobs))
-	err := parallel(ctx, r.opts.Workers, len(jobs), func(w, i int) error {
-		var err error
-		out[i], open[i], jumped[i], err = r.first(ctx, u, w, jobs[i])
-		if err == nil && !open[i] && (out[i].Status != Lived || len(r.apartFor(u, jobs[i])) == 0) {
-			reported[i] = true
-			r.finished(u, out[i])
-		}
-		return err
-	})
-	if err != nil {
+	sc := &schedule{r: r, u: u, jobs: jobs, out: make([]Mutant, len(jobs)), jumped: make([]bool, len(jobs)), reported: make([]bool, len(jobs))}
+	if err := sc.run(ctx); err != nil {
 		return nil, err
 	}
-	if err := r.confirmGroups(ctx, u, jobs, out, open, jumped); err != nil {
-		return nil, err
-	}
+	out, reported := sc.out, sc.reported
 	for i := range out {
 		if reported[i] {
 			continue
@@ -1247,70 +1233,187 @@ func (r *runner) confirm(ctx context.Context, u *unit, j job, res Mutant, bin st
 	return res, nil
 }
 
+// groupFrom is how long the whole suite has to take without a mutant for
+// the mutants the covering tests let live to run it in groups.
+const groupFrom = time.Second
+
 // groupSize is how many switched mutants the covering tests let live run
 // the whole suite together. A suite that passes with all of them active
 // lets each live; one that fails is split until each mutant runs alone.
 const groupSize = 8
 
-// confirmGroups confirms the open jobs of out with the whole suite, in
-// groups whose mutants lie in different functions, so that two mutants of
-// one function cannot hide each other's effect.
-func (r *runner) confirmGroups(ctx context.Context, u *unit, jobs []job, out []Mutant, open, jumped []bool) error {
-	var groups [][]int
-	for i := range jobs {
-		if !open[i] {
-			continue
-		}
-		fn := u.sites[jobs[i].site].Func
-		k := slices.IndexFunc(groups, func(g []int) bool {
-			return len(g) < groupSize && !slices.ContainsFunc(g, func(o int) bool { return u.sites[jobs[o].site].Func == fn })
-		})
-		if k < 0 {
-			groups = append(groups, nil)
-			k = len(groups) - 1
-		}
-		groups[k] = append(groups[k], i)
-	}
-	return parallel(ctx, r.opts.Workers, len(groups), func(_, g int) error {
-		return r.confirmGroup(ctx, u, jobs, out, jumped, groups[g])
-	})
+// schedule runs the mutants of one package on the workers from one queue:
+// each job through its covering tests first, then the whole suite for the
+// mutants those tests let live, in groups that start as soon as they fill
+// and whose halves go back to the queue when they fail, so that a slow
+// group never holds the other workers back.
+type schedule struct {
+	r        *runner
+	u        *unit
+	jobs     []job
+	out      []Mutant
+	jumped   []bool
+	reported []bool
+
+	queue   chan task
+	pending sync.WaitGroup
+	mu      sync.Mutex
+	partial [][]int
+	checked int
+	err     error
 }
 
-// confirmGroup runs the whole suite with the mutants of group active
-// together, and splits the group in halves when it fails.
-func (r *runner) confirmGroup(ctx context.Context, u *unit, jobs []job, out []Mutant, jumped []bool, group []int) error {
+// task is a job's own run, or with group set, a whole-suite run of the
+// jobs at those indexes.
+type task struct {
+	job   int
+	group []int
+}
+
+func (s *schedule) run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Every job is checked once and sits in at most one group of each
+	// level of halving, and a group that hits the clock splits into
+	// single jobs: four times the jobs bounds the tasks ever queued.
+	s.queue = make(chan task, 4*len(s.jobs)+1)
+	s.pending.Add(len(s.jobs))
+	for i := range s.jobs {
+		s.queue <- task{job: i}
+	}
+	var workers sync.WaitGroup
+	for w := range min(s.r.opts.Workers, max(len(s.jobs), 1)) {
+		workers.Go(func() {
+			for t := range s.queue {
+				if err := s.do(ctx, w, t); err != nil {
+					s.fail(err)
+					cancel()
+				}
+				s.pending.Done()
+			}
+		})
+	}
+	s.pending.Wait()
+	close(s.queue)
+	workers.Wait()
+	return s.err
+}
+
+func (s *schedule) fail(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err == nil {
+		s.err = err
+	}
+}
+
+func (s *schedule) push(t task) {
+	s.pending.Add(1)
+	s.queue <- t
+}
+
+func (s *schedule) do(ctx context.Context, w int, t task) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if t.group != nil {
+		return s.confirm(ctx, t.group)
+	}
+	i := t.job
+	res, open, jumped, err := s.r.first(ctx, s.u, w, s.jobs[i])
+	if err != nil {
+		return err
+	}
+	s.out[i], s.jumped[i] = res, jumped
+	if !open && (res.Status != Lived || len(s.r.apartFor(s.u, s.jobs[i])) == 0) {
+		s.reported[i] = true
+		s.r.finished(s.u, res)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case open && s.u.full < groupFrom:
+		// A quick suite saves little in a group and costs a run at each
+		// split, so each mutant runs it on its own.
+		s.push(task{group: []int{i}})
+	case open:
+		s.add(i)
+	}
+	s.checked++
+	if s.checked == len(s.jobs) {
+		for _, g := range s.partial {
+			s.push(task{group: g})
+		}
+		s.partial = nil
+	}
+	return nil
+}
+
+// add puts job i in the first group with room and no job of the same
+// function, and queues the group when it fills. The caller holds mu.
+func (s *schedule) add(i int) {
+	fn := s.u.sites[s.jobs[i].site].Func
+	k := slices.IndexFunc(s.partial, func(g []int) bool {
+		return !slices.ContainsFunc(g, func(o int) bool { return s.u.sites[s.jobs[o].site].Func == fn })
+	})
+	if k < 0 {
+		s.partial = append(s.partial, nil)
+		k = len(s.partial) - 1
+	}
+	s.partial[k] = append(s.partial[k], i)
+	if len(s.partial[k]) == groupSize {
+		s.push(task{group: s.partial[k]})
+		s.partial = slices.Delete(s.partial, k, k+1)
+	}
+}
+
+// confirm runs the whole suite with the mutants of group active together.
+// A group that passes lets each of them live; one that fails goes back to
+// the queue in halves when a test failed, and as single mutants when the
+// run hit the clock, a guard or the memory limit. A group run is not given
+// the second chance a single mutant's run gets, so a mutant that blocks
+// costs one time limit for its group rather than one at every halving.
+func (s *schedule) confirm(ctx context.Context, group []int) error {
+	r, u := s.r, s.u
 	if len(group) == 1 {
 		i := group[0]
-		res, err := r.confirm(ctx, u, jobs[i], out[i], u.bin, r.switchEnv(u, jobs[i]), jumped[i])
-		out[i] = res
+		res, err := r.confirm(ctx, u, s.jobs[i], s.out[i], u.bin, r.switchEnv(u, s.jobs[i]), s.jumped[i])
+		s.out[i] = res
 		return err
 	}
 	ids := make([]string, len(group))
 	var limit int64
 	for k, i := range group {
-		ids[k] = strconv.Itoa(jobs[i].m.ID)
-		limit += hitLimit(u.runs[jobs[i].site])
+		ids[k] = strconv.Itoa(s.jobs[i].m.ID)
+		limit += hitLimit(u.runs[s.jobs[i].site])
 	}
 	env := []string{
 		schemata.EnvActive + "=" + strings.Join(ids, ","),
 		schemata.EnvHitLimit + "=" + strconv.FormatInt(limit, 10),
 		schemata.EnvMemoryLimit + "=" + strconv.FormatUint(r.opts.MemoryLimit, 10),
 	}
-	_, skip := r.withoutApart(u, jobs[group[0]])
-	suite, err := r.suite(ctx, u, u.bin, append(env, overlayEnv(u.bin)...), skip)
+	_, skip := r.withoutApart(u, s.jobs[group[0]])
+	run, indexes := r.suiteRun(u, u.bin, append(env, overlayEnv(u.bin)...), skip)
+	release := u.hold(indexes)
+	suite, err := gotool.Execute(ctx, run)
+	release()
 	if err != nil {
 		return err
 	}
-	// A group that passes lets each of its mutants live.
 	var probe Mutant
 	if !outcome(&probe, suite) {
 		return nil
 	}
-	half := len(group) / 2
-	if err := r.confirmGroup(ctx, u, jobs, out, jumped, group[:half]); err != nil {
-		return err
+	if probe.Status == Killed && !probe.OutOfMemory {
+		half := len(group) / 2
+		s.push(task{group: group[:half:half]})
+		s.push(task{group: group[half:]})
+		return nil
 	}
-	return r.confirmGroup(ctx, u, jobs, out, jumped, group[half:])
+	for k := range group {
+		s.push(task{group: group[k : k+1 : k+1]})
+	}
+	return nil
 }
 
 // withoutApart returns the tests that cover j's site and the tests the
@@ -1328,16 +1431,25 @@ func (r *runner) withoutApart(u *unit, j job) ([]int, []string) {
 // the first failure. With no test skipped, a colliding test is among those
 // that run, and the run waits for the other runs of the package.
 func (r *runner) suite(ctx context.Context, u *unit, bin string, env, skip []string) (gotool.Result, error) {
+	run, indexes := r.suiteRun(u, bin, env, skip)
+	release := u.hold(indexes)
+	defer release()
+	return r.mutantRun(ctx, u, run)
+}
+
+// suiteRun returns the run of the whole suite against bin but the skipped
+// tests, stopping at the first failure, and the tests it holds the gate of
+// the package for: none when the colliding tests are skipped, every one
+// otherwise.
+func (r *runner) suiteRun(u *unit, bin string, env, skip []string) (gotool.Run, []int) {
 	indexes := []int(nil)
 	if skip != nil {
 		indexes = []int{}
 	}
-	release := u.hold(indexes)
-	defer release()
-	return r.mutantRun(ctx, u, gotool.Run{
+	return gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: gotool.Selection{Skip: skip, FailFast: true}.Args(),
-	})
+	}, indexes
 }
 
 // runEach runs each of jobs with run on the workers, then settles the

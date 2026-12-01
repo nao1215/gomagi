@@ -91,8 +91,8 @@ func _gomagiEnv(name string) int64 {
 }
 
 // _gomagiParse reads a comma-separated list of mutant IDs. One ID is
-// compared on its own; several go into a set, which costs a lookup.
-func _gomagiParse(list string) (int, map[int]bool) {
+// compared on its own; several go into a bit set, one bit per ID.
+func _gomagiParse(list string) (int, []uint64) {
 	var ids []int
 	for start, i := 0, 0; i <= len(list); i++ {
 		if i < len(list) && list[i] != ',' {
@@ -109,16 +109,21 @@ func _gomagiParse(list string) (int, map[int]bool) {
 	case 1:
 		return ids[0], nil
 	}
-	set := make(map[int]bool, len(ids))
+	var set []uint64
 	for _, id := range ids {
-		set[id] = true
+		for len(set) <= id>>6 {
+			set = append(set, 0)
+		}
+		set[id>>6] |= 1 << (id & 63)
 	}
 	return 0, set
 }
 
 // _gomagiOn reports whether mutant id is active, and counts the run.
 func _gomagiOn(id int) bool {
-	if id == 0 || (id != _gomagiActive && !_gomagiSet[id]) {
+	// Every site checks its mutants on every run, so the common case, a
+	// mutant that is not active, costs two comparisons.
+	if id == 0 || (id != _gomagiActive && (id>>6 >= len(_gomagiSet) || _gomagiSet[id>>6]&(1<<(id&63)) == 0)) {
 		return false
 	}
 	n := _gomagiHits.Add(1)
