@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -862,6 +863,49 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) {
 			}
 			if c.wantFlaky != nil && !strings.Contains(progress.String(), "TestFlaky failed without a mutant and then passed") {
 				t.Errorf("the progress does not name the flaky test:\n%s", progress.String())
+			}
+		})
+	}
+}
+
+func TestCoverRunTellsAFlakyTestFromOneThatNeedsOthers(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name      string
+		fails     string
+		alone     bool
+		passed    bool
+		runs      int
+		wantFlaky []string
+	}{
+		{"a test that fails once alone is flaky", "1", true, true, 2, []string{"TestA"}},
+		{"a test that always fails alone needs others", "1 2 3", true, false, 3, nil},
+		{"beside other processes a failure is left for later", "1", false, false, 1, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			script := `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
+for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: TestA (0.00s)"; echo FAIL; exit 1; fi; done
+echo PASS`
+			var progress notes
+			r := &runner{opts: Options{Observer: &progress}}
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, tests: []string{"TestA"}}
+			var mu sync.Mutex
+			res, err := r.coverRun(context.Background(), u, 0, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, &mu, c.alone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "count")) // #nosec G304 -- the file is in this test's temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runs := strings.TrimSpace(string(b)); res.Passed != c.passed || runs != strconv.Itoa(c.runs) || !reflect.DeepEqual(u.flaky, c.wantFlaky) {
+				t.Errorf("passed %t after %s runs, flaky %v; want %t after %d, flaky %v", res.Passed, runs, u.flaky, c.passed, c.runs, c.wantFlaky)
 			}
 		})
 	}

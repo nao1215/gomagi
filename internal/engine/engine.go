@@ -669,10 +669,11 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 // did not is left for coverAlone; alone, a failing test is excluded.
 func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *sync.Mutex, alone bool) (bool, error) {
 	profile := filepath.Join(u.work, "cover-"+strconv.Itoa(i)+".out")
-	res, err := gotool.Execute(ctx, gotool.Run{
+	run := gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + covdata}, TempRoot: r.tmp,
 		Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
-	})
+	}
+	res, err := r.coverRun(ctx, u, i, run, mu, alone)
 	if err != nil {
 		return false, err
 	}
@@ -781,6 +782,22 @@ func (u *unit) onlyUnsure(res gotool.Result) bool {
 		i := slices.Index(u.tests, name)
 		return !slices.Contains(u.flaky, name) && (i < 0 || !slices.Contains(u.apart, i))
 	})
+}
+
+// coverRun runs test i for its coverage. Alone, a failing test runs again,
+// baselineTries times at most, as the suite without a mutant does: one that
+// then passes is flaky rather than one that needs other tests before it.
+func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, mu *sync.Mutex, alone bool) (gotool.Result, error) {
+	res, err := gotool.Execute(ctx, run)
+	for try := 1; err == nil && alone && !res.Passed && try < baselineTries; try++ {
+		if res, err = gotool.Execute(ctx, run); err == nil && res.Passed {
+			mu.Lock()
+			u.flaky = append(u.flaky, u.tests[i])
+			mu.Unlock()
+			r.note("%s: %s failed alone and then passed; a kill by it counts only when it repeats", u.pkg.ImportPath, u.tests[i])
+		}
+	}
+	return res, err
 }
 
 // collide runs two copies of the whole suite at once, as mutants run the
