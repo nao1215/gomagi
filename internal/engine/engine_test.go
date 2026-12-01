@@ -336,6 +336,21 @@ func TestRunSplitsAGroupTheSuiteKills(t *testing.T) {
 	}
 }
 
+func TestRunNamesTheTestBinaryAsGoTestDoes(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "binname"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 || pkgs[0].Mutants[0].Status != Killed {
+		t.Fatalf("got %+v, want one killed mutant", pkgs)
+	}
+}
+
 func TestSetApart(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

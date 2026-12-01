@@ -352,7 +352,13 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	// The rewriting keeps every line in place, so the unmodified package
 	// built with coverage tells which lines each test runs. It builds while
 	// the rewritten package compiles.
-	u.coverBin = gotool.TestBinary(u.work, "cover")
+	// The coverage build has a directory of its own, since it takes the
+	// same file name as the shared binary, the one go test gives it.
+	coverDir := filepath.Join(u.work, "cover")
+	if err := os.MkdirAll(coverDir, 0o750); err != nil {
+		return res, fmt.Errorf("create coverage build directory: %w", err)
+	}
+	u.coverBin = gotool.TestBinary(coverDir, p.ImportPath)
 	coverErr := make(chan error, 1)
 	go func() {
 		coverErr <- gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
@@ -474,7 +480,7 @@ func (r *runner) included(sites []mutant.Site) []mutant.Site {
 // buildShared compiles the test binary that holds every switchable mutant,
 // moving sites to the one-at-a-time path while the compiler rejects them.
 func (r *runner) buildShared(ctx context.Context, u *unit) error {
-	u.bin = gotool.TestBinary(u.work, "shared")
+	u.bin = gotool.TestBinary(u.work, u.pkg.ImportPath)
 	overlayFile := filepath.Join(u.work, overlayName)
 	for range maxRewriteAttempts {
 		overlay, err := r.writeRewrite(u)
@@ -1489,7 +1495,7 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
 		return "", false, err
 	}
-	bin := gotool.TestBinary(dir, "single")
+	bin := gotool.TestBinary(dir, u.pkg.ImportPath)
 	err := gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
 	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
 		return "", false, nil
