@@ -3,6 +3,7 @@
 package load
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -40,12 +41,13 @@ var ErrNoPackages = errors.New("no packages matched")
 
 // Packages loads the packages that patterns name, resolved from dir, with
 // the given build tags (comma separated, may be empty), and finds their
-// mutants.
-func Packages(dir string, patterns []string, tags string) ([]Package, error) {
+// mutants. Cancelling ctx stops the go command it runs.
+func Packages(ctx context.Context, dir string, patterns []string, tags string) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
-		Dir: dir,
+		Context: ctx,
+		Dir:     dir,
 	}
 	if tags != "" {
 		cfg.BuildFlags = []string{"-tags=" + tags}

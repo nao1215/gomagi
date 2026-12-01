@@ -1,6 +1,7 @@
 package load
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ func TestPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgs, err := Packages(dir, []string{"."}, "")
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,10 +51,25 @@ func TestPackagesErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(empty, "docs"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Packages(empty, []string{"./..."}, ""); !errors.Is(err, ErrNoPackages) {
+	if _, err := Packages(context.Background(), empty, []string{"./..."}, ""); !errors.Is(err, ErrNoPackages) {
 		t.Errorf("a module without Go files: err = %v, want ErrNoPackages", err)
 	}
-	if _, err := Packages(dir, []string{"./missing"}, ""); err == nil {
+	if _, err := Packages(context.Background(), dir, []string{"./missing"}, ""); err == nil {
 		t.Error("a missing directory: err = nil, want an error")
+	}
+}
+
+// TestPackagesStopsWhenCancelled: loading ran the go command without the
+// context, so an interrupt waited for it.
+func TestPackagesStopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Packages(ctx, dir, []string{"."}, ""); !errors.Is(err, context.Canceled) {
+		t.Errorf("Packages after cancel = %v, want context.Canceled", err)
 	}
 }

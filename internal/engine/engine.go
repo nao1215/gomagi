@@ -195,7 +195,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	pkgs, err := load.Packages(o.Dir, o.Patterns, o.Tags)
+	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags)
 	if err != nil {
 		return nil, err
 	}
