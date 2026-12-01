@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-02
+
 ### Changed
 
 - Packages overlap: one compiles and measures its coverage while another's mutants run, and a package waiting for its last mutant leaves its idle workers to the next, the package with the most mutants first. The test processes of all of them stay within `--workers`, the progress still comes in import path order, and a run that must be alone, such as one that includes a colliding test, now waits for the test processes of every package.
