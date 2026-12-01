@@ -17,6 +17,7 @@ import (
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
 	"github.com/nao1215/gomagi/internal/mutant"
+	"github.com/nao1215/gomagi/internal/schemata"
 )
 
 func TestRunOnFixture(t *testing.T) {
@@ -840,7 +841,10 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 	}{
 		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 2},
 		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
-		{"a failure of a test that is not flaky counts at once", "1 2 3", "TestSteady", false, 1},
+		{"a failure of a test that is not flaky counts when it repeats once", "1 2 3", "TestSteady", false, 2},
+		// gorilla/websocket's proxy tests fail one run in thirty without a
+		// mutant; one such failure must not kill.
+		{"a test that fails once and then passes does not kill", "1", "TestSteady", true, 2},
 		{"a test set apart as colliding is as unsure as a flaky one", "1", "TestCollide", true, 2},
 		// A whole-suite run fails by a test that never reached the mutant's
 		// site; under load such a test may fail by chance, as gorilla/websocket's
@@ -856,8 +860,8 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test + ` (0.00s)"; echo FAIL; exit 1; fi; done
 echo PASS`
 			r := newRunner(Options{}, "", 1)
-			u := &unit{flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
-			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, 0)
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, job{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -867,6 +871,9 @@ echo PASS`
 			}
 			if runs := strings.TrimSpace(string(b)); res.Passed != c.passed || runs != strconv.Itoa(c.runs) {
 				t.Errorf("passed %t after %s runs, want %t after %d", res.Passed, runs, c.passed, c.runs)
+			}
+			if c.passed && !u.isFlaky(c.test) && c.test != "TestCollide" {
+				t.Errorf("%s failed and then passed but is not flaky (flaky: %v)", c.test, u.flaky)
 			}
 		})
 	}
@@ -956,8 +963,7 @@ echo PASS`
 			var progress notes
 			r := newRunner(Options{Observer: &progress}, "", 1)
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, tests: []string{"TestA"}}
-			var mu sync.Mutex
-			res, err := r.coverRun(context.Background(), u, 0, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, &mu, c.alone)
+			res, err := r.coverRun(context.Background(), u, 0, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, c.alone)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -976,6 +982,58 @@ echo PASS`
 // on a quieter machine than the one the mutants share, so a run that hits
 // it once runs again with more time before it counts as timed out. The
 // script is slow the first time only, as a run on a busy machine is.
+// TestExecuteGivesARunStoppedAsEndlessASecondChance: tidwall/pretty's
+// break -> continue in a backslash scan runs the scan to its start every
+// time, eleven million times over its suite, and still ends in a quarter of
+// a second with every test passing. The run count stopped it as an endless
+// loop, so it counted as timed out where a separate build lived.
+func TestExecuteGivesARunStoppedAsEndlessASecondChance(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	// Each script logs the run count it got, then ends as the case says.
+	const logged = `echo $GOMAGI_HIT_LIMIT >> limits; `
+	cases := []struct {
+		name     string
+		script   string
+		passed   bool
+		endless  bool
+		finished int64
+	}{
+		{"a run that ends under a higher limit stands", logged + `[ "$GOMAGI_HIT_LIMIT" -gt 1000000 ] && exit 0; exit 97`, true, false, 1},
+		{"a run that loops under the higher limit too is endless", logged + `exit 97`, false, true, 0},
+		// calc's Countdown with n++ appends as it loops and can reach the
+		// memory limit before the higher count; it is still endless.
+		{"a run a guard stops on the second chance stays endless", logged + `[ "$GOMAGI_HIT_LIMIT" -gt 1000000 ] && exit 98; exit 97`, false, true, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			r := newRunner(Options{}, "", 1)
+			run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", c.script}, Env: []string{schemata.EnvHitLimit + "=1000000"}, Timeout: 10 * time.Second}
+			res, err := r.execute(context.Background(), &unit{}, run, share, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Passed != c.passed || (res.ExitCode == schemata.ExitEndless) != c.endless {
+				t.Errorf("passed %t, exit %d; want passed %t, endless %t", res.Passed, res.ExitCode, c.passed, c.endless)
+			}
+			if r.endless.Load() != 1 || r.endlessFinished.Load() != c.finished {
+				t.Errorf("counted %d second chances, %d finished; want 1 and %d", r.endless.Load(), r.endlessFinished.Load(), c.finished)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "limits")) // #nosec G304 -- the file is in this test's temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Fields(string(b)); !reflect.DeepEqual(got, []string{"1000000", "10000000"}) {
+				t.Errorf("limits %v, want 1000000 then 10000000", got)
+			}
+		})
+	}
+}
+
 func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -984,7 +1042,7 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	dir := t.TempDir()
 	r := newRunner(Options{}, "", 1)
 	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
-	res, err := r.execute(context.Background(), &unit{}, run, share)
+	res, err := r.execute(context.Background(), &unit{}, run, share, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

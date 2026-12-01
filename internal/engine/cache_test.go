@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -98,11 +99,11 @@ func TestLoadCachedIgnoresWhatIsNotAResult(t *testing.T) {
 	}
 	mod := filepath.Join(string(filepath.Separator)+"m", "mod")
 	want := Package{ImportPath: "example.com/p", Dir: filepath.Join(mod, "p"), Mutants: []Mutant{{Status: Killed, File: filepath.Join(mod, "p", "p.go")}}}
-	if err := r.storeCached("stored", mod, want, testInputs{}); err != nil {
+	if err := r.storeCached("stored", mod, want, testInputs{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := r.loadCached("stored", mod); !ok || !reflect.DeepEqual(got, want) {
-		t.Errorf("loadCached = %+v, %t; want %+v", got, ok, want)
+	if got, ok := r.loadCached("stored", mod); !ok || !reflect.DeepEqual(got.Result, want) {
+		t.Errorf("loadCached = %+v, %t; want %+v", got.Result, ok, want)
 	}
 }
 
@@ -121,7 +122,7 @@ func TestStoreCachedReportsAnUnusableDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newRunner(Options{CacheDir: filepath.Join(file, "cache")}, "", 1)
-	if err := r.storeCached("k", "", Package{}, testInputs{}); err == nil {
+	if err := r.storeCached("k", "", Package{}, testInputs{}, nil); err == nil {
 		t.Error("storeCached under a file returned no error")
 	}
 }
@@ -225,4 +226,42 @@ func TestRunReusesAResultOnlyWhileWhatTheTestsReadIsUnchanged(t *testing.T) {
 	if run("gate") {
 		t.Error("a run after a variable only a mutant reads changed read the cache")
 	}
+}
+
+// TestRunCachesAPackageWhoseMutantCrashesATest: a test process that panics
+// never writes its test log, so what the mutant made it read is unknown.
+// The package used to be left out of the cache altogether; now only that
+// mutant runs again and the others come from the cache.
+func TestRunCachesAPackageWhoseMutantCrashesATest(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "panics")
+	cache := t.TempDir()
+	run := func() ([]Package, string) {
+		t.Helper()
+		var progress notes
+		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkgs, progress.String()
+	}
+	first, _ := run()
+	second, progress := run()
+	if !strings.Contains(progress, "example.com/panics: 2 mutants from the cache, 1 run again") {
+		t.Errorf("the second run did not reuse the mutants that did not crash:\n%s", progress)
+	}
+	if !reflect.DeepEqual(statuses(first), statuses(second)) {
+		t.Errorf("outcomes differ:\n%v\n%v", statuses(first), statuses(second))
+	}
+}
+
+// statuses returns each mutant's place and outcome.
+func statuses(pkgs []Package) map[string]Status {
+	out := map[string]Status{}
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			out[fmt.Sprintf("%s:%d:%d %s", filepath.Base(m.File), m.Line, m.Column, m.To)] = m.Status
+		}
+	}
+	return out
 }
