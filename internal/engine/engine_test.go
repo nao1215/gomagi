@@ -268,6 +268,20 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 			t.Errorf("the negated condition was killed by %v, suite only %v; want TestCap, not suite only", m.KilledBy, m.SuiteOnly)
 		}
 	}
+	// The fixture holds one lock file, so the second run follows the first.
+	// --covering-only runs only the colliding tests that cover a mutant;
+	// --verify compiles a lived mutant again before its colliding tests run.
+	pkgs, err = Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, SkipSuite: true, Verify: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	if !reflect.DeepEqual(got, wantStatus) {
+		t.Errorf("with --covering-only and --verify 1, got %v, want %v", got, wantStatus)
+	}
 }
 
 func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
