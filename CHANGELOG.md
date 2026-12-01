@@ -4,13 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-01
+
 ### Changed
 
 - `--cache` reuses a result only while what the tests read is unchanged: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, which the test binary logs as it does for go test's cache. A result used to depend on the package's own files and the go settings only, so a test that read an environment variable or a file at the module root got a result made with other values.
 - Every run has exactly one mutant active. Mutants the covering tests let live no longer run the whole suite in groups of eight: two mutants active together can hide each other's effect, and a group that passed reported mutants as lived that the suite kills on their own. A package with a slow suite and many such mutants takes longer again, as before 0.1.1.
 - `--min-score` fails a run in which no mutant was killed or lived but some are not covered by any test, such as `--diff` on new code without tests; a run without mutants, or with only timed-out and non-viable ones, still passes.
 - A test's coverage includes what the child processes it starts from its own binary executed, and when a test fails alone the whole suite runs once more with coverage: a mutant only that run reaches runs against the whole suite instead of counting as not covered.
-
 - The JSON report gives, per package, the test binaries gomagi compiled (`builds`) and the test processes it started (`test_runs`), and a run that let some runs take a second, longer time limit ends with a note of how many did and how many then finished.
 - `--diff` selects its lines before gomagi type-checks the package for mutants the compiler may reject, and a package without such mutants is not type-checked again at all.
 
