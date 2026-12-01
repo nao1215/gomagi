@@ -62,6 +62,9 @@ func TestFind(t *testing.T) {
 		{"a constant of a dot-imported package names its type as the file does", "package p\nimport . \"time\"\nfunc f() Duration { return 2 * Second }", []Kind{ArithmeticBase}, false, false, "Duration"},
 		{"a constant of a renamed import names its type", "package p\nimport tm \"time\"\nfunc f() tm.Duration { return 2 * tm.Second }", []Kind{ArithmeticBase}, false, false, "tm.Duration"},
 		{"a bitwise and of integers", "package p\nfunc f(x, y int) int { return x & y }", []Kind{InvertBitwise}, false, false, ""},
+		{"a constant float sum is rebuilt, since a helper would round each operand", "package p\nfunc f() float64 { return 0.1 + 0.2 }", []Kind{ArithmeticBase}, true, false, ""},
+		{"a constant integer quotient in a float context is rebuilt", "package p\nfunc f() float64 { return 1 / 3 }", []Kind{ArithmeticBase}, true, false, ""},
+		{"a constant float comparison is rebuilt", "package p\nfunc f() bool { return 0.30000000000000001 > 0.3 }", []Kind{ConditionalsBoundary, ConditionalsNegation}, true, false, ""},
 		{"a shifted untyped constant names the result type", "package p\nfunc f(n uint) uint64 { return 1 << n }", []Kind{InvertBitwise}, false, false, "uint64"},
 	}
 	for _, c := range cases {
@@ -97,6 +100,7 @@ func TestFindSkips(t *testing.T) {
 		"package p\nfunc f[T int | float64](v T) T { return v }",
 		"package p\nfunc f(wait func() bool) int {\n\tfor {\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}\n}",
 		"package p\ntype Number interface{ int | uint | ~int8 }",
+		"package p\n//line virtual.go:100\nfunc f(n int) int { return n * 2 }",
 	} {
 		if sites := find(t, src); len(sites) != 0 {
 			t.Errorf("found %d sites in %q, want none", len(sites), src)

@@ -161,11 +161,12 @@ type Site struct {
 }
 
 // Find returns the sites of every file in files, in source order, with
-// mutant IDs numbered from 1. Generated files and cgo files are skipped.
+// mutant IDs numbered from 1. Generated files, cgo files and files with a
+// //line directive are skipped.
 func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package) []Site {
 	var sites []Site
 	for _, file := range files {
-		if ast.IsGenerated(file) || importsC(file) {
+		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
 			continue
 		}
 		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info)}
@@ -195,6 +196,20 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		}
 	}
 	return sites
+}
+
+// hasLineDirective reports whether file moves its positions with a //line
+// or /*line comment. Positions would then name another file and line than
+// the source gomagi rewrites, and coverage reports them there too.
+func hasLineDirective(file *ast.File) bool {
+	for _, g := range file.Comments {
+		for _, c := range g.List {
+			if strings.HasPrefix(c.Text, "//line ") || strings.HasPrefix(c.Text, "/*line ") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ignoreDirective is the comment that keeps gomagi away from code: at the
@@ -541,6 +556,13 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 	// context, as 1 << 10 does in a map[string]float64; only integers have
 	// a helper for it.
 	if untyped(t) || (s.Shape == ShapeBitwise && !integer(t)) {
+		s.Fallback = true
+		return
+	}
+	// The compiler evaluates a constant expression exactly and rounds only
+	// its result; a helper would round each float operand first, so 0.1 +
+	// 0.2 would differ from 0.3 with no mutant active.
+	if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&(types.IsFloat|types.IsComplex) != 0 {
 		s.Fallback = true
 		return
 	}
