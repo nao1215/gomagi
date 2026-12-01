@@ -372,7 +372,9 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	}
 	err, exceeded, killErr := waitWatched(ctx, g, r.Memory)
 	// A test may leave a child process behind, and a mutant may keep one
-	// from ever ending; none may outlive the run.
+	// from ever ending. The group catches the processes that stay in it, and
+	// stopLeftovers those that left it but kept the run's TMPDIR; a child
+	// that left both can outlive the run.
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
