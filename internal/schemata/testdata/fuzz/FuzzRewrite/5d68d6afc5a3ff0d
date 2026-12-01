@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package p \n\nfunc f(a, b int) bool { return+00< a } ")

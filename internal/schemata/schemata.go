@@ -151,6 +151,11 @@ func apply(src []byte, es []edit) []byte {
 	pos := 0
 	for _, e := range es {
 		b.Write(src[pos:e.offset])
+		// A helper name right after a keyword, as in return+a<b, would
+		// join it into one identifier.
+		if out := b.Bytes(); len(out) > 0 && len(e.text) > 0 && identByte(out[len(out)-1]) && identByte(e.text[0]) {
+			b.WriteByte(' ')
+		}
 		b.WriteString(e.text)
 		pos = e.offset + e.cut
 	}
@@ -170,6 +175,11 @@ func orderedIDs(ms []mutant.Mutant) string {
 		}
 	}
 	return strconv.Itoa(boundary) + ", " + strconv.Itoa(negation)
+}
+
+// identByte reports whether c can be part of a Go identifier or number.
+func identByte(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c >= 0x80
 }
 
 // assignIDs lists the inverted and the removal mutant of an assignment, with
