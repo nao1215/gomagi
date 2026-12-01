@@ -41,7 +41,6 @@ type entry struct {
 
 type guard struct {
 	root    string
-	backup  string
 	entries map[string]entry
 }
 
@@ -57,7 +56,7 @@ type undone struct {
 // snapshot records the files under root and copies the small ones into
 // backup, a directory of gomagi's own.
 func snapshot(root, backup string) (*guard, error) {
-	g := &guard{root: root, backup: backup, entries: map[string]entry{}}
+	g := &guard{root: root, entries: map[string]entry{}}
 	var total int64
 	err := g.walk(func(rel string, d fs.DirEntry) error {
 		info, err := d.Info()

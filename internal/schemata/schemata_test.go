@@ -94,6 +94,11 @@ func TestRewrite(t *testing.T) {
 			want: "package p\n\nfunc f(x, y string) string {\n\t_gomagiStrAddAssign(1, &(x ), y)\n\treturn x\n}\n",
 		},
 		{
+			name: "%= has only the removal mutant",
+			src:  "package p\n\nfunc f(x, y int) int {\n\tx %= y\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(x, y int) int {\n\t_gomagiRemAssign(1, &(x ), y)\n\treturn x\n}\n",
+		},
+		{
 			name: "a shifted constant names the result type",
 			src:  "package p\n\nfunc f(n uint) uint64 { return 1 << n }\n",
 			want: "package p\n\nfunc f(n uint) uint64 { return _gomagiShl[uint64](1, 1 , n) }\n",

@@ -87,8 +87,12 @@ func edits(s *mutant.Site) []edit {
 		return []edit{op}
 	case mutant.ShapeAssign:
 		op.text = "),"
-		if s.Concat {
+		switch {
+		case s.Concat:
 			return []edit{ins(s.Start, prefix, "_gomagiStrAddAssign("+ids+", &("), op, ins(s.End, closer, ")")}
+		case s.Op == token.REM_ASSIGN:
+			// %= has only the removal mutant.
+			return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", &("), op, ins(s.End, closer, ")")}
 		}
 		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+assignIDs(s.Mutants)+", &("), op, ins(s.End, closer, ")")}
 	case mutant.ShapeEquality:

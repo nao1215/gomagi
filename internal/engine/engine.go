@@ -1197,7 +1197,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	}
 	// A flaky test can kill a mutant in one run and not in the next, so a
 	// difference counts only when both sides give their outcome again.
-	sharedAgain, err := r.runEach(ctx, u, differing, r.one)
+	sharedAgain, err := r.runEach(ctx, u, differing, r.alone)
 	if err != nil {
 		return err
 	}
@@ -1236,14 +1236,10 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	return nil
 }
 
-// one runs a single mutant on worker w: switched inside the shared binary,
-// or compiled on its own when its site cannot be switched.
-func (r *runner) one(ctx context.Context, u *unit, w int, j job) (Mutant, error) {
-	site := &u.sites[j.site]
-	if site.Fallback {
-		return r.rebuilt(ctx, u, w, j)
-	}
-	return r.evaluate(ctx, u, j, newResult(site, j.m, Lived), u.bin, r.switchEnv(u, j))
+// alone runs a single switched mutant, outside any group, through its
+// covering tests and the whole suite.
+func (r *runner) alone(ctx context.Context, u *unit, _ int, j job) (Mutant, error) {
+	return r.evaluate(ctx, u, j, newResult(&u.sites[j.site], j.m, Lived), u.bin, r.switchEnv(u, j))
 }
 
 // switchEnv is the environment that activates j's mutant in the shared

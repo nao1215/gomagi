@@ -49,6 +49,9 @@ func Runtime(pkgName string) []byte {
 	for _, h := range orderedHelpers {
 		fmt.Fprintf(&b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch {\n\tcase _gomagiOn(b):\n\t\treturn x %s y\n\tcase _gomagiOn(n):\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
 	}
+	// %= has only the removal mutant: x %= y with % swapped for * would
+	// be another operator's mutant.
+	b.WriteString("\nfunc _gomagiRemAssign[T _gomagiInteger](rem int, p *T, y T) {\n\tif _gomagiOn(rem) {\n\t\t*p = y\n\t\treturn\n\t}\n\t*p %= y\n}\n")
 	for _, h := range assignHelpers {
 		params, set := "T "+h.constraint, "y"
 		if h.shift {
@@ -243,13 +246,11 @@ type assignHelper struct {
 	shift                              bool
 }
 
-// The %= helper has no inverted mutant; its inverted branch never runs.
 var assignHelpers = []assignHelper{
 	{"_gomagiAddAssign", "_gomagiNumber", "+=", "-=", false},
 	{"_gomagiSubAssign", "_gomagiNumber", "-=", "+=", false},
 	{"_gomagiMulAssign", "_gomagiNumber", "*=", "/=", false},
 	{"_gomagiQuoAssign", "_gomagiNumber", "/=", "*=", false},
-	{"_gomagiRemAssign", "_gomagiInteger", "%=", "%=", false},
 	{"_gomagiAndAssign", "_gomagiInteger", "&=", "|=", false},
 	{"_gomagiOrAssign", "_gomagiInteger", "|=", "&=", false},
 	{"_gomagiXorAssign", "_gomagiInteger", "^=", "&=", false},
