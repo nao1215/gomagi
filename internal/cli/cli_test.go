@@ -40,6 +40,9 @@ func TestRunCommands(t *testing.T) {
 		{"a removed flag", []string{"run", "--operators", "all"}, ExitUsage, "", "gomagi: unknown flag --operators; see gomagi --help\n"},
 		{"--shard of a part past the count", []string{"run", "--shard", "5/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"5/4\"\n"},
 		{"--shard without a count", []string{"run", "--shard", "2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"2\"\n"},
+		{"--min-score that is not a number", []string{"run", "--min-score", "NaN"}, ExitUsage, "", "gomagi: --min-score must be a percentage from 0 to 100, not NaN\n"},
+		{"--min-score above 100", []string{"run", "--min-score", "101"}, ExitUsage, "", "gomagi: --min-score must be a percentage from 0 to 100, not 101\n"},
+		{"--memory-limit past what bytes can hold", []string{"run", "--memory-limit", "17592186044416"}, ExitUsage, "", "gomagi: --memory-limit must be at most 17592186044415 MiB\n"},
 		{"--shard counted from 0", []string{"run", "--shard=0/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"0/4\"\n"},
 		{"a flag after a package", []string{"run", ".", "--shard=9/2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"9/2\"\n"},
 	}

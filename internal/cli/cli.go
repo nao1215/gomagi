@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -243,8 +244,17 @@ func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 	return ExitOK
 }
 
-// check validates --shard, which takes a K/N pair.
+// check validates the flags whose values have a range: --min-score, a
+// percentage, --memory-limit, which must fit in bytes, and --shard, a K/N
+// pair, which it returns.
 func (f *runFlags) check() (engine.Shard, error) {
+	// NaN compares false with every score, which would turn the gate off.
+	if math.IsNaN(f.minScore) || f.minScore < 0 || f.minScore > 100 {
+		return engine.Shard{}, fmt.Errorf("--min-score must be a percentage from 0 to 100, not %v", f.minScore)
+	}
+	if f.memory > maxMemoryMiB {
+		return engine.Shard{}, fmt.Errorf("--memory-limit must be at most %d MiB", uint64(maxMemoryMiB))
+	}
 	if f.shard == "" {
 		return engine.Shard{}, nil
 	}
@@ -256,6 +266,10 @@ func (f *runFlags) check() (engine.Shard, error) {
 	}
 	return engine.Shard{Index: index, Count: count}, nil
 }
+
+// maxMemoryMiB is the largest --memory-limit whose size in bytes fits in
+// 64 bits.
+const maxMemoryMiB = math.MaxUint64 >> 20
 
 // options turns the parsed flags into engine options for the current
 // directory, reading the git diff when --diff names a revision.
