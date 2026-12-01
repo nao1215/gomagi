@@ -6,7 +6,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- `--cache` reuses a result only while what the tests read is unchanged: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, which the test binary logs as it does for go test's cache, in every run, so a variable only a mutant's branch reads counts too. A result used to depend on the package's own files and the go settings only, so a test that read an environment variable or a file at the module root got a result made with other values.
+- `--cache` reuses a result only while what the tests read is unchanged: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, which the test binary logs as it does for go test's cache, in every run, so a variable only a mutant's branch reads counts too. The key also holds the workspace's go.work, the instruction set levels such as GOAMD64 and the cgo settings. A result used to depend on the package's own files and the go settings only, so a test that read an environment variable or a file at the module root got a result made with other values.
+
+### Fixed
+
+- Constant float arithmetic outside a constant declaration, such as `return 0.1 + 0.2`, is compiled one mutant at a time. Rewritten, each operand was rounded to float64 on its own, so with no mutant active the package computed another value than the compiler does.
+- Files with a `//line` directive are left alone; their positions name another file, and rewriting them crashed.
+- On a 32-bit target, a constant that overflows `int` there, such as a mutant of `2147483647 - 1`, is not viable; the check used the sizes of amd64.
+- In a package with tests set apart as colliding, a mutant the other tests let live runs the whole suite once more in one process. It used to run only the colliding tests, alone, where a colliding test that checks what an earlier test kept could not see the mutant, so it lived.
+- A batch of covering tests that also fails without a mutant, because one test leaves state another rejects, no longer kills mutants: the first kill by a batch runs it without a mutant, and a batch that fails then runs its tests one at a time. `--matrix` ran every covering test in one process and was most exposed.
+- A test that skips when run alone, such as one that needs another test before it, no longer leaves the mutants only it reaches as not covered: the whole suite runs once more with coverage.
+- The files a mutant removes or changes are put back more completely: an empty directory, a symbolic link and where it pointed, a new directory holding a go.mod, and every file of a package directory that is itself a symbolic link.
+- Cancelling gomagi stops the compilers a go command started, not only the go command.
 
 ## [0.1.3] - 2026-12-01
 
