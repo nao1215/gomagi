@@ -39,7 +39,9 @@ func TestExecuteLeavesNoChildProcessOnWindows(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if p, err := os.FindProcess(pid); err == nil {
-		_ = p.Kill()
+		if err := p.Kill(); err != nil {
+			t.Logf("kill %d: %v", pid, err)
+		}
 	}
 	t.Errorf("the child %d still runs after Execute returned", pid)
 }

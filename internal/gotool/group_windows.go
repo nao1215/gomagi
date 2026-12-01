@@ -3,6 +3,7 @@
 package gotool
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"unsafe"
@@ -27,8 +28,30 @@ func newGroup(cmd *exec.Cmd) *group {
 
 // started puts the new process in a job that kills every process in it when
 // it is closed. A child the test starts before this runs could escape, but
-// a test binary starts none that early.
+// a test binary starts none that early. A process that ended first cannot
+// join a job and has no children to keep: it stays without one, and kill
+// stops it alone, as on a system without jobs.
 func (g *group) started() error {
+	if err := g.join(); err != nil && !g.ended() {
+		return err
+	}
+	return nil
+}
+
+// ended reports whether the test process has already exited.
+func (g *group) ended() bool {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(g.cmd.Process.Pid)) // #nosec G115 -- a process id fits in 32 bits.
+	if err != nil {
+		return true
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck // a query handle.
+	var code uint32
+	const stillActive = 259
+	return windows.GetExitCodeProcess(h, &code) != nil || code != stillActive
+}
+
+// join makes the job and puts the test process in it.
+func (g *group) join() error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return fmt.Errorf("create a job object: %w", err)
@@ -63,17 +86,15 @@ func (g *group) kill() error {
 	return windows.TerminateJobObject(g.job, 1)
 }
 
-// close closes the job, which kills whatever is still in it.
+// close closes the job, which kills whatever is still in it. Closing a
+// handle gomagi opened fails only for an invalid one, which leaks nothing.
 func (g *group) close() {
 	if g.job != 0 {
-		_ = windows.CloseHandle(g.job)
+		_ = windows.CloseHandle(g.job) //nolint:errcheck // see above.
 		g.job = 0
 	}
 }
 
 func errorsJoinClose(err error, job windows.Handle) error {
-	if cerr := windows.CloseHandle(job); cerr != nil {
-		return fmt.Errorf("%w; close the job object: %v", err, cerr)
-	}
-	return err
+	return errors.Join(err, windows.CloseHandle(job))
 }

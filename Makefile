@@ -28,6 +28,8 @@ coverage: ## Write cover.out from the unit tests and the E2E specs combined
 
 lint: tidy arch complexity harai docs-check ## Run every linter
 	$(GOLANGCI_LINT) run ./...
+	# Files built only on Windows, such as the job objects of gotool.
+	GOOS=windows $(GOLANGCI_LINT) run ./...
 	$(GOLANGCI_LINT) fmt --diff
 
 tidy: ## Check that go.mod and go.sum match the imports
