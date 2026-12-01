@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Every run has exactly one mutant active. Mutants the covering tests let live no longer run the whole suite in groups of eight: two mutants active together can hide each other's effect, and a group that passed reported mutants as lived that the suite kills on their own. A package with a slow suite and many such mutants takes longer again, as before 0.1.1.
+- `--min-score` fails a run in which no mutant was killed or lived but some are not covered by any test, such as `--diff` on new code without tests; a run without mutants, or with only timed-out and non-viable ones, still passes.
+- A test's coverage includes what the child processes it starts from its own binary executed, and when a test fails alone the whole suite runs once more with coverage: a mutant only that run reaches runs against the whole suite instead of counting as not covered.
+
+- The JSON report gives, per package, the test binaries gomagi compiled (`builds`) and the test processes it started (`test_runs`), and a run that let some runs take a second, longer time limit ends with a note of how many did and how many then finished.
+- `--diff` selects its lines before gomagi type-checks the package for mutants the compiler may reject, and a package without such mutants is not type-checked again at all.
+
+### Fixed
+
+- A test that loads its own package with go/packages, as a linter's or a code generator's test does, no longer fails before any mutation: the helpers go into a rewritten file of the package instead of a file of their own, which go/packages looked for on disk.
+- In a module reached through a symbolic link, such as one under /tmp on macOS, a test that builds its own command now builds the mutant: test processes and go commands get a PWD naming their own directory, where an inherited PWD made the go command resolve the link and miss the overlay, so such mutants were reported as lived.
+- A mutated expression right after `return` without a space, such as `return+a<b`, no longer makes the rewritten package fail to compile.
+- Restoring the files of a package no longer writes outside it when a mutant replaced one of its directories, such as testdata, with a symbolic link.
+- `--shard` keeps the shared binary for a site whose mutants it splits, such as the two mutants of `a < b`; the rewritten package used to fail to compile and every mutant of the function was compiled on its own.
+- Colliding tests stay in the whole-suite runs when the suite fails without them because another test needs what they do; mutants were killed by that failure.
+- `--cache` stores results relative to the module, so another checkout of the same code no longer reports the files of the checkout that stored them, and the key includes where symbolic links in the package point.
+- Listing the tests of a package runs under the same time limit, temporary directory and process cleanup as every other run, so a TestMain that blocks no longer stops gomagi.
+- Interrupting gomagi stops the loading of packages.
+
 ## [0.1.2] - 2026-12-01
 
 ### Fixed

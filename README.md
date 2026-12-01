@@ -139,8 +139,11 @@ On these packages gomagi ran 2 to 6 times as fast as gremlins and 6 to 36 times 
 |---|---|
 | [Unit tests](internal) | Wrong mutants, rewrites, coverage reading, reports and flags |
 | [Differential testing against an independent evaluator](internal/schemata/schemata_integration_test.go) | A switched mutant that computes something other than the mutated source, including overflow and division by zero, on expressions generated with rapid |
-| [Fuzzing](.github/workflows/fuzz.yml) | Crashes and lost data when reading coverage profiles, git diffs and command lines |
-| [Golden files](internal/report/testdata) | Unintended changes to the HTML report |
+| [Fuzzing](.github/workflows/fuzz.yml) | Crashes and lost data when reading coverage profiles, git diffs and command lines; rewritten sources that do not compile or move a line |
+| [Metamorphic relations between runs](internal/engine/engine_integration_test.go) | Outcomes that change with `--workers`, a second run, `--covering-only` or the lines `--diff` selects |
+| [Property-based tests](internal/report/report_test.go) | A JSON report whose totals disagree with the mutants it lists |
+| [Work bounds on fixtures](internal/engine/engine_integration_test.go) | A change that compiles more test binaries or starts more test processes, counted instead of timed so any machine gives the same answer |
+| [Golden files](internal/report/testdata) | Unintended changes to the HTML and JSON reports |
 | [CLI E2E with atago](e2e/atago) | Wrong behavior of the built command: exit codes, output, reports, sharding |
 | [Engine tests on fixture modules](testdata) | Tests that collide, tests that run their own binary, files written by mutants, shards that miss or repeat a mutant |
 | [Third-party modules](e2e/thirdparty) | Wrong outcomes, mismatches with separate builds, files left changed and processes left running on 17 pinned open-source modules |

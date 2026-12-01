@@ -9,7 +9,6 @@ package schemata
 import (
 	"bytes"
 	"go/token"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -37,11 +36,6 @@ func Rewrite(sources map[string][]byte, sites []mutant.Site) map[string][]byte {
 	return out
 }
 
-// RuntimePath returns where the helper file goes for a package in dir.
-func RuntimePath(dir string) string {
-	return filepath.Join(dir, RuntimeFile)
-}
-
 type class int
 
 const (
@@ -66,7 +60,10 @@ func edits(s *mutant.Site) []edit {
 	op := edit{offset: s.OpOffset, class: replace, span: span, cut: len(s.Op.String())}
 	ids := idList(s.Mutants)
 	switch s.Shape {
-	case mutant.ShapeOrdered, mutant.ShapeArithmetic, mutant.ShapeBitwise:
+	case mutant.ShapeOrdered:
+		op.text = ","
+		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+orderedIDs(s.Mutants)+", "), op, ins(s.End, closer, ")")}
+	case mutant.ShapeArithmetic, mutant.ShapeBitwise:
 		op.text = ","
 		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+ids+", "), op, ins(s.End, closer, ")")}
 	case mutant.ShapeLogical:
@@ -84,7 +81,14 @@ func edits(s *mutant.Site) []edit {
 		return []edit{op}
 	case mutant.ShapeAssign:
 		op.text = "),"
-		return []edit{ins(s.Start, prefix, assignHelperName(s)+"("+assignIDs(s.Mutants)+", &("), op, ins(s.End, closer, ")")}
+		switch {
+		case s.Concat:
+			return []edit{ins(s.Start, prefix, "_gomagiStrAddAssign("+ids+", &("), op, ins(s.End, closer, ")")}
+		case s.Op == token.REM_ASSIGN:
+			// %= has only the removal mutant.
+			return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", &("), op, ins(s.End, closer, ")")}
+		}
+		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+assignIDs(s.Mutants)+", &("), op, ins(s.End, closer, ")")}
 	case mutant.ShapeEquality:
 		return []edit{ins(s.Start, prefix, "(("), ins(s.End, closer, ") != _gomagiOn("+ids+"))")}
 	case mutant.ShapeIncDec:
@@ -141,6 +145,11 @@ func apply(src []byte, es []edit) []byte {
 	pos := 0
 	for _, e := range es {
 		b.Write(src[pos:e.offset])
+		// A helper name right after a keyword, as in return+a<b, would
+		// join it into one identifier.
+		if out := b.Bytes(); len(out) > 0 && e.text != "" && identByte(out[len(out)-1]) && identByte(e.text[0]) {
+			b.WriteByte(' ')
+		}
 		b.WriteString(e.text)
 		pos = e.offset + e.cut
 	}
@@ -148,13 +157,23 @@ func apply(src []byte, es []edit) []byte {
 	return b.Bytes()
 }
 
-// assignHelperName names the helper of an assignment site; string += has only
-// the removal mutant and its own helper.
-func assignHelperName(s *mutant.Site) string {
-	if len(s.Mutants) == 1 && s.Op == token.ADD_ASSIGN {
-		return "_gomagiStrAddAssign"
+// orderedIDs lists the boundary and the negation mutant of an ordered
+// comparison, with 0, which never runs, for one a shard left out.
+func orderedIDs(ms []mutant.Mutant) string {
+	boundary, negation := 0, 0
+	for _, m := range ms {
+		if m.Kind == mutant.ConditionalsBoundary {
+			boundary = m.ID
+		} else {
+			negation = m.ID
+		}
 	}
-	return helperNames[s.Op]
+	return strconv.Itoa(boundary) + ", " + strconv.Itoa(negation)
+}
+
+// identByte reports whether c can be part of a Go identifier or number.
+func identByte(c byte) bool {
+	return c == '_' || '0' <= c && c <= '9' || 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || c >= 0x80
 }
 
 // assignIDs lists the inverted and the removal mutant of an assignment, with

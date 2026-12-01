@@ -70,7 +70,7 @@ tests whose coverage reaches it.
   --cache                   reuse the result of a package whose code, tests, go.mod and flags have
                             not changed since a run with --cache, kept in the user cache directory
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent;
-                            a run with no killed or lived mutant passes
+                            a run with no killed or lived mutant passes unless some are not covered
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
   --version                 print the version
@@ -241,12 +241,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return f.judge(stderr, report.Count(pkgs))
 }
 
-// judge applies --min-score. A run in which no mutant was killed or lived,
-// such as --diff on a change that touches no Go code, has no score to judge
-// and passes.
+// judge applies --min-score. A run in which no mutant was killed or lived
+// has no score to judge: it fails when no test covers its mutants, such as
+// --diff on new code without tests, and passes otherwise, such as --diff on
+// a change that touches no Go code.
 func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 	if f.minScore <= 0 {
 		return ExitOK
+	}
+	if t.Killed+t.Lived == 0 && t.NotCovered > 0 {
+		return diagnose(stderr, ExitThreshold, fmt.Sprintf("no mutant was killed or lived and %d mutants are not covered by any test; --min-score %.2f%% fails", t.NotCovered, f.minScore))
 	}
 	if t.Killed+t.Lived == 0 {
 		return exitAfter(printTo(stderr, "gomagi: no mutant was killed or lived; --min-score has nothing to judge\n"), ExitOK)

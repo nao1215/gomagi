@@ -1,0 +1,72 @@
+{
+  "go_module": "example.com/calc",
+  "mutants_total": 3,
+  "mutator_statistics": {
+    "arithmetic_base": 1,
+    "conditionals_boundary": 1,
+    "conditionals_negation": 1,
+    "increment_decrement": 1
+  },
+  "files": [
+    {
+      "file_name": "calc/calc.go",
+      "mutations": [
+        {
+          "type": "CONDITIONALS_BOUNDARY",
+          "status": "LIVED",
+          "line": 3,
+          "column": 7,
+          "from": "\u003c",
+          "to": "\u003c="
+        },
+        {
+          "type": "CONDITIONALS_NEGATION",
+          "status": "KILLED",
+          "line": 3,
+          "column": 7,
+          "from": "\u003c",
+          "to": "\u003e=",
+          "killed_by": [
+            "TestClamp"
+          ]
+        },
+        {
+          "type": "ARITHMETIC_BASE",
+          "status": "NOT COVERED",
+          "line": 9,
+          "column": 3,
+          "from": "+",
+          "to": "-"
+        },
+        {
+          "type": "INCREMENT_DECREMENT",
+          "status": "KILLED",
+          "line": 12,
+          "column": 2,
+          "from": "--",
+          "to": "++",
+          "out_of_memory": true
+        }
+      ]
+    }
+  ],
+  "test_efficacy": 66.66666666666667,
+  "mutations_coverage": 75,
+  "elapsed_time": 1.5,
+  "packages": [
+    {
+      "import_path": "example.com/calc",
+      "tests": 3,
+      "build_seconds": 1,
+      "coverage_seconds": 0,
+      "mutation_seconds": 0,
+      "builds": 3,
+      "test_runs": 11
+    }
+  ],
+  "mutants_killed": 2,
+  "mutants_lived": 1,
+  "mutants_not_covered": 1,
+  "mutants_timed_out": 0,
+  "mutants_not_viable": 0
+}

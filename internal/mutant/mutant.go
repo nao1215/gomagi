@@ -154,7 +154,10 @@ type Site struct {
 	// array length. Coverage never marks such a line, so every test is a
 	// candidate to kill its mutants.
 	Constant bool
-	Mutants  []Mutant
+	// Concat reports that the site is a string +=, whose only mutant is
+	// the removal and whose helper takes strings.
+	Concat  bool
+	Mutants []Mutant
 }
 
 // Find returns the sites of every file in files, in source order, with
@@ -408,6 +411,7 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 	}
 	s := f.newSite(ShapeAssign, n.Tok, n.Lhs[0].Pos(), n.End(), n.TokPos)
 	s.Mutants = ms
+	s.Concat = n.Tok == token.ADD_ASSIGN && stringType(t)
 	// x <<= n with n of another type has no x = n; the helper converts n,
 	// which no source holds.
 	s.CheckEach = n.Tok == token.SHL_ASSIGN || n.Tok == token.SHR_ASSIGN

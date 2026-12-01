@@ -35,7 +35,8 @@ jobs:
         env:
           GO_VERSION: ${{ matrix.go }}
         run: |
-          args=()
+          # A random order finds a test that passes only after another.
+          args=(-shuffle=on)
           if [[ "$GO_VERSION" == stable && "$RUNNER_OS" == Linux ]]; then args+=(-race); fi
           # The engine tests each run gomagi on a fixture, which starts test
           # processes of its own. A Windows runner starts each new executable

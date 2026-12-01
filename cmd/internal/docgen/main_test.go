@@ -8,16 +8,17 @@ import (
 	"testing"
 )
 
-// TestCheckPassesOnThisRepository changes the working directory, so it does
-// not run in parallel.
+// TestCheckPassesOnThisRepository calls check rather than run: a mutant of
+// run's flag handling would otherwise rewrite the repository's own README
+// and website, which lie outside the package and its guard.
 func TestCheckPassesOnThisRepository(t *testing.T) {
+	t.Parallel()
 	root, err := filepath.Abs(filepath.Join("..", "..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(root)
 	var stderr bytes.Buffer
-	if code := run([]string{"--check"}, &stderr); code != 0 {
+	if code := check(root, &stderr); code != 0 {
 		t.Errorf("docgen --check = %d:\n%s", code, stderr.String())
 	}
 }

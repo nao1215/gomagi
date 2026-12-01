@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 
 	"github.com/nao1215/gomagi/internal/engine"
 	"github.com/nao1215/gomagi/internal/mutant"
@@ -16,7 +20,7 @@ import (
 func results(root string) []engine.Package {
 	file := filepath.Join(root, "calc", "calc.go")
 	return []engine.Package{{
-		ImportPath: "example.com/calc", Module: "example.com/calc", Tests: 3, Build: time.Second,
+		ImportPath: "example.com/calc", Module: "example.com/calc", Tests: 3, Build: time.Second, Builds: 3, Runs: 11,
 		Mutants: []engine.Mutant{
 			{ID: 1, Kind: mutant.ConditionalsBoundary, File: file, Line: 3, Column: 7, From: "<", To: "<=", Status: engine.Lived},
 			{ID: 2, Kind: mutant.ConditionalsNegation, File: file, Line: 3, Column: 7, From: "<", To: ">=", Status: engine.Killed, KilledBy: []string{"TestClamp"}},
@@ -197,4 +201,92 @@ func TestJSONSortsFilesAndCountsNotViable(t *testing.T) {
 	if len(got.Files) != 2 || got.Files[0].Name != "calc/a.go" || got.Files[1].Name != "calc/calc.go" || got.NotViable != 1 {
 		t.Errorf("files %+v, not viable %d", got.Files, got.NotViable)
 	}
+}
+
+// TestJSONMatchesItsGolden fixes every field of the JSON report, whose
+// gremlins field names other tools read.
+func TestJSONMatchesItsGolden(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	var b bytes.Buffer
+	if err := JSON(&b, root, results(root), 1500*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	golden := filepath.Join("testdata", "report.json.golden")
+	if *update {
+		if err := os.WriteFile(golden, b.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden) // #nosec G304 -- a fixed file of this package.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(b.Bytes(), want) {
+		t.Errorf("JSON differs from %s; run go test ./internal/report -update and review the diff\n%s", golden, b.String())
+	}
+}
+
+// TestJSONAgreesWithCount: whatever the results, the report lists each
+// mutant once, under its file, and its totals are those Count gives.
+func TestJSONAgreesWithCount(t *testing.T) {
+	t.Parallel()
+	statuses := []engine.Status{engine.Killed, engine.Lived, engine.NotCovered, engine.TimedOut, engine.NotViable}
+	kinds := []mutant.Kind{mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.InvertLogical}
+	rapid.Check(t, func(t *rapid.T) {
+		root := filepath.FromSlash("/r")
+		var pkgs []engine.Package
+		for p := range rapid.IntRange(0, 3).Draw(t, "packages") {
+			pkg := engine.Package{ImportPath: "example.com/p" + strconv.Itoa(p), Module: "example.com"}
+			for i := range rapid.IntRange(0, 6).Draw(t, "mutants") {
+				pkg.Mutants = append(pkg.Mutants, engine.Mutant{
+					ID:     i + 1,
+					Kind:   rapid.SampledFrom(kinds).Draw(t, "kind"),
+					File:   filepath.Join(root, "p"+strconv.Itoa(p), rapid.SampledFrom([]string{"a.go", "b.go"}).Draw(t, "file")),
+					Line:   rapid.IntRange(1, 50).Draw(t, "line"),
+					Status: rapid.SampledFrom(statuses).Draw(t, "status"),
+				})
+			}
+			pkgs = append(pkgs, pkg)
+		}
+		var b bytes.Buffer
+		if err := JSON(&b, root, pkgs, time.Second); err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Files []struct {
+				Name      string `json:"file_name"`
+				Mutations []struct {
+					Status string `json:"status"`
+				} `json:"mutations"`
+			} `json:"files"`
+			Totals
+		}
+		if err := json.Unmarshal(b.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := Count(pkgs)
+		var listed Totals
+		for _, f := range got.Files {
+			for _, m := range f.Mutations {
+				switch engine.Status(m.Status) {
+				case engine.Killed:
+					listed.Killed++
+				case engine.Lived:
+					listed.Lived++
+				case engine.NotCovered:
+					listed.NotCovered++
+				case engine.TimedOut:
+					listed.TimedOut++
+				case engine.NotViable:
+					listed.NotViable++
+				}
+			}
+		}
+		listed.Total = want.Total
+		got.Total = want.Total
+		if got.Totals != want || listed != want {
+			t.Fatalf("totals %+v, listed %+v, Count %+v", got.Totals, listed, want)
+		}
+	})
 }

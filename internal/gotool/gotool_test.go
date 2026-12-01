@@ -206,3 +206,48 @@ func TestTestBinaryNamesTheBinaryAsGoTestDoes(t *testing.T) {
 		})
 	}
 }
+
+func TestCoverTextWritesNothingForAnEmptyDirectory(t *testing.T) {
+	t.Parallel()
+	out := filepath.Join(t.TempDir(), "children.out")
+	ok, err := CoverText(context.Background(), t.TempDir(), out)
+	if err != nil || ok {
+		t.Fatalf("CoverText = %v, %v; want false, nil", ok, err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Errorf("CoverText wrote %s: %v", out, err)
+	}
+}
+
+// TestListTestsStopsABinaryThatHangs: -test.list still runs TestMain and
+// package initialization, which can block. Listing used to wait for ever.
+func TestListTestsStopsABinaryThatHangs(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in test binary is a shell script")
+	}
+	dir := t.TempDir()
+	script := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil { // #nosec G306 -- an executable this test runs.
+			t.Fatal(err)
+		}
+		return path
+	}
+	// The scripts are written before the test runs in parallel: a process
+	// another test starts meanwhile would inherit a script still open for
+	// writing, and running it would fail with "text file busy".
+	quick := script("quick", "echo TestA\necho BenchmarkB\necho ExampleC\n")
+	hang := script("hang", "echo TestA\nsleep 30\n")
+	t.Parallel()
+	got, err := ListTests(context.Background(), Run{Bin: quick, Dir: dir, Timeout: time.Minute})
+	if err != nil || !slices.Equal(got, []string{"TestA", "ExampleC"}) {
+		t.Errorf("ListTests = %v, %v; want [TestA ExampleC]", got, err)
+	}
+	start := time.Now()
+	if _, err := ListTests(context.Background(), Run{Bin: hang, Dir: dir, Timeout: 200 * time.Millisecond}); err == nil {
+		t.Error("ListTests of a binary that hangs returned no error")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("ListTests took %v to give up", took)
+	}
+}

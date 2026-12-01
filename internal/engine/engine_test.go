@@ -21,10 +21,7 @@ import (
 
 func TestRunOnFixture(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "calc")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -85,10 +82,7 @@ func place(m Mutant) string {
 
 func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "order")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +140,19 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// fixed resource never met a copy of itself until two mutants ran it
 		// at once, and the one that lost was counted as killed.
 		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}, false},
+		// Triple runs only in a child process of the test, whose coverage
+		// went to a directory no one read, so its mutant was not covered.
+		{"childonly", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
+		// Half runs only in a test that fails alone, whose coverage was
+		// dropped, so its mutant was not covered though the suite kills it.
+		{"afteronly", map[string]Status{"15:11 ARITHMETIC_BASE": Killed}, false},
+		// TestOpen collides and was set apart, so the suite ran without it
+		// and TestDouble, which needs it first, killed every mutant.
+		// The helpers used to reach the go command as a file of their own,
+		// which a test that reads the files go list names, as go/packages
+		// does, could not find, so the package failed before any mutation.
+		{"golist", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
+		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
@@ -171,10 +178,7 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 // workers, and returns its one package.
 func runFixture(t *testing.T, name string, o Options) Package {
 	t.Helper()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, name)
 	o.Dir, o.Patterns, o.Workers, o.MemoryLimit = dir, []string{"."}, 2, 1<<30
 	pkgs, err := Run(context.Background(), o)
 	if err != nil {
@@ -188,10 +192,7 @@ func runFixture(t *testing.T, name string, o Options) Package {
 
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "reexec")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -209,10 +210,7 @@ func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 
 func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "collide"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "collide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -239,10 +237,7 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 
 func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "partcollide"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "partcollide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -295,10 +290,7 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 		// than collideSkew, so the second copy may reach the test first.
 		t.Skip("process start-up on Windows varies by more than the skew")
 	}
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "skewcollide"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "skewcollide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -313,12 +305,9 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 	}
 }
 
-func TestRunSplitsAGroupTheSuiteKills(t *testing.T) {
+func TestRunKillsInTheWholeSuiteWhatTheCoveringTestsMiss(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "grouped"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "grouped")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
@@ -348,10 +337,7 @@ func TestRunSplitsAGroupTheSuiteKills(t *testing.T) {
 
 func TestRunNamesTheTestBinaryAsGoTestDoes(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "binname"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "binname")
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -363,10 +349,7 @@ func TestRunNamesTheTestBinaryAsGoTestDoes(t *testing.T) {
 
 func TestRunReportsMutantsWhereVerifyDisagrees(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "verifydiff"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "verifydiff")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1, Observer: &progress})
 	mismatch, ok := errors.AsType[*MismatchError](err)
@@ -477,10 +460,7 @@ func TestMarkColliding(t *testing.T) {
 
 func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "tmpfile"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "tmpfile")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
@@ -506,10 +486,7 @@ func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 
 func TestRunShardsSplitTheMutants(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "calc")
 	run := func(shard Shard) map[string]Status {
 		t.Helper()
 		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: shard})
@@ -520,6 +497,13 @@ func TestRunShardsSplitTheMutants(t *testing.T) {
 		for _, p := range pkgs {
 			for _, m := range p.Mutants {
 				got[place(m)+" "+m.To] = m.Status
+				// A shard compiles on its own only what the whole run
+				// does: it used to break the helper calls of the sites
+				// it split.
+				// Line 9 holds the constant Limit, always compiled alone.
+				if m.Rebuilt && !strings.HasPrefix(place(m), "9:") {
+					t.Errorf("shard %v compiled %s on its own", shard, place(m)+" "+m.To)
+				}
 			}
 		}
 		return got
@@ -619,10 +603,7 @@ func TestMismatchErrorNamesEachMutant(t *testing.T) {
 
 func TestRunWithoutAnObserverDiscardsProgress(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "order"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := copyFixture(t, "order")
 	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30}); err != nil {
 		t.Fatal(err)
 	}
@@ -645,10 +626,7 @@ func TestRunOnFixtureShapes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", c.fixture))
-			if err != nil {
-				t.Fatal(err)
-			}
+			dir := copyFixture(t, c.fixture)
 			var progress notes
 			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: c.shard, Observer: &progress})
 			if err != nil {
@@ -874,8 +852,7 @@ echo PASS`
 	}
 }
 
-func TestBaselineRunsAFailingSuiteAgain(t *testing.T) {
-	t.Parallel()
+func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see below.
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
@@ -889,16 +866,24 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) {
 		{"a test that fails and then passes is flaky", "1", "", []string{"TestFlaky"}},
 		{"a suite that fails every time stops the package", "1 2 3", "the tests fail before any mutation (failing: TestFlaky)", nil},
 	}
-	for _, c := range cases {
+	// The scripts are written before the test runs in parallel: a process
+	// another test starts meanwhile would inherit a script still open for
+	// writing, and running it would fail with "text file busy".
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = filepath.Join(t.TempDir(), "p.test")
+		script := "#!/bin/sh\nn=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count\n" +
+			"for f in " + c.fails + "; do if [ \"$f\" = \"$n\" ]; then echo '--- FAIL: TestFlaky (0.00s)'; echo FAIL; exit 1; fi; done\necho PASS\n"
+		if err := os.WriteFile(bins[i], []byte(script), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+			t.Fatal(err)
+		}
+	}
+	t.Parallel()
+	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
-			bin := filepath.Join(dir, "p.test")
-			script := "#!/bin/sh\nn=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count\n" +
-				"for f in " + c.fails + "; do if [ \"$f\" = \"$n\" ]; then echo '--- FAIL: TestFlaky (0.00s)'; echo FAIL; exit 1; fi; done\necho PASS\n"
-			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- the script must be executable.
-				t.Fatal(err)
-			}
+			bin := bins[i]
+			dir := filepath.Dir(bin)
 			var progress notes
 			r := &runner{opts: Options{Observer: &progress}}
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin}
@@ -967,11 +952,63 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	dir := t.TempDir()
 	r := &runner{}
 	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
-	res, err := r.execute(context.Background(), run)
+	res, err := r.execute(context.Background(), &unit{}, run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.TimedOut || !res.Passed {
 		t.Errorf("the second run: timed out %t, passed %t; want a pass", res.TimedOut, res.Passed)
+	}
+	// The second chance is counted, so a run can report how much the
+	// longer limit absorbed.
+	if r.retried.Load() != 1 || r.retriedInTime.Load() != 1 {
+		t.Errorf("counted %d retries, %d in time; want 1 and 1", r.retried.Load(), r.retriedInTime.Load())
+	}
+}
+
+// TestRunJudgesEachMutantAlone: two mutants that cancel each other out pass
+// the whole suite together. Mutants used to run the suite in groups, and a
+// group that passed let both live though the suite kills each alone.
+func TestRunJudgesEachMutantAlone(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "cancel")
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{"10:30 ARITHMETIC_BASE": Killed, "13:31 ARITHMETIC_BASE": Killed}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v\n%s", got, want, progress.String())
+	}
+}
+
+// TestRunAppliesTheMutantUnderASymbolicLink: in a module reached through a
+// symbolic link, a test that builds its command used to get gomagi's own
+// PWD, so the go command resolved the link, missed the overlay written with
+// the linked paths and built the original: the mutant lived.
+func TestRunAppliesTheMutantUnderASymbolicLink(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	if err := os.CopyFS(target, os.DirFS(filepath.Join("..", "..", "testdata", "builds"))); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: link, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range pkgs[0].Mutants {
+		if place(m) == "13:35 ARITHMETIC_BASE" && m.Status != Killed {
+			t.Errorf("%s: %s, want KILLED", place(m), m.Status)
+		}
 	}
 }

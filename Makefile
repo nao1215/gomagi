@@ -11,8 +11,8 @@ BASE ?= origin/main
 build: ## Build the gomagi command into the repository root
 	$(GO) build -trimpath -o gomagi ./cmd/gomagi
 
-test: ## Run the unit tests
-	$(GO) test ./...
+test: ## Run the unit tests in a random order
+	$(GO) test -shuffle=on ./...
 
 # Unit tests and the atago specs both count: the specs run a gomagi built
 # with -cover, so a line only the command line reaches is still measured.

@@ -65,25 +65,43 @@ func TestRunReusesAResultUntilSomethingItDependsOnChanges(t *testing.T) {
 	if _, hit := run(Options{}); hit {
 		t.Error("a run after a test changed read the cache")
 	}
+	link := filepath.Join(dir, "testdata", "input")
+	if err := os.MkdirAll(filepath.Dir(link), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("a", link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	run(Options{})
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("b", link); err != nil {
+		t.Fatal(err)
+	}
+	if _, hit := run(Options{}); hit {
+		t.Error("a run after a link changed where it points read the cache")
+	}
 }
 
 func TestLoadCachedIgnoresWhatIsNotAResult(t *testing.T) {
 	t.Parallel()
 	r := &runner{opts: Options{CacheDir: t.TempDir()}}
-	if _, ok := r.loadCached("missing"); ok {
+	if _, ok := r.loadCached("missing", ""); ok {
 		t.Error("a missing entry was found")
 	}
 	if err := os.WriteFile(filepath.Join(r.opts.CacheDir, "broken.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.loadCached("broken"); ok {
+	if _, ok := r.loadCached("broken", ""); ok {
 		t.Error("a broken entry was read")
 	}
-	want := Package{ImportPath: "example.com/p", Mutants: []Mutant{{Status: Killed}}}
-	if err := r.storeCached("stored", want); err != nil {
+	mod := filepath.Join(string(filepath.Separator)+"m", "mod")
+	want := Package{ImportPath: "example.com/p", Dir: filepath.Join(mod, "p"), Mutants: []Mutant{{Status: Killed, File: filepath.Join(mod, "p", "p.go")}}}
+	if err := r.storeCached("stored", mod, want); err != nil {
 		t.Fatal(err)
 	}
-	if got, ok := r.loadCached("stored"); !ok || !reflect.DeepEqual(got, want) {
+	if got, ok := r.loadCached("stored", mod); !ok || !reflect.DeepEqual(got, want) {
 		t.Errorf("loadCached = %+v, %t; want %+v", got, ok, want)
 	}
 }
@@ -103,7 +121,7 @@ func TestStoreCachedReportsAnUnusableDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &runner{opts: Options{CacheDir: filepath.Join(file, "cache")}}
-	if err := r.storeCached("k", Package{}); err == nil {
+	if err := r.storeCached("k", "", Package{}); err == nil {
 		t.Error("storeCached under a file returned no error")
 	}
 }
@@ -118,5 +136,40 @@ func TestFromCacheRunsWithoutTheCacheWhenTheKeyFails(t *testing.T) {
 	}
 	if !strings.Contains(progress.String(), "example.com/p: running without the cache") {
 		t.Errorf("the progress does not say the cache is off:\n%s", progress.String())
+	}
+}
+
+// TestRunPlacesACachedResultInTheCheckoutThatReadsIt: two checkouts of the
+// same code share a cache key. The result used to keep the absolute paths
+// of the checkout that stored it, so the other one reported files it does
+// not have.
+func TestRunPlacesACachedResultInTheCheckoutThatReadsIt(t *testing.T) {
+	t.Parallel()
+	cache := t.TempDir()
+	run := func() (string, []Package) {
+		t.Helper()
+		dir := t.TempDir()
+		if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "testdata", "ops"))); err != nil {
+			t.Fatal(err)
+		}
+		var progress notes
+		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dir, pkgs
+	}
+	run()
+	dir, pkgs := run()
+	if len(pkgs) != 1 || len(pkgs[0].Mutants) == 0 {
+		t.Fatalf("got %+v", pkgs)
+	}
+	if pkgs[0].Dir != dir {
+		t.Errorf("Dir = %s, want %s", pkgs[0].Dir, dir)
+	}
+	for _, m := range pkgs[0].Mutants {
+		if filepath.Dir(m.File) != dir {
+			t.Errorf("mutant %d is in %s, outside %s", m.ID, m.File, dir)
+		}
 	}
 }

@@ -97,8 +97,7 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 		args = append(args, "-tags", o.Tags)
 	}
 	args = append(args, o.ImportPath)
-	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
-	cmd.Dir = o.ModuleDir
+	cmd := goCommand(ctx, o.ModuleDir, args...)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -132,16 +131,47 @@ func parseCompileErrors(dir string, out []byte) []CompileError {
 	return errs
 }
 
-// ListTests returns the tests, examples and fuzz targets of a test binary,
-// in the order the binary lists them. Benchmarks are left out.
-func ListTests(ctx context.Context, bin, dir string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, bin, "-test.list", ".")
+// goCommand returns the go command with args run in dir, with PWD naming
+// dir, so the go command keeps a path through a symbolic link as it is.
+func goCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
 	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("list tests of %s: %w", bin, err)
+	cmd.Env = append(os.Environ(), "PWD="+dir)
+	return cmd
+}
+
+// CoverText converts the coverage data that instrumented processes wrote
+// into dir, through GOCOVERDIR, into a text profile at out. It reports
+// false, writing nothing, when dir holds no data.
+func CoverText(ctx context.Context, dir, out string) (bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) == 0 {
+		return false, err
 	}
-	return testNames(out), nil
+	cmd := exec.CommandContext(ctx, "go", "tool", "covdata", "textfmt", "-i="+dir, "-o="+out) // #nosec G204 -- both paths are in gomagi's work directory.
+	if b, err := cmd.CombinedOutput(); err != nil {
+		return false, fmt.Errorf("go tool covdata textfmt: %w: %s", err, strings.TrimSpace(string(b)))
+	}
+	return true, nil
+}
+
+// ListTests returns the tests, examples and fuzz targets of the test binary
+// r.Bin, in the order the binary lists them. Benchmarks are left out. The
+// listing runs package initialization and TestMain, so it runs as any other
+// run does: within r.Timeout, in its own temporary directory, and with every
+// process it leaves stopped.
+func ListTests(ctx context.Context, r Run) ([]string, error) {
+	r.Args = []string{"-test.list", "."}
+	res, err := Execute(ctx, r)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("list tests of %s: %w", r.Bin, err)
+	case res.TimedOut:
+		return nil, fmt.Errorf("list tests of %s: no answer within %v", r.Bin, r.Timeout)
+	case !res.Passed:
+		return nil, fmt.Errorf("list tests of %s: exit status %d:\n%s", r.Bin, res.ExitCode, res.Output)
+	}
+	return testNames(res.Output), nil
 }
 
 // testNameRE matches a test, example or fuzz target name; a line TestMain
@@ -286,6 +316,8 @@ type Result struct {
 	// Skipped lists the top-level tests that skipped themselves or one of
 	// their subtests; the binary reports skips only under -test.v.
 	Skipped []string
+	// Output is what the process printed, up to its first megabyte.
+	Output []byte
 }
 
 // maxOutput bounds how much of a run's output is kept; a mutant that loops
@@ -300,6 +332,13 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
+	if r.Dir != "" {
+		// As under go test, PWD names the directory the test runs in. An
+		// inherited one names another, and a go command the test starts
+		// would then resolve symbolic links in its directory and miss an
+		// overlay that names the files by the linked path.
+		cmd.Env = append(cmd.Env, "PWD="+r.Dir)
+	}
 	tmp, removeTemp, err := privateTemp(cmd, r.TempRoot)
 	if err != nil {
 		return Result{}, fmt.Errorf("create a temporary directory for %s: %w", r.Bin, err)
@@ -324,7 +363,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
-	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: ")}
+	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
 	if killErr != nil {
 		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
 	}
@@ -478,8 +517,7 @@ func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
 		args = append(args, "-tags", o.Tags)
 	}
 	args = append(args, o.ImportPath)
-	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
-	cmd.Dir = o.ModuleDir
+	cmd := goCommand(ctx, o.ModuleDir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -494,8 +532,7 @@ func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
 // Env returns the go command's settings that change what a build produces:
 // the Go version, the target platform, experiments, flags and cgo.
 func Env(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION", "GOOS", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED")
-	cmd.Dir = dir
+	cmd := goCommand(ctx, dir, "env", "GOVERSION", "GOOS", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("go env: %w", err)
