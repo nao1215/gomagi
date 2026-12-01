@@ -26,13 +26,14 @@ func newGroup(cmd *exec.Cmd) *group {
 func (*group) started() error { return nil }
 
 // kill kills every process left in the group. A group that has already
-// ended is not an error.
+// ended is not an error, and neither is one that holds nothing gomagi may
+// signal: macOS answers EPERM for a group whose last members are exiting.
 func (g *group) kill() error {
 	if g.cmd.Process == nil {
 		return nil
 	}
 	err := syscall.Kill(-g.cmd.Process.Pid, syscall.SIGKILL)
-	if err == nil || errors.Is(err, syscall.ESRCH) {
+	if err == nil || errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM) {
 		return nil
 	}
 	return err
