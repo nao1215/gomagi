@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
@@ -22,7 +23,9 @@ import (
 // mutants: gomagi itself, the options that change outcomes, the go command's
 // settings, go.mod and go.sum, the mutants selected, and every file of the
 // package and of the packages its tests build from the module or from a
-// module replaced by a local directory, testdata included.
+// module replaced by a local directory, testdata included, with where each
+// symbolic link among them points. Other environment variables are not part
+// of it: a test that reads one sees the value of the run that stored it.
 // A run with the same key would run the same tests against the same code.
 func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.Site) (string, error) {
 	h := sha256.New()
@@ -51,10 +54,21 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 	}
 	for _, dir := range dirs {
 		err := walkPackage(dir, func(rel string, d fs.DirEntry) error {
-			if !d.Type().IsRegular() {
+			name := filepath.Join(relTo(p.ModuleDir, dir), rel)
+			switch {
+			case d.Type()&fs.ModeSymlink != 0:
+				// A test reads through the link, so where it points is
+				// part of the code under test.
+				target, err := os.Readlink(filepath.Join(p.ModuleDir, name))
+				if err != nil {
+					return err
+				}
+				keyLine(h, "link %s %s\n", filepath.ToSlash(name), target)
+				return nil
+			case !d.Type().IsRegular():
 				return nil
 			}
-			return hashFile(h, p.ModuleDir, filepath.Join(relTo(p.ModuleDir, dir), rel))
+			return hashFile(h, p.ModuleDir, name)
 		})
 		if err != nil {
 			return "", fmt.Errorf("hash the files of %s: %w", dir, err)
@@ -89,8 +103,9 @@ func relTo(root, path string) string {
 	return filepath.ToSlash(rel)
 }
 
-// loadCached returns the stored result for key, if there is one.
-func (r *runner) loadCached(key string) (Package, bool) {
+// loadCached returns the stored result for key, if there is one, with its
+// paths placed under moduleDir.
+func (r *runner) loadCached(key, moduleDir string) (Package, bool) {
 	b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
 	if err != nil {
 		return Package{}, false
@@ -99,16 +114,28 @@ func (r *runner) loadCached(key string) (Package, bool) {
 	if err := json.Unmarshal(b, &p); err != nil {
 		return Package{}, false
 	}
-	return p, true
+	return relocate(p, func(rel string) string { return filepath.Join(moduleDir, filepath.FromSlash(rel)) }), true
 }
 
-// storeCached writes the result of a package under key; a rename makes it
-// appear whole or not at all.
-func (r *runner) storeCached(key string, p Package) error {
+// relocate returns p with its directory and the file of each mutant passed
+// through move. Results are stored relative to their module, since another
+// checkout of the same code has the same key.
+func relocate(p Package, move func(string) string) Package {
+	p.Dir = move(p.Dir)
+	p.Mutants = slices.Clone(p.Mutants)
+	for i := range p.Mutants {
+		p.Mutants[i].File = move(p.Mutants[i].File)
+	}
+	return p
+}
+
+// storeCached writes the result of a package under key, with its paths
+// relative to moduleDir; a rename makes it appear whole or not at all.
+func (r *runner) storeCached(key, moduleDir string, p Package) error {
 	if err := os.MkdirAll(r.opts.CacheDir, 0o750); err != nil {
 		return err
 	}
-	b, err := json.Marshal(p)
+	b, err := json.Marshal(relocate(p, func(path string) string { return relTo(moduleDir, path) }))
 	if err != nil {
 		return err
 	}

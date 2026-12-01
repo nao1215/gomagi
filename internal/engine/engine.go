@@ -314,7 +314,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 	}
 	res, err := r.run(ctx, p, u, res, index)
 	if key != "" && err == nil {
-		if err := r.storeCached(key, res); err != nil {
+		if err := r.storeCached(key, p.ModuleDir, res); err != nil {
 			r.note("%s: could not store the result in the cache: %v", p.ImportPath, err)
 		}
 	}
@@ -332,7 +332,7 @@ func (r *runner) fromCache(ctx context.Context, p *load.Package, sites []mutant.
 		r.note("%s: running without the cache: %v", p.ImportPath, err)
 		return "", Package{}, false
 	}
-	cached, ok := r.loadCached(key)
+	cached, ok := r.loadCached(key, p.ModuleDir)
 	if ok {
 		r.note("%s: %d mutants from the cache", p.ImportPath, len(cached.Mutants))
 	}
