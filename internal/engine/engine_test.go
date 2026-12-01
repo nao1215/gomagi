@@ -152,6 +152,9 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// Half runs only in a test that fails alone, whose coverage was
 		// dropped, so its mutant was not covered though the suite kills it.
 		{"afteronly", map[string]Status{"15:11 ARITHMETIC_BASE": Killed}, false},
+		// TestOpen collides and was set apart, so the suite ran without it
+		// and TestDouble, which needs it first, killed every mutant.
+		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {

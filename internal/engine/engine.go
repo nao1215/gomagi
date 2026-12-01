@@ -662,6 +662,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.apart = u.setApart()
+	if err := r.checkApart(ctx, u); err != nil {
+		return err
+	}
 	for s := range u.covering {
 		sort.Slice(u.covering[s], func(a, b int) bool {
 			return u.duration[u.covering[s][a]] < u.duration[u.covering[s][b]]
@@ -976,6 +979,26 @@ func (u *unit) setApart() []int {
 		return nil
 	}
 	return apart
+}
+
+// checkApart runs the suite once without the tests set apart and keeps
+// them in it when it fails: another test needs what one of them does, so
+// a suite without them would kill every mutant.
+func (r *runner) checkApart(ctx context.Context, u *unit) error {
+	if len(u.apart) == 0 {
+		return nil
+	}
+	skip, _ := u.names(u.apart)
+	run, indexes := r.suiteRun(u, u.bin, overlayEnv(u.bin), skip)
+	release := u.hold(indexes)
+	res, err := gotool.Execute(ctx, run)
+	release()
+	if err != nil || res.Passed {
+		return err
+	}
+	r.note("%s: the suite fails without %s; it runs whole, one run at a time", u.pkg.ImportPath, strings.Join(skip, ", "))
+	u.apart = nil
+	return nil
 }
 
 // hold waits until a run of the tests at indexes may start and returns the
