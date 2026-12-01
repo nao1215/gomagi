@@ -1521,13 +1521,15 @@ func (r *runner) apartFor(u *unit, j job) []int {
 	return slices.DeleteFunc(slices.Clone(u.apart), func(i int) bool { return !slices.Contains(u.covering[j.site], i) })
 }
 
-// settle runs, one mutant at a time after every other run of the package,
-// the colliding tests that evaluate left out, for a mutant the other tests
-// let live. A separately compiled mutant is compiled again on worker 0,
-// which no other run uses by then.
+// settle runs again, one mutant at a time after every other run of the
+// package, a mutant the other tests let live while evaluate left colliding
+// tests out: the whole suite, or with --covering-only every covering test,
+// in one process. Running only the colliding tests would miss a kill in
+// which one of them reads what another test left behind. A separately
+// compiled mutant is compiled again on worker 0, which no other run uses by
+// then.
 func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error {
-	tests := r.apartFor(u, j)
-	if res.Status != Lived || len(tests) == 0 {
+	if res.Status != Lived || len(r.apartFor(u, j)) == 0 {
 		return nil
 	}
 	bin, env := u.bin, r.switchEnv(u, j)
@@ -1542,11 +1544,13 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 		}
 		bin, env = built, nil
 	}
-	names, took := u.names(tests)
-	run, err := r.mutantRun(ctx, u, gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: append(env, overlayEnv(bin)...), Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-		Args: gotool.Selection{Only: names, FailFast: true}.Args(),
-	})
+	env = append(env, overlayEnv(bin)...)
+	whole, _ := r.suiteRun(u, bin, env, nil)
+	if r.opts.SkipSuite {
+		names, took := u.names(u.covering[j.site])
+		whole.Timeout, whole.Args = u.limit(bin, took), gotool.Selection{Only: names, FailFast: true}.Args()
+	}
+	run, err := r.mutantRun(ctx, u, whole)
 	if err != nil {
 		return err
 	}

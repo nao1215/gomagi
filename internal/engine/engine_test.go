@@ -153,6 +153,10 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// does, could not find, so the package failed before any mutation.
 		{"golist", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
 		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false},
+		// TestOpen collides and is set apart, and it checks what TestStore
+		// kept. It used to run alone after the others, in a process where
+		// nothing was kept, so the mutant of Zero lived.
+		{"apartstate", map[string]Status{"11:11 ARITHMETIC_BASE": Killed}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
