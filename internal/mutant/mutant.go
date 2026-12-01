@@ -145,6 +145,11 @@ type Site struct {
 	// site is a shift assignment whose count may not be assignable to the
 	// value, which removing the shift needs.
 	CheckEach bool
+	// Init reports that the site is in the initializer of a package
+	// variable, outside any function literal. It runs when the package
+	// initializes, before any test, and a coverage profile does not record
+	// it, so every test covers it.
+	Init bool
 	// Constant reports that the site sits in a constant declaration or an
 	// array length. Coverage never marks such a line, so every test is a
 	// candidate to kill its mutants.
@@ -166,6 +171,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
 				site.AnchorLine, site.AnchorColumn = f.anchor(n, stack)
 				site.Body = f.loopBody(n, stack)
+				site.Init = packageInit(stack)
 				site.Func = f.enclosingFunc(stack)
 				sites = append(sites, site)
 			}
@@ -572,6 +578,22 @@ func (f *finder) anchor(n ast.Node, stack []ast.Node) (int, int) {
 	}
 	p := f.fset.Position(n.Pos())
 	return p.Line, p.Column
+}
+
+// packageInit reports whether stack leads to a package variable's
+// initializer without passing through a function literal.
+func packageInit(stack []ast.Node) bool {
+	if len(stack) < 2 {
+		return false
+	}
+	decl, ok := stack[1].(*ast.GenDecl)
+	if !ok || decl.Tok != token.VAR {
+		return false
+	}
+	return !slices.ContainsFunc(stack[2:], func(n ast.Node) bool {
+		_, ok := n.(*ast.FuncLit)
+		return ok
+	})
 }
 
 // loopBody returns the positions of the braces of the body of the for loop

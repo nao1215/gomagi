@@ -99,114 +99,72 @@ func TestRunTriesTheFastestCoveringTestFirst(t *testing.T) {
 	}
 }
 
-// TestRunKeepsTheTestsAnOrderDependentTestNeedsInTheSuiteRun: the whole-suite
-// run of a lived mutant used to skip the covering tests, and a test that
-// passes only after one of them then failed without the mutant's help.
-func TestRunKeepsTheTestsAnOrderDependentTestNeedsInTheSuiteRun(t *testing.T) {
+// TestRunReportsTheOutcomeOfEachMutant runs fixtures of bugs found in real
+// modules, with --verify comparing the switched mutants against separate
+// builds, and checks the outcome of the mutants each bug got wrong.
+func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "dependent"))
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		fixture string
+		want    map[string]Status
+	}{
+		// The whole-suite run of a lived mutant skipped the covering tests,
+		// and a test that passes only after one of them then failed without
+		// the mutant's help.
+		{"dependent", map[string]Status{"15:33 ARITHMETIC_BASE": Lived}},
+		// The condition and the post statement of a for loop lie in the
+		// block that starts the loop, which runs once per call, so a loop of
+		// millions of iterations stopped itself as endless with a mutant
+		// that only adds one.
+		{"longloop", map[string]Status{"9:16 CONDITIONALS_BOUNDARY": Lived, "9:16 CONDITIONALS_NEGATION": Killed, "9:22 INCREMENT_DECREMENT": TimedOut}},
+		// A test that builds the command with go build built the original
+		// sources, so a mutant only that test detects lived.
+		{"builds", map[string]Status{"13:35 ARITHMETIC_BASE": Killed}},
+		// A separate build swapped the operator token alone, so the inner
+		// && of a && b && c became a || b && c, which groups as
+		// a || (b && c), and --verify reported a mismatch.
+		{"chain", map[string]Status{"22:11 INVERT_LOGICAL": Lived}},
+		// The rewritten files call generic helpers, which a module that
+		// declares go 1.16 could not compile.
+		{"oldgo", map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}},
+		// A coverage profile does not record the initializer of a package
+		// variable, which runs before any test, so its mutants were
+		// reported as not covered.
+		{"initvar", map[string]Status{"6:15 ARITHMETIC_BASE": Killed, "9:41 ARITHMETIC_BASE": Killed}},
 	}
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 {
-		t.Fatalf("got %+v, want 1 package with 1 mutant", pkgs)
-	}
-	if m := pkgs[0].Mutants[0]; m.Status != Lived {
-		t.Errorf("got %s killed by %v, want %s", m.Status, m.KilledBy, Lived)
+	for _, c := range cases {
+		t.Run(c.fixture, func(t *testing.T) {
+			t.Parallel()
+			got := map[string]Status{}
+			for _, m := range runFixture(t, c.fixture, Options{Verify: 100}).Mutants {
+				got[place(m)] = m.Status
+			}
+			for k, w := range c.want {
+				if got[k] != w {
+					t.Errorf("%s: got %s, want %s (all: %v)", k, got[k], w, got)
+				}
+			}
+		})
 	}
 }
 
-// TestRunCountsTheIterationsOfALoopHeader: the condition and the post
-// statement of a for loop lie in the block that starts the loop, which runs
-// once per call, so a loop of millions of iterations used to stop itself as
-// endless with a mutant that only adds one.
-func TestRunCountsTheIterationsOfALoopHeader(t *testing.T) {
-	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "longloop"))
+// runFixture runs gomagi on the fixture module testdata/name with o and two
+// workers, and returns its one package.
+func runFixture(t *testing.T, name string, o Options) Package {
+	t.Helper()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", name))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	o.Dir, o.Patterns, o.Workers, o.MemoryLimit = dir, []string{"."}, 2, 1<<30
+	pkgs, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]Status{}
-	for _, m := range pkgs[0].Mutants {
-		got[place(m)] = m.Status
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want 1", len(pkgs))
 	}
-	want := map[string]Status{
-		"9:16 CONDITIONALS_BOUNDARY": Lived,
-		"9:16 CONDITIONALS_NEGATION": Killed,
-		"9:22 INCREMENT_DECREMENT":   TimedOut,
-	}
-	for k, w := range want {
-		if got[k] != w {
-			t.Errorf("%s: got %s, want %s (all: %v)", k, got[k], w, got)
-		}
-	}
-}
-
-// TestRunHandsTheMutantToAGoBuildInATest: a test that builds the command
-// with go build used to build the original sources, so a mutant only that
-// test detects lived.
-func TestRunHandsTheMutantToAGoBuildInATest(t *testing.T) {
-	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "builds"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]Status{}
-	for _, m := range pkgs[0].Mutants {
-		got[place(m)] = m.Status
-	}
-	if got["13:35 ARITHMETIC_BASE"] != Killed {
-		t.Errorf("the mutant of Double: got %s, want %s (all: %v)", got["13:35 ARITHMETIC_BASE"], Killed, got)
-	}
-}
-
-// TestRunVerifiesChainsOfOperators: a separate build swapped the operator
-// token alone, so the inner && of a && b && c became a || b && c, which
-// groups as a || (b && c), and --verify reported a mismatch the shared
-// binary had right.
-func TestRunVerifiesChainsOfOperators(t *testing.T) {
-	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "chain"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30}); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestRunMutatesAModuleThatPredatesGenerics: the rewritten files call
-// generic helpers, which a module that declares go 1.16 could not compile.
-func TestRunMutatesAModuleThatPredatesGenerics(t *testing.T) {
-	t.Parallel()
-	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "oldgo"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 10, MemoryLimit: 1 << 30})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]Status{}
-	for _, m := range pkgs[0].Mutants {
-		got[place(m)] = m.Status
-	}
-	want := map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %v, want %v", got, want)
-	}
+	return pkgs[0]
 }
 
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
