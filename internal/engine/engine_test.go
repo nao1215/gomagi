@@ -16,6 +16,7 @@ import (
 
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
+	"github.com/nao1215/gomagi/internal/schemata"
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
@@ -981,6 +982,56 @@ echo PASS`
 // on a quieter machine than the one the mutants share, so a run that hits
 // it once runs again with more time before it counts as timed out. The
 // script is slow the first time only, as a run on a busy machine is.
+// TestExecuteGivesARunStoppedAsEndlessASecondChance: tidwall/pretty's
+// break -> continue in a backslash scan runs the scan to its start every
+// time, eleven million times over its suite, and still ends in a quarter of
+// a second with every test passing. The run count stopped it as an endless
+// loop, so it counted as timed out where a separate build lived.
+func TestExecuteGivesARunStoppedAsEndlessASecondChance(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name     string
+		script   string
+		passed   bool
+		endless  bool
+		retried  int64
+		finished int64
+	}{
+		{"a run that ends under a higher limit stands", `[ "$GOMAGI_HIT_LIMIT" -gt 1000000 ] && exit 0; exit 97`, true, false, 1, 1},
+		{"a run that loops under the higher limit too is endless", `echo $GOMAGI_HIT_LIMIT >> limits; exit 97`, false, true, 1, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			r := newRunner(Options{}, "", 1)
+			run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", c.script}, Env: []string{schemata.EnvHitLimit + "=1000000"}, Timeout: 10 * time.Second}
+			res, err := r.execute(context.Background(), &unit{}, run, share, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Passed != c.passed || (res.ExitCode == schemata.ExitEndless) != c.endless {
+				t.Errorf("passed %t, exit %d; want passed %t, endless %t", res.Passed, res.ExitCode, c.passed, c.endless)
+			}
+			if r.endless.Load() != c.retried || r.endlessFinished.Load() != c.finished {
+				t.Errorf("counted %d second chances, %d finished; want %d and %d", r.endless.Load(), r.endlessFinished.Load(), c.retried, c.finished)
+			}
+			if c.endless {
+				b, err := os.ReadFile(filepath.Join(dir, "limits")) // #nosec G304 -- the file is in this test's temporary directory.
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := strings.Fields(string(b)); !reflect.DeepEqual(got, []string{"1000000", "100000000"}) {
+					t.Errorf("limits %v, want 1000000 then 100000000", got)
+				}
+			}
+		})
+	}
+}
+
 func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

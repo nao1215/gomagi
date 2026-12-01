@@ -234,6 +234,9 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if n := r.retried.Load(); n > 0 {
 		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
 	}
+	if n := r.endless.Load(); n > 0 {
+		o.Observer.Note(fmt.Sprintf("%d runs stopped as endless loops ran again with a %d times higher run count; %d of them then finished", n, endlessRetryFactor, r.endlessFinished.Load()))
+	}
 	return results, errors.Join(failures...)
 }
 
@@ -307,8 +310,10 @@ type runner struct {
 	// call at a time.
 	seq *sequence
 	// retried counts the runs that hit the clock and ran again with a
-	// longer limit, retriedInTime those that then ended in time.
-	retried, retriedInTime atomic.Int64
+	// longer limit, retriedInTime those that then ended in time; endless and
+	// endlessFinished count the same for runs the run count stopped.
+	retried, retriedInTime   atomic.Int64
+	endless, endlessFinished atomic.Int64
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -1999,6 +2004,13 @@ func hitLimit(runs int64) int64 {
 // retryFactor multiplies the time limit of a run that hit it once.
 const retryFactor = 4
 
+// endlessRetryFactor multiplies the run count of a run that the count
+// stopped as an endless loop. A mutant can make its line run far more often
+// and still end: tidwall/pretty's break -> continue in a backslash scan runs
+// eleven million times over the suite and ends in a quarter of a second. An
+// endless loop reaches the higher count too, within about a second.
+const endlessRetryFactor = 100
+
 // execute starts one test process of u and counts it. With the cache on,
 // the process logs what its tests read, and u adds that to its inputs.
 func (u *unit) execute(ctx context.Context, run gotool.Run, parts, mutant int) (gotool.Result, error) {
@@ -2059,6 +2071,13 @@ func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 // its run count instead; one that blocks waits out both runs.
 func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
 	res, err := u.execute(ctx, run, parts, mutant)
+	if err == nil && res.ExitCode == schemata.ExitEndless {
+		run.Env = raiseHitLimit(run.Env, endlessRetryFactor)
+		r.endless.Add(1)
+		if res, err = u.execute(ctx, run, parts, mutant); err == nil && res.ExitCode != schemata.ExitEndless {
+			r.endlessFinished.Add(1)
+		}
+	}
 	if err != nil || !res.TimedOut {
 		return res, err
 	}
@@ -2069,6 +2088,20 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 		r.retriedInTime.Add(1)
 	}
 	return res, err
+}
+
+// raiseHitLimit returns env with the run count that stops a mutant as an
+// endless loop multiplied by factor.
+func raiseHitLimit(env []string, factor int64) []string {
+	out := slices.Clone(env)
+	for i, kv := range out {
+		if v, ok := strings.CutPrefix(kv, schemata.EnvHitLimit+"="); ok {
+			if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+				out[i] = schemata.EnvHitLimit + "=" + strconv.FormatInt(n*factor, 10)
+			}
+		}
+	}
+	return out
 }
 
 // limit is the time a run of bin may take when the same tests took d
