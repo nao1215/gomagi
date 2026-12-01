@@ -533,7 +533,10 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		return
 	}
 	t := f.info.TypeOf(operand)
-	if untyped(t) {
+	// A constant shift or bitwise operation may take a float type from its
+	// context, as 1 << 10 does in a map[string]float64; only integers have
+	// a helper for it.
+	if untyped(t) || (s.Shape == ShapeBitwise && !integer(t)) {
 		s.Fallback = true
 		return
 	}

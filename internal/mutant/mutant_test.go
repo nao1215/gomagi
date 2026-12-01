@@ -57,6 +57,7 @@ func TestFind(t *testing.T) {
 		{"&= inverts as a bitwise assignment", "package p\nfunc f(x, y uint) uint { x &= y; return x }", []Kind{InvertBitwiseAssignments, RemoveSelfAssignments}, false, false, ""},
 		{"a map element assignment is rebuilt", "package p\nfunc f(m map[string]int) { m[\"k\"] -= 2 }", []Kind{InvertAssignments, RemoveSelfAssignments}, true, false, ""},
 		{"arithmetic on a type parameter", "package p\nfunc f[T ~int](a, b T) T { return a * b }", []Kind{ArithmeticBase}, false, false, ""},
+		{"a constant shift in a float context is rebuilt", "package p\nvar m = map[string]float64{\"KiB\": 1 << 10}", []Kind{InvertBitwise}, true, false, ""},
 		{"a bitwise or of a type parameter", "package p\nfunc f[T ~uint8 | ~uint16](a, b T) T { return a | b }", []Kind{InvertBitwise}, false, false, ""},
 		{"a constant of a dot-imported package names its type as the file does", "package p\nimport . \"time\"\nfunc f() Duration { return 2 * Second }", []Kind{ArithmeticBase}, false, false, "Duration"},
 		{"a constant of a renamed import names its type", "package p\nimport tm \"time\"\nfunc f() tm.Duration { return 2 * tm.Second }", []Kind{ArithmeticBase}, false, false, "tm.Duration"},
