@@ -18,7 +18,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | Flag | Meaning |
 |---|---|
 | `--workers N` | test binaries run at the same time (default: half the CPUs) |
-| `--covering-only` | report a mutant the covering tests let live as lived without running the rest of the tests; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
+| `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
 | `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
 | `--tags TAG,...` | build tags |
 | `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
@@ -34,7 +34,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 
 ### --covering-only
 
-By default a mutant that the tests covering its line let live runs against the rest of the package's tests before it is reported as lived. That catches a kill by a test whose coverage is not recorded, typically one that runs a built binary in a child process. `--covering-only` skips that step: on sqly's `./shell`, it takes the run from 3m06s to 46s.
+By default a mutant that the tests covering its line let live runs against the whole suite of its package, in the usual order, before it is reported as lived. That catches a kill by a test whose coverage is not recorded, such as one that runs a built binary in a child process, or by a test that reads state a covering test left behind. `--covering-only` skips that step; [Compare](../compare/) shows what it saves on three packages.
 
 ### --shard
 

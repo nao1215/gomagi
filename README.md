@@ -43,7 +43,7 @@ sequenceDiagram
         G->>B: switch the mutant on, run the tests that reach it, fastest first
         B-->>G: killed at the first failure
         opt those tests pass
-            G->>B: run the rest of the suite
+            G->>B: run the whole suite
         end
     end
 ```

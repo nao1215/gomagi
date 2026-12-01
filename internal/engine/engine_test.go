@@ -131,6 +131,9 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// variable, which runs before any test, so its mutants were
 		// reported as not covered.
 		{"initvar", map[string]Status{"6:15 ARITHMETIC_BASE": Killed, "9:41 ARITHMETIC_BASE": Killed}},
+		// The whole-suite run skipped the covering tests, so a test that
+		// reads what a covering test left saw nothing and the mutant lived.
+		{"state", map[string]Status{"9:24 ARITHMETIC_BASE": Killed}},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {

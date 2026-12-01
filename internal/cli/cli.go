@@ -46,7 +46,7 @@ tests whose coverage reaches it.
 
   --workers N               test binaries run at the same time (default: half the CPUs)
   --covering-only           report a mutant the covering tests let live as lived without running the
-                            rest of the tests; faster, but misses kills by tests whose coverage is not
+                            whole suite; faster, but misses kills by tests whose coverage is not
                             recorded, such as tests that run a built binary
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
   --tags TAG,...            build tags

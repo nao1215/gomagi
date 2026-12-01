@@ -187,10 +187,9 @@ func ForeignDir(path, rel string) bool {
 
 // Selection is which tests one run of a test binary runs, and how.
 type Selection struct {
-	// Only, when set, runs just these top-level tests; Skip leaves these
-	// out. Each test runs once, whatever the test cache holds.
+	// Only, when set, runs just these top-level tests. Each test runs
+	// once, whatever the test cache holds.
 	Only []string
-	Skip []string
 	// FailFast stops at the first failing test.
 	FailFast bool
 	// Verbose reports each test, so a skip is seen.
@@ -204,9 +203,6 @@ func (s Selection) Args() []string {
 	args := []string{"-test.count=1"}
 	if len(s.Only) > 0 {
 		args = append(args, "-test.run", exactly(s.Only))
-	}
-	if len(s.Skip) > 0 {
-		args = append(args, "-test.skip", exactly(s.Skip))
 	}
 	if s.FailFast {
 		args = append(args, "-test.failfast")
