@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-01
+
+### Fixed
+
+- A constant shift or bitwise operation that takes a float type from its context, such as `1 << 10` in a `map[string]float64` in himorime, no longer makes the rewritten package fail to compile; it is compiled one mutant at a time.
+- The JSON report writes `"files": []` and `"packages": []` instead of null when nothing was mutated, such as for a module without mutants, so readers of the gremlins layout can iterate over them.
+
 ## [0.1.1] - 2026-12-01
 
 ### Changed
