@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -536,6 +537,14 @@ func (r *runner) writeRewrite(u *unit) (gotool.Overlay, error) {
 	if schemata.NeedsRaise(u.pkg.GoVersion) {
 		raise = schemata.Raise
 	}
+	// The helpers go into the first rewritten file, so the overlay only
+	// replaces files the package has.
+	host := slices.Min(slices.Collect(maps.Keys(files)))
+	withHelpers, err := schemata.WithRuntime(files[host])
+	if err != nil {
+		return nil, fmt.Errorf("add the helpers to %s: %w", host, err)
+	}
+	files[host] = withHelpers
 	for path, content := range files {
 		dst := filepath.Join(dir, filepath.Base(path))
 		raised, err := raise(path, content)
@@ -548,15 +557,6 @@ func (r *runner) writeRewrite(u *unit) (gotool.Overlay, error) {
 		overlay[path] = dst
 		u.original[dst] = path
 	}
-	runtime := filepath.Join(dir, schemata.RuntimeFile)
-	helpers, err := raise(schemata.RuntimePath(u.pkg.Dir), schemata.Runtime(u.pkg.Name))
-	if err != nil {
-		return nil, err
-	}
-	if err := os.WriteFile(runtime, helpers, 0o600); err != nil {
-		return nil, fmt.Errorf("write runtime source: %w", err)
-	}
-	overlay[schemata.RuntimePath(u.pkg.Dir)] = runtime
 	return overlay, nil
 }
 

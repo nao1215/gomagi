@@ -9,7 +9,6 @@ package schemata
 import (
 	"bytes"
 	"go/token"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -35,11 +34,6 @@ func Rewrite(sources map[string][]byte, sites []mutant.Site) map[string][]byte {
 		out[file] = apply(sources[file], es)
 	}
 	return out
-}
-
-// RuntimePath returns where the helper file goes for a package in dir.
-func RuntimePath(dir string) string {
-	return filepath.Join(dir, RuntimeFile)
 }
 
 type class int

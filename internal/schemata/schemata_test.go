@@ -31,6 +31,24 @@ func rewrite(t *testing.T, src string) string {
 	return string(out["/p/p.go"])
 }
 
+// checkWithRuntime adds the helpers to the rewritten source got of package
+// p and type-checks it as the package's only file.
+func checkWithRuntime(t testing.TB, got string) error {
+	t.Helper()
+	withHelpers, err := WithRuntime([]byte(got))
+	if err != nil {
+		return err
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/p.go", withHelpers, 0)
+	if err != nil {
+		return err
+	}
+	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	_, err = conf.Check("p", fset, []*ast.File{file}, nil)
+	return err
+}
+
 func TestRewrite(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -206,17 +224,7 @@ func g(xs []int) int {
 }
 `
 	got := rewrite(t, src)
-	fset := token.NewFileSet()
-	runtimeFile, err := parser.ParseFile(fset, "/p/rt.go", Runtime("p"), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, err := parser.ParseFile(fset, "/p/p.go", got, 0)
-	if err != nil {
-		t.Fatalf("rewritten source does not parse: %v\n%s", err, got)
-	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	if _, err := conf.Check("p", fset, []*ast.File{file, runtimeFile}, nil); err != nil {
+	if err := checkWithRuntime(t, got); err != nil {
 		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
 	}
 	if strings.Count(got, "\n") != strings.Count(src, "\n") {
@@ -282,16 +290,7 @@ func TestRewriteKeepsHelperSlotsForPartOfASite(t *testing.T) {
 			if got != c.want {
 				t.Fatalf("Rewrite:\n got %q\nwant %q", got, c.want)
 			}
-			rt, err := parser.ParseFile(fset, "/p/rt.go", Runtime("p"), 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rewritten, err := parser.ParseFile(fset, "/p/p.go", got, 0)
-			if err != nil {
-				t.Fatal(err)
-			}
-			conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-			if _, err := conf.Check("p", fset, []*ast.File{rewritten, rt}, nil); err != nil {
+			if err := checkWithRuntime(t, got); err != nil {
 				t.Errorf("rewritten source does not type-check: %v", err)
 			}
 		})
@@ -334,17 +333,7 @@ func FuzzRewrite(f *testing.F) {
 		if strings.Count(string(got), "\n") != strings.Count(src, "\n") {
 			t.Fatalf("rewriting changed the number of lines:\n%s", got)
 		}
-		fset = token.NewFileSet()
-		rewritten, err := parser.ParseFile(fset, "/p/p.go", got, 0)
-		if err != nil {
-			t.Fatalf("the rewritten source does not parse: %v\n%s", err, got)
-		}
-		rt, err := parser.ParseFile(fset, "/p/rt.go", Runtime("p"), 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-		if _, err := conf.Check("p", fset, []*ast.File{rewritten, rt}, nil); err != nil {
+		if err := checkWithRuntime(t, string(got)); err != nil {
 			// The engine compiles such a site on its own instead; only a
 			// site the finder did not mark is a bug.
 			t.Fatalf("the rewritten source does not type-check: %v\n%s", err, got)

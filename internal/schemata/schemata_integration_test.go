@@ -325,7 +325,11 @@ func build(t tb, src string, sites []mutant.Site) string {
 		// No site: Rewrite returns only the files it changed.
 		rewritten = []byte(src)
 	}
-	files := map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.26\n"), "main.go": rewritten, RuntimeFile: Runtime("main")}
+	rewritten, err = WithRuntime(rewritten)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.26\n"), "main.go": rewritten}
 	for name, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			t.Fatal(err)

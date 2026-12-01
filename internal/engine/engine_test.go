@@ -148,6 +148,10 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		{"afteronly", map[string]Status{"15:11 ARITHMETIC_BASE": Killed}, false},
 		// TestOpen collides and was set apart, so the suite ran without it
 		// and TestDouble, which needs it first, killed every mutant.
+		// The helpers used to reach the go command as a file of their own,
+		// which a test that reads the files go list names, as go/packages
+		// does, could not find, so the package failed before any mutation.
+		{"golist", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
 		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false},
 	}
 	for _, c := range cases {

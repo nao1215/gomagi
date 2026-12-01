@@ -6,7 +6,9 @@ import (
 )
 
 func TestSlow(t *testing.T) {
-	time.Sleep(300 * time.Millisecond)
+	// A second, so a busy machine that starts TestFast late still
+	// measures it as the faster one.
+	time.Sleep(time.Second)
 	if Double(3) != 6 {
 		t.Error("Double(3) is not 6")
 	}

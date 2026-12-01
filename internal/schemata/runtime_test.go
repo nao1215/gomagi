@@ -2,10 +2,10 @@ package schemata
 
 import (
 	"go/ast"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"strings"
 	"testing"
 
 	"github.com/nao1215/gomagi/internal/mutant"
@@ -21,17 +21,7 @@ func cmp(a, b []byte) error { return nil }
 
 var os, metrics, strconv, atomic int
 `
-	fset := token.NewFileSet()
-	pkgFile, err := parser.ParseFile(fset, "/p/p.go", src, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtimeFile, err := parser.ParseFile(fset, "/p/rt.go", Runtime("p"), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	if _, err := conf.Check("p", fset, []*ast.File{pkgFile, runtimeFile}, nil); err != nil {
+	if err := checkWithRuntime(t, src); err != nil {
 		t.Errorf("the runtime does not type-check beside the package: %v", err)
 	}
 }
@@ -102,5 +92,24 @@ func f(a, b int, u uint, x bool) int {
 	}
 	if checked < 30 {
 		t.Errorf("checked only %d mutants", checked)
+	}
+}
+
+// TestWithRuntimeKeepsEveryLine: the helpers' imports join the line of the
+// package clause and their declarations follow the last line, so a header,
+// a build constraint and every line after them stay where they were.
+func TestWithRuntimeKeepsEveryLine(t *testing.T) {
+	t.Parallel()
+	src := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p // a comment after the name\n\nimport \"os\"\n\nvar _ = os.Args\n"
+	got, err := WithRuntime([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"\n\nvar _ = os.Args\n"
+	if !strings.HasPrefix(string(got), wantStart) {
+		t.Errorf("WithRuntime starts with\n%s\nwant\n%s", got[:min(len(got), len(wantStart))], wantStart)
+	}
+	if err := checkWithRuntime(t, src); err != nil {
+		t.Errorf("the file with the helpers does not type-check: %v", err)
 	}
 }
