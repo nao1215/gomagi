@@ -85,3 +85,19 @@ jobs:
         with:
           name: fuzz-crashers-${{ matrix.target.name }}-${{ strategy.job-index }}
           path: ${{ matrix.target.pkg }}/testdata/fuzz/${{ matrix.target.name }}/
+
+  # The differential tests of the rewriting compile one program per check,
+  # so a pull request runs eight; the nightly run checks 2000, a few minutes.
+  differential:
+    name: Differential rewriting (many checks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Compare switched mutants with an independent evaluator
+        run: go test -timeout 25m -run '^(TestSwitchedMutantsMatchAnIndependentEvaluator|TestSeveralMutantsSwitchOnTogether)$' ./internal/schemata -rapid.checks=2000
