@@ -840,7 +840,10 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 	}{
 		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 2},
 		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
-		{"a failure of a test that is not flaky counts at once", "1 2 3", "TestSteady", false, 1},
+		{"a failure of a test that is not flaky counts when it repeats once", "1 2 3", "TestSteady", false, 2},
+		// gorilla/websocket's proxy tests fail one run in thirty without a
+		// mutant; one such failure must not kill.
+		{"a test that fails once and then passes does not kill", "1", "TestSteady", true, 2},
 		{"a test set apart as colliding is as unsure as a flaky one", "1", "TestCollide", true, 2},
 		// A whole-suite run fails by a test that never reached the mutant's
 		// site; under load such a test may fail by chance, as gorilla/websocket's
@@ -856,7 +859,7 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test + ` (0.00s)"; echo FAIL; exit 1; fi; done
 echo PASS`
 			r := newRunner(Options{}, "", 1)
-			u := &unit{flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
 			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, job{})
 			if err != nil {
 				t.Fatal(err)
@@ -867,6 +870,9 @@ echo PASS`
 			}
 			if runs := strings.TrimSpace(string(b)); res.Passed != c.passed || runs != strconv.Itoa(c.runs) {
 				t.Errorf("passed %t after %s runs, want %t after %d", res.Passed, runs, c.passed, c.runs)
+			}
+			if c.passed && !u.isFlaky(c.test) && c.test != "TestCollide" {
+				t.Errorf("%s failed and then passed but is not flaky (flaky: %v)", c.test, u.flaky)
 			}
 		})
 	}
@@ -956,8 +962,7 @@ echo PASS`
 			var progress notes
 			r := newRunner(Options{Observer: &progress}, "", 1)
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, tests: []string{"TestA"}}
-			var mu sync.Mutex
-			res, err := r.coverRun(context.Background(), u, 0, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, &mu, c.alone)
+			res, err := r.coverRun(context.Background(), u, 0, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, c.alone)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -415,8 +415,10 @@ type unit struct {
 	// test processes of the package and pass alone. A run that includes one
 	// holds gate exclusively; every other run shares it.
 	collides []bool
-	// flaky lists the tests that failed without a mutant and then passed.
-	flaky []string
+	// flaky lists the tests that failed and then passed, without a mutant
+	// or with the same one, under flakyMu: mutants add to it as they run.
+	flakyMu sync.Mutex
+	flaky   []string
 	// apart lists the colliding tests when the other tests of the package
 	// do not collide and each colliding test passes alone. Mutants run
 	// without them side by side, and settle runs them afterwards.
@@ -850,7 +852,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
 		Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
 	}
-	res, err := r.coverRun(ctx, u, i, run, mu, alone)
+	res, err := r.coverRun(ctx, u, i, run, alone)
 	if err != nil {
 		return false, err
 	}
@@ -1024,29 +1026,71 @@ func (r *runner) sortBaseline(u *unit, mu *sync.Mutex, beside, failed []string) 
 		r.note(u, "%s: %s failed beside other test processes and passed alone; %s", u.pkg.ImportPath, listOrNone(beside), runApart(beside))
 	}
 	if len(failed) > 0 {
-		u.flaky = append(u.flaky, failed...)
+		u.markFlaky(failed)
 		r.note(u, "%s: %s failed without a mutant and then passed; a kill by it counts only when it repeats",
 			u.pkg.ImportPath, listOrNone(failed))
 	}
 }
 
 // unsureRepeats is how many more times a run that only unsure tests failed
-// runs before the failure counts.
+// runs before the failure counts; one that a sure test failed runs once
+// more.
 const unsureRepeats = 2
 
 // mutantRun runs a test binary with j's mutant active, j.site -1 when every
-// test of the run reaches its site. A run that only unsure tests failed runs
-// again, unsureRepeats more times at most, and the first run that does not
-// fail that way stands.
+// test of the run reaches its site. A run that its tests failed runs again,
+// and the failure counts only when it repeats: once more, or unsureRepeats
+// more times when only unsure tests failed. The first run that does not fail
+// that way stands. A test that failed and then passed is flaky from then on,
+// as gorilla/websocket's proxy tests are, which fail one run in thirty
+// without a mutant and would otherwise kill mutants they cannot detect.
 func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, error) {
-	res, err := r.execute(ctx, u, run, parts, j.m.ID)
-	for range unsureRepeats {
-		if err != nil || !u.onlyUnsure(res, j.site) {
+	first, err := r.execute(ctx, u, run, parts, j.m.ID)
+	if err != nil || !failedByTests(first) {
+		return first, err
+	}
+	repeats := 1
+	if u.onlyUnsure(first, j.site) {
+		repeats = unsureRepeats
+	}
+	res := first
+	for range repeats {
+		if res, err = r.execute(ctx, u, run, parts, j.m.ID); err != nil || !failedByTests(res) {
 			break
 		}
-		res, err = r.execute(ctx, u, run, parts, j.m.ID)
+	}
+	if err == nil && res.Passed {
+		if sure := slices.DeleteFunc(slices.Clone(first.Failed), u.isFlaky); len(sure) > 0 {
+			u.markFlaky(sure)
+			r.note(u, "%s: %s failed with a mutant and passed when it ran again; a kill by it counts only when it repeats", u.pkg.ImportPath, listOrNone(sure))
+		}
 	}
 	return res, err
+}
+
+// failedByTests reports whether res failed because some of its tests did,
+// rather than by a guard, the clock or a crash that names no test.
+func failedByTests(res gotool.Result) bool {
+	return !res.Passed && !res.TimedOut && !res.OutOfMemory && len(res.Failed) > 0 &&
+		res.ExitCode != schemata.ExitEndless && res.ExitCode != schemata.ExitMemory
+}
+
+// markFlaky adds names to the flaky tests of u.
+func (u *unit) markFlaky(names []string) {
+	u.flakyMu.Lock()
+	defer u.flakyMu.Unlock()
+	for _, name := range names {
+		if !slices.Contains(u.flaky, name) {
+			u.flaky = append(u.flaky, name)
+		}
+	}
+}
+
+// isFlaky reports whether the test name is flaky.
+func (u *unit) isFlaky(name string) bool {
+	u.flakyMu.Lock()
+	defer u.flakyMu.Unlock()
+	return slices.Contains(u.flaky, name)
 }
 
 // onlyUnsure reports whether res failed by its tests alone, all of them
@@ -1059,8 +1103,7 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts i
 // mutant changed what an earlier test left behind, which repeats, or by
 // chance, as gorilla/websocket's proxy tests do on a busy machine.
 func (u *unit) onlyUnsure(res gotool.Result, site int) bool {
-	if res.Passed || res.TimedOut || res.OutOfMemory || len(res.Failed) == 0 ||
-		res.ExitCode == schemata.ExitEndless || res.ExitCode == schemata.ExitMemory {
+	if !failedByTests(res) {
 		return false
 	}
 	return !slices.ContainsFunc(res.Failed, func(name string) bool {
@@ -1068,21 +1111,19 @@ func (u *unit) onlyUnsure(res gotool.Result, site int) bool {
 		if i >= 0 && site >= 0 && !slices.Contains(u.covering[site], i) {
 			return false
 		}
-		return !slices.Contains(u.flaky, name) && (i < 0 || !slices.Contains(u.apart, i))
+		return !u.isFlaky(name) && (i < 0 || !slices.Contains(u.apart, i))
 	})
 }
 
 // coverRun runs test i for its coverage. Alone, a failing test runs again,
 // baselineTries times at most, as the suite without a mutant does: one that
 // then passes is flaky rather than one that needs other tests before it.
-func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, mu *sync.Mutex, alone bool) (gotool.Result, error) {
+func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, alone bool) (gotool.Result, error) {
 	defer r.hold(alone)()
 	res, err := u.execute(ctx, run, share, 0)
 	for try := 1; err == nil && alone && !res.Passed && try < baselineTries; try++ {
 		if res, err = u.execute(ctx, run, share, 0); err == nil && res.Passed {
-			mu.Lock()
-			u.flaky = append(u.flaky, u.tests[i])
-			mu.Unlock()
+			u.markFlaky([]string{u.tests[i]})
 			r.note(u, "%s: %s failed alone and then passed; a kill by it counts only when it repeats", u.pkg.ImportPath, u.tests[i])
 		}
 	}

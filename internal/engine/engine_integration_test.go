@@ -107,12 +107,13 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 		fixture        string
 		builds, starts int
 	}{
-		// Measured 2026-12-01: calc 3 builds and 38 to 40 runs (its
-		// endless-loop mutant and the scheduling move a run or two), grouped
-		// 2 and 17, ops 3 and 42. The bounds leave a tenth for that noise.
-		{"calc", 3, 44},
-		{"grouped", 2, 19},
-		{"ops", 3, 46},
+		// Measured 2026-12-02, after a kill had to repeat in a second run:
+		// calc 3 builds and 60 to 63 runs (its endless-loop mutant and the
+		// scheduling move a run or two), grouped 2 and 19, ops 3 and 63.
+		// The bounds leave a tenth for that noise.
+		{"calc", 3, 69},
+		{"grouped", 2, 21},
+		{"ops", 3, 69},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {

@@ -13,6 +13,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - `--cache` stores a package in which some mutant makes a test panic. A crashed test process never writes its test log, and the whole package used to be left out of the cache without a word, which happened in most packages; now only the mutants whose runs crashed run again, and a package is left out, with a note, only when a run without a mutant crashed. dustin/go-humanize went from 4.3 s to 0.6 s on a second run.
+- A run that its tests fail with a mutant runs once more, and the mutant counts as killed only when the failure repeats; a test that fails and then passes is flaky from then on, so its later kills must repeat twice. gorilla/websocket's proxy tests fail about one run in thirty without any mutant and killed mutants they cannot detect. A module with many kills does more runs, as emirpasic/gods with about a third more.
 - A kill in a whole-suite run by a test that never reached the mutant's line when it ran alone counts only when it repeats in two more runs, as a kill by a flaky test does. On a busy machine, gorilla/websocket's proxy tests failed by chance and killed eleven mutants they never reach.
 - A test that fails beside the test processes of other packages and passes alone is treated as colliding, not as flaky.
 
