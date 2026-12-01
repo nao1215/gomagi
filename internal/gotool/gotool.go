@@ -147,16 +147,23 @@ func CoverText(ctx context.Context, dir, out string) (bool, error) {
 	return true, nil
 }
 
-// ListTests returns the tests, examples and fuzz targets of a test binary,
-// in the order the binary lists them. Benchmarks are left out.
-func ListTests(ctx context.Context, bin, dir string) ([]string, error) {
-	cmd := exec.CommandContext(ctx, bin, "-test.list", ".")
-	cmd.Dir = dir
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("list tests of %s: %w", bin, err)
+// ListTests returns the tests, examples and fuzz targets of the test binary
+// r.Bin, in the order the binary lists them. Benchmarks are left out. The
+// listing runs package initialization and TestMain, so it runs as any other
+// run does: within r.Timeout, in its own temporary directory, and with every
+// process it leaves stopped.
+func ListTests(ctx context.Context, r Run) ([]string, error) {
+	r.Args = []string{"-test.list", "."}
+	res, err := Execute(ctx, r)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("list tests of %s: %w", r.Bin, err)
+	case res.TimedOut:
+		return nil, fmt.Errorf("list tests of %s: no answer within %v", r.Bin, r.Timeout)
+	case !res.Passed:
+		return nil, fmt.Errorf("list tests of %s: exit status %d:\n%s", r.Bin, res.ExitCode, res.Output)
 	}
-	return testNames(out), nil
+	return testNames(res.Output), nil
 }
 
 // testNameRE matches a test, example or fuzz target name; a line TestMain
@@ -301,6 +308,8 @@ type Result struct {
 	// Skipped lists the top-level tests that skipped themselves or one of
 	// their subtests; the binary reports skips only under -test.v.
 	Skipped []string
+	// Output is what the process printed, up to its first megabyte.
+	Output []byte
 }
 
 // maxOutput bounds how much of a run's output is kept; a mutant that loops
@@ -339,7 +348,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
-	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: ")}
+	res := Result{Elapsed: time.Since(start), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
 	if killErr != nil {
 		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
 	}

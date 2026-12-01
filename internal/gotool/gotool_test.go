@@ -218,3 +218,33 @@ func TestCoverTextWritesNothingForAnEmptyDirectory(t *testing.T) {
 		t.Errorf("CoverText wrote %s: %v", out, err)
 	}
 }
+
+// TestListTestsStopsABinaryThatHangs: -test.list still runs TestMain and
+// package initialization, which can block. Listing used to wait for ever.
+func TestListTestsStopsABinaryThatHangs(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in test binary is a shell script")
+	}
+	dir := t.TempDir()
+	script := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil { // #nosec G306 -- an executable this test runs.
+			t.Fatal(err)
+		}
+		return path
+	}
+	quick := script("quick", "echo TestA\necho BenchmarkB\necho ExampleC\n")
+	got, err := ListTests(context.Background(), Run{Bin: quick, Dir: dir, Timeout: time.Minute})
+	if err != nil || !slices.Equal(got, []string{"TestA", "ExampleC"}) {
+		t.Errorf("ListTests = %v, %v; want [TestA ExampleC]", got, err)
+	}
+	hang := script("hang", "echo TestA\nsleep 30\n")
+	start := time.Now()
+	if _, err := ListTests(context.Background(), Run{Bin: hang, Dir: dir, Timeout: 200 * time.Millisecond}); err == nil {
+		t.Error("ListTests of a binary that hangs returned no error")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("ListTests took %v to give up", took)
+	}
+}

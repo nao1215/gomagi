@@ -616,7 +616,7 @@ func moveSites(u *unit, e gotool.CompileError, span func(*mutant.Site) (int, int
 // each top-level test alone in the coverage build to learn the lines it
 // executes and how long it takes.
 func (r *runner) measure(ctx context.Context, u *unit) error {
-	tests, err := gotool.ListTests(ctx, u.bin, u.pkg.Dir)
+	tests, err := gotool.ListTests(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: startTimeout, TempRoot: r.tmp})
 	if err != nil {
 		return err
 	}
