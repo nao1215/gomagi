@@ -70,8 +70,11 @@ func edits(s *mutant.Site) []edit {
 		op.text = ","
 		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+ids+", "), op, ins(s.End, closer, ")")}
 	case mutant.ShapeLogical:
-		op.text = ", func() bool { return "
-		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", "), op, ins(s.End, closer, " })")}
+		// The parenthesis keeps a right side that starts on the next line
+		// the value of the return: a line that ends in return ends the
+		// statement.
+		op.text = ", func() bool { return ("
+		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", "), op, ins(s.End, closer, ") })")}
 	case mutant.ShapeBranch:
 		other := "continue"
 		if s.Op == token.CONTINUE {
