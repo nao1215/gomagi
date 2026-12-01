@@ -384,7 +384,7 @@ scenarios:
           stderr:
             contains: "example.com/notests: no test files; 1 mutants not covered"
 
-  - name: the mutants of a package whose tests collide run one at a time
+  - name: the runs that include a colliding test run one at a time
     steps:
       - fixture: {file: collide/go.mod, from: ../../testdata/collide/go.mod}
       - fixture: {file: collide/collide.go, from: ../../testdata/collide/collide.go}
@@ -398,7 +398,7 @@ scenarios:
           stdout:
             contains: "Killed: 1, Lived: 1, Not covered: 0"
           stderr:
-            contains: "passed alone; its mutants run one at a time"
+            contains: "passed alone; the runs that include it run one at a time"
 
   - name: the whole-suite run keeps the tests an order-dependent test needs
     steps:

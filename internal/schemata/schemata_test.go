@@ -71,7 +71,12 @@ func TestRewrite(t *testing.T) {
 		{
 			name: "&& keeps short-circuit evaluation by passing its right side as a function",
 			src:  "package p\n\nfunc f(a, b bool) bool { return a && b }\n",
-			want: "package p\n\nfunc f(a, b bool) bool { return _gomagiLand(1, a , func() bool { return  b }) }\n",
+			want: "package p\n\nfunc f(a, b bool) bool { return _gomagiLand(1, a , func() bool { return ( b) }) }\n",
+		},
+		{
+			name: "a right side on the next line stays the value of the return",
+			src:  "package p\n\nfunc f(a, b bool) bool {\n\treturn a &&\n\t\t!b\n}\n",
+			want: "package p\n\nfunc f(a, b bool) bool {\n\treturn _gomagiLand(1, a , func() bool { return (\n\t\t!b) })\n}\n",
 		},
 		{
 			name: "break switches to continue inside an if statement",
@@ -171,6 +176,10 @@ func f(a, b int, c celsius, d time.Duration, xs []int, m map[string]int, s strin
 		if xs[i] == 0 {
 			continue
 		}
+	}
+	if a > b && b > 0 &&
+		!(a == 2*b) {
+		return false, c, d
 	}
 	return x <= b && c > 1.5 || a != b && s != "" && wide > 0, -c * 2, d * (3 * time.Second) / 2
 }

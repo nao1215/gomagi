@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -165,6 +166,7 @@ func TestSelectionArgs(t *testing.T) {
 		{"the whole suite", Selection{}, []string{"-test.count=1"}},
 		{"covering tests, fastest first", Selection{Only: []string{"TestB", "TestA"}, FailFast: true}, []string{"-test.count=1", "-test.run", "^(TestB|TestA)$", "-test.failfast"}},
 		{"the whole suite, stopping at a failure", Selection{FailFast: true}, []string{"-test.count=1", "-test.failfast"}},
+		{"the suite without colliding tests", Selection{Skip: []string{"TestPort", "TestFile"}, FailFast: true}, []string{"-test.count=1", "-test.skip", "^(TestPort|TestFile)$", "-test.failfast"}},
 		{"one test with coverage", Selection{Only: []string{"TestA"}, Verbose: true, CoverProfile: "c.out"}, []string{"-test.count=1", "-test.run", "^(TestA)$", "-test.v", "-test.coverprofile", "c.out"}},
 	}
 	for _, c := range cases {
@@ -172,6 +174,34 @@ func TestSelectionArgs(t *testing.T) {
 			t.Parallel()
 			if got := c.s.Args(); !slices.Equal(got, c.want) {
 				t.Errorf("Args = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestTestBinaryNamesTheBinaryAsGoTestDoes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		importPath string
+		want       string
+	}{
+		{"github.com/spf13/cobra", "cobra"},
+		{"github.com/robfig/cron/v3", "cron"},
+		{"github.com/tidwall/btree/v2/internal", "internal"},
+		{"example.com/v1", "v1"},
+		{"example.com/v02", "v02"},
+		{"v2", "v2"},
+		{"p", "p"},
+	}
+	for _, c := range cases {
+		t.Run(c.importPath, func(t *testing.T) {
+			t.Parallel()
+			want := filepath.Join("dir", c.want+".test")
+			if runtime.GOOS == "windows" {
+				want += ".exe"
+			}
+			if got := TestBinary("dir", c.importPath); got != want {
+				t.Errorf("TestBinary(%q) = %q, want %q", c.importPath, got, want)
 			}
 		})
 	}

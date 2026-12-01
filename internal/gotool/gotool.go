@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -190,6 +191,8 @@ type Selection struct {
 	// Only, when set, runs just these top-level tests. Each test runs
 	// once, whatever the test cache holds.
 	Only []string
+	// Skip, when set, leaves out these top-level tests.
+	Skip []string
 	// FailFast stops at the first failing test.
 	FailFast bool
 	// Verbose reports each test, so a skip is seen.
@@ -203,6 +206,9 @@ func (s Selection) Args() []string {
 	args := []string{"-test.count=1"}
 	if len(s.Only) > 0 {
 		args = append(args, "-test.run", exactly(s.Only))
+	}
+	if len(s.Skip) > 0 {
+		args = append(args, "-test.skip", exactly(s.Skip))
 	}
 	if s.FailFast {
 		args = append(args, "-test.failfast")
@@ -226,13 +232,26 @@ func exactly(names []string) string {
 	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
-// TestBinary names the test binary called name in dir. Windows runs a file
-// only when its name ends in an executable extension.
-func TestBinary(dir, name string) string {
+// TestBinary names the test binary of the package importPath in dir as go
+// test names it: the last element of the path, or the one before a major
+// version suffix such as v2, then ".test". Tests may check the name, as
+// spf13/cobra's do to tell its own flags from the testing package's.
+// Windows runs a file only when its name ends in an executable extension.
+func TestBinary(dir, importPath string) string {
+	name := path.Base(importPath)
+	if parent := path.Dir(importPath); parent != "." && majorSuffix(name) {
+		name = path.Base(parent)
+	}
 	if runtime.GOOS == "windows" {
 		return filepath.Join(dir, name+".test.exe")
 	}
 	return filepath.Join(dir, name+".test")
+}
+
+// majorSuffix reports whether elem is a major version suffix, v2 or above.
+func majorSuffix(elem string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(elem, "v"))
+	return strings.HasPrefix(elem, "v") && err == nil && n >= 2 && elem == "v"+strconv.Itoa(n)
 }
 
 // Run is one execution of a test binary.

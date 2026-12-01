@@ -34,7 +34,9 @@ scenarios:
       - assert: &done
           exit_code: 0
           stderr:
-            not_contains: disagree with a separate build
+            # A disagreement or a rewritten line that does not compile is a
+            # bug in gomagi's rewriting.
+            not_contains: [disagree with a separate build, does not compile]
       - run: &status
           command: git status --porcelain
           cwd: src
@@ -162,7 +164,14 @@ scenarios:
           timeout: 300s
       - assert:
           exit_code: 0
-      - run: *gomagi
+      - run:
+          command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
+          cwd: src
+          env: {TMPDIR: "${workdir}/tmp"}
+          # About 240 mutants live, and each runs the whole suite, which its
+          # time-boxed random tests hold at 10 s; on a hosted runner this
+          # takes about 36 minutes.
+          timeout: 3000s
       - assert: *done
       - run: *status
       - assert: *clean

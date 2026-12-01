@@ -7,10 +7,11 @@ import (
 
 // The environment variables the rewritten package reads at start-up.
 const (
-	// EnvActive selects the running mutant by ID; empty or 0 runs none.
+	// EnvActive selects the running mutants by ID, separated by commas;
+	// empty or 0 runs none.
 	EnvActive = "GOMAGI_ACTIVE"
-	// EnvHitLimit caps how often the active mutant may run before the
-	// process stops itself as an endless loop.
+	// EnvHitLimit caps how often the active mutants may run, together,
+	// before the process stops itself as an endless loop.
 	EnvHitLimit = "GOMAGI_HIT_LIMIT"
 	// EnvMemoryLimit caps the memory the Go runtime may hold, in bytes,
 	// before the process stops itself.
@@ -46,7 +47,7 @@ func Runtime(pkgName string) []byte {
 		fmt.Fprintf(&b, "\nfunc %s[T, U _gomagiInteger](id int, x T, y U) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.mutant, h.original)
 	}
 	for _, h := range orderedHelpers {
-		fmt.Fprintf(&b, "\nfunc %s[T cmp.Ordered](b, n int, x, y T) bool {\n\tswitch {\n\tcase _gomagiOn(b):\n\t\treturn x %s y\n\tcase _gomagiOn(n):\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
+		fmt.Fprintf(&b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch {\n\tcase _gomagiOn(b):\n\t\treturn x %s y\n\tcase _gomagiOn(n):\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
 	}
 	for _, h := range assignHelpers {
 		params, set := "T "+h.constraint, "y"
@@ -67,39 +68,70 @@ func Runtime(pkgName string) []byte {
 // unlike the generated families.
 const runtimeCore = `
 import (
-	"cmp"
-	"os"
-	"runtime/metrics"
-	"strconv"
-	"sync/atomic"
+	_gomagiCmp "cmp"
+	_gomagiOS "os"
+	_gomagiMetrics "runtime/metrics"
+	_gomagiStrconv "strconv"
+	_gomagiAtomic "sync/atomic"
 )
 
 var (
-	_gomagiActive = int(_gomagiEnv(%[1]q))
+	_gomagiActive, _gomagiSet = _gomagiParse(_gomagiOS.Getenv(%[1]q))
 	_gomagiLimit  = _gomagiEnv(%[2]q)
 	_gomagiMemory = _gomagiEnv(%[3]q)
-	_gomagiHits   atomic.Int64
+	_gomagiHits   _gomagiAtomic.Int64
 )
 
 func _gomagiEnv(name string) int64 {
-	n, err := strconv.ParseInt(os.Getenv(name), 10, 64)
+	n, err := _gomagiStrconv.ParseInt(_gomagiOS.Getenv(name), 10, 64)
 	if err != nil {
 		return 0
 	}
 	return n
 }
 
-// _gomagiOn reports whether mutant id is the active one, and counts the run.
+// _gomagiParse reads a comma-separated list of mutant IDs. One ID is
+// compared on its own; several go into a bit set, one bit per ID.
+func _gomagiParse(list string) (int, []uint64) {
+	var ids []int
+	for start, i := 0, 0; i <= len(list); i++ {
+		if i < len(list) && list[i] != ',' {
+			continue
+		}
+		if n, err := _gomagiStrconv.Atoi(list[start:i]); err == nil && n > 0 {
+			ids = append(ids, n)
+		}
+		start = i + 1
+	}
+	switch len(ids) {
+	case 0:
+		return 0, nil
+	case 1:
+		return ids[0], nil
+	}
+	var set []uint64
+	for _, id := range ids {
+		for len(set) <= id>>6 {
+			set = append(set, 0)
+		}
+		set[id>>6] |= 1 << (id & 63)
+	}
+	return 0, set
+}
+
+// _gomagiOn reports whether mutant id is active, and counts the run.
 func _gomagiOn(id int) bool {
-	if id == 0 || id != _gomagiActive {
+	// Every site checks its mutants on every run, so the common case, a
+	// mutant that is not active, costs two comparisons.
+	if id == 0 || (id != _gomagiActive && (id>>6 >= len(_gomagiSet) || _gomagiSet[id>>6]&(1<<(id&63)) == 0)) {
 		return false
 	}
 	n := _gomagiHits.Add(1)
 	if _gomagiLimit > 0 && n > _gomagiLimit {
-		_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+strconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
+		_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
 	}
 	if _gomagiMemory > 0 && n%%%[5]d == 0 && _gomagiHeld() > _gomagiMemory {
-		_gomagiStop(%[6]d, "gomagi: the mutant holds more than "+strconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
+		_gomagiStop(%[6]d, "gomagi: the mutant holds more than "+_gomagiStrconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
 	}
 	return true
 }
@@ -107,17 +139,17 @@ func _gomagiOn(id int) bool {
 // _gomagiHeld returns the memory the Go runtime holds and has not returned
 // to the operating system.
 func _gomagiHeld() int64 {
-	s := []metrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
-	metrics.Read(s)
-	if s[0].Value.Kind() != metrics.KindUint64 || s[1].Value.Kind() != metrics.KindUint64 {
+	s := []_gomagiMetrics.Sample{{Name: "/memory/classes/total:bytes"}, {Name: "/memory/classes/heap/released:bytes"}}
+	_gomagiMetrics.Read(s)
+	if s[0].Value.Kind() != _gomagiMetrics.KindUint64 || s[1].Value.Kind() != _gomagiMetrics.KindUint64 {
 		return 0
 	}
 	return int64(s[0].Value.Uint64() - s[1].Value.Uint64())
 }
 
 func _gomagiStop(code int, msg string) {
-	_, _ = os.Stderr.WriteString(msg)
-	os.Exit(code)
+	_, _ = _gomagiOS.Stderr.WriteString(msg)
+	_gomagiOS.Exit(code)
 }
 
 type _gomagiInteger interface {
