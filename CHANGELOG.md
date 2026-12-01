@@ -4,8 +4,23 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-01
+
+### Changed
+
+- Mutants the covering tests let live run the whole suite in groups of up to eight, active together and each from a different function, when the suite takes a second or more; a group that fails splits until each mutant runs alone, so a kill is always one mutant's. robfig/cron went from 587 s to 352 s and shopspring/decimal from 478 s to 249 s (32 CPUs, `--workers 4`).
+- A package with a test that collides with other test processes, such as one that listens on a fixed port, no longer runs every mutant one at a time: mutants run side by side without that test, and the ones the other tests let live run it afterwards.
+- When the covering tests still to run take half as long as the whole suite, the suite runs in their place, so a mutant that lives runs its slow tests once.
+- The progress names each rewritten line the compiler rejects; gomagi then compiles the mutants around it one at a time.
+
 ### Fixed
 
+- A flaky test no longer stops a package or kills mutants by chance: the suite without a mutant and a test that fails alone run up to three times, and a kill made only by a flaky test, or by a test set apart as colliding, counts only when two more runs fail too.
+- The collision check starts its second copy of the suite 50 ms later, so a test that ignores a failure to listen on a fixed port, as go-chi/chi's TestWrapWriterHTTP2 does, is found to collide instead of killing mutants of other runs.
+- Test binaries carry the name go test gives them, such as cobra.test, so tests that read os.Args[0], as spf13/cobra's do, pass.
+- Packages that declare a name the helper file imports, such as cmp in golang/snappy's tests, compile.
+- The right side of && or || that starts on the next line compiles once rewritten, instead of moving its whole function to one-at-a-time builds.
+- A constant whose type a local name hides at its site, as a range variable called index does in sergi/go-diff, and a continue in an endless loop with a labeled break of an inner loop, as in BurntSushi/toml, no longer make the rewritten package fail to compile.
 - `--verify` runs a mutant whose shared and separate outcomes differ once more on each side, and reports a difference only when both sides repeat their outcome; a flaky test, such as one with a short deadline on a busy machine, is named in a note instead of failing the run.
 - `gomagi --version` prints the version a `go install github.com/nao1215/gomagi/cmd/gomagi@v0.1.0` build records instead of `devel`.
 
