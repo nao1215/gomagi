@@ -44,7 +44,7 @@ A mutant that turns `n--` into `n++` can loop forever. Coverage counts how often
 
 ## Flaky tests
 
-The suite runs without a mutant before anything is mutated. When it fails, it runs again, three times at most; a test that failed and then passed is flaky. A run with a mutant that only flaky tests failed runs twice more, and the mutant counts as killed only when every run fails, so a test that fails by chance one time in two kills a living mutant one time in eight rather than one in two.
+The suite runs without a mutant before anything is mutated. When it fails, it runs again, three times at most; a test that failed and then passed is flaky. A test set apart as colliding is treated the same, since a test that fails beside other processes may as well fail by chance. A run with a mutant that only such tests failed runs twice more, and the mutant counts as killed only when every run fails, so a test that fails by chance one time in two kills a living mutant one time in eight rather than one in two.
 
 ## Mutants compiled one at a time
 

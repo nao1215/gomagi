@@ -784,7 +784,7 @@ func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
 // on a quieter machine than the one the mutants share, so a run that hits
 // it once runs again with more time before it counts as timed out. The
 // script is slow the first time only, as a run on a busy machine is.
-func TestMutantRunRepeatsAFailureOnlyFlakyTestsMade(t *testing.T) {
+func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
@@ -799,6 +799,7 @@ func TestMutantRunRepeatsAFailureOnlyFlakyTestsMade(t *testing.T) {
 		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 2},
 		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
 		{"a failure of a test that is not flaky counts at once", "1 2 3", "TestSteady", false, 1},
+		{"a test set apart as colliding is as unsure as a flaky one", "1", "TestCollide", true, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -808,7 +809,7 @@ func TestMutantRunRepeatsAFailureOnlyFlakyTestsMade(t *testing.T) {
 for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test + ` (0.00s)"; echo FAIL; exit 1; fi; done
 echo PASS`
 			r := &runner{}
-			u := &unit{flaky: []string{"TestFlaky"}}
+			u := &unit{flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide"}, apart: []int{1}}
 			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second})
 			if err != nil {
 				t.Fatal(err)

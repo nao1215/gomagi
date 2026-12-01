@@ -748,17 +748,17 @@ func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
 }
 
-// flakyRepeats is how many more times a run that only flaky tests failed
+// unsureRepeats is how many more times a run that only unsure tests failed
 // runs before the failure counts.
-const flakyRepeats = 2
+const unsureRepeats = 2
 
-// mutantRun runs a test binary with a mutant active. A run that only flaky
-// tests failed runs again, flakyRepeats more times at most, and the first
+// mutantRun runs a test binary with a mutant active. A run that only unsure
+// tests failed runs again, unsureRepeats more times at most, and the first
 // run that does not fail that way stands.
 func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
 	res, err := r.execute(ctx, run)
-	for range flakyRepeats {
-		if err != nil || !u.onlyFlaky(res) {
+	for range unsureRepeats {
+		if err != nil || !u.onlyUnsure(res) {
 			break
 		}
 		res, err = r.execute(ctx, run)
@@ -766,14 +766,21 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run) (gotool
 	return res, err
 }
 
-// onlyFlaky reports whether res failed by its tests alone, all of them
-// flaky, rather than by a guard, the clock or a crash.
-func (u *unit) onlyFlaky(res gotool.Result) bool {
+// onlyUnsure reports whether res failed by its tests alone, all of them
+// unsure, rather than by a guard, the clock or a crash. A test is unsure
+// when it is flaky or set apart as colliding: a test that fails beside
+// other processes and passes alone may as well fail by chance, as
+// fsnotify's TestScript does under load. When every test collides, none
+// is set apart, and each kill would otherwise cost three runs.
+func (u *unit) onlyUnsure(res gotool.Result) bool {
 	if res.Passed || res.TimedOut || res.OutOfMemory || len(res.Failed) == 0 ||
 		res.ExitCode == schemata.ExitEndless || res.ExitCode == schemata.ExitMemory {
 		return false
 	}
-	return !slices.ContainsFunc(res.Failed, func(name string) bool { return !slices.Contains(u.flaky, name) })
+	return !slices.ContainsFunc(res.Failed, func(name string) bool {
+		i := slices.Index(u.tests, name)
+		return !slices.Contains(u.flaky, name) && (i < 0 || !slices.Contains(u.apart, i))
+	})
 }
 
 // collide runs two copies of the whole suite at once, as mutants run the
