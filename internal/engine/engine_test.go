@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -334,9 +335,11 @@ func TestRunSplitsAGroupTheSuiteKills(t *testing.T) {
 		got[place(m)] = verdict{m.Status, m.SuiteOnly}
 	}
 	want := map[string]verdict{
-		"10:30 ARITHMETIC_BASE": {Killed, true},
-		"16:30 ARITHMETIC_BASE": {Lived, false},
-		"19:30 ARITHMETIC_BASE": {Lived, false},
+		"11:30 ARITHMETIC_BASE": {Killed, true},
+		"17:30 ARITHMETIC_BASE": {Lived, false},
+		"20:30 ARITHMETIC_BASE": {Lived, false},
+		"23:30 ARITHMETIC_BASE": {Lived, false},
+		"26:30 ARITHMETIC_BASE": {Lived, false},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v", got, want)
@@ -355,6 +358,46 @@ func TestRunNamesTheTestBinaryAsGoTestDoes(t *testing.T) {
 	}
 	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 || pkgs[0].Mutants[0].Status != Killed {
 		t.Fatalf("got %+v, want one killed mutant", pkgs)
+	}
+}
+
+func TestRunReportsMutantsWhereVerifyDisagrees(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "verifydiff"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1, Observer: &progress})
+	mismatch, ok := errors.AsType[*MismatchError](err)
+	if !ok {
+		t.Fatalf("got error %v, want a MismatchError", err)
+	}
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want the package whose verification failed", len(pkgs))
+	}
+	if mismatch.Checked != 1 || len(mismatch.Mismatches) != 1 {
+		t.Fatalf("checked %d, %d disagree; want 1 and 1", mismatch.Checked, len(mismatch.Mismatches))
+	}
+	m := mismatch.Mismatches[0]
+	if m.Shared != Lived || m.Rebuilt != Killed || !reflect.DeepEqual(m.RebuiltKilledBy, []string{"TestHalf"}) {
+		t.Errorf("got shared %s, rebuilt %s by %v; want lived and killed by TestHalf", m.Shared, m.Rebuilt, m.RebuiltKilledBy)
+	}
+	if want := "verifydiff.go:9 / -> *: shared LIVED, rebuilt KILLED by TestHalf"; !strings.Contains(err.Error(), want) {
+		t.Errorf("the error does not name the mutant:\n%v", err)
+	}
+	if !strings.Contains(progress.String(), "verified 1 mutants against separate builds, 1 disagree") {
+		t.Errorf("the progress does not count the disagreement:\n%s", progress.String())
+	}
+}
+
+func TestScheduleStopsOnACanceledContext(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := &schedule{r: &runner{opts: Options{Workers: 2}}, u: &unit{}, jobs: make([]job, 3), out: make([]Mutant, 3), jumped: make([]bool, 3), reported: make([]bool, 3)}
+	if err := s.run(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, want %v", err, context.Canceled)
 	}
 }
 

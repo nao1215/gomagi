@@ -175,11 +175,14 @@ func TestFindMovesASiteWhoseTypeNameIsHidden(t *testing.T) {
 		{"a type named as declared", "for _, v := range xs {\n\t\tn += int(v + (a - b))\n\t}", false},
 		{"a variable hides the type", "for _, index := range xs {\n\t\tn += int(index + (a - b))\n\t}", true},
 		{"a variable hides a predeclared type", "var y uint8 = 4\n\tuint8 := 0\n\t_ = uint8\n\tn += int(y * (a - b))", true},
+		{"an alias named as declared", "var y alias = 1\n\tn += int(y + (a - b))", false},
+		{"a generic type with composite arguments", "var y num[map[string][]*index]\n\tn += int(y + (a - b))", false},
+		{"a variable hides a type argument", "var y num[map[string][]*index]\n\tindex := 0\n\t_ = index\n\tn += int(y + (a - b))", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			src := "package p\ntype index int\nconst a, b = 3, 1\nfunc f(xs []index) (n int) {\n\t" + c.body + "\n\treturn n\n}"
+			src := "package p\ntype index int\ntype alias = index\ntype num[T any] int\nconst a, b = 3, 1\nfunc f(xs []index) (n int) {\n\t" + c.body + "\n\treturn n\n}"
 			var got []bool
 			for _, s := range find(t, src) {
 				if s.Shape == ShapeArithmetic && s.Op == token.SUB {

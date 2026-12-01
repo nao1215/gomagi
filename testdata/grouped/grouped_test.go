@@ -19,7 +19,7 @@ func TestLoad(t *testing.T) {
 // run it in groups.
 func TestAB(t *testing.T) {
 	time.Sleep(time.Second)
-	if A(5) <= 0 || B(5) <= 0 {
-		t.Error("A or B is not positive")
+	if A(5) <= 0 || B(5) <= 0 || C(5) <= 0 || D(5) <= 0 {
+		t.Error("A, B, C or D is not positive")
 	}
 }
