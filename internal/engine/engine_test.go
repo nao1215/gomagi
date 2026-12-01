@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -783,6 +784,88 @@ func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
 // on a quieter machine than the one the mutants share, so a run that hits
 // it once runs again with more time before it counts as timed out. The
 // script is slow the first time only, as a run on a busy machine is.
+func TestMutantRunRepeatsAFailureOnlyFlakyTestsMade(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name   string
+		fails  string // the runs, counted from 1, that fail
+		test   string
+		passed bool
+		runs   int
+	}{
+		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 2},
+		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
+		{"a failure of a test that is not flaky counts at once", "1 2 3", "TestSteady", false, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			script := `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
+for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test + ` (0.00s)"; echo FAIL; exit 1; fi; done
+echo PASS`
+			r := &runner{}
+			u := &unit{flaky: []string{"TestFlaky"}}
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "count")) // #nosec G304 -- the file is in this test's temporary directory.
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runs := strings.TrimSpace(string(b)); res.Passed != c.passed || runs != strconv.Itoa(c.runs) {
+				t.Errorf("passed %t after %s runs, want %t after %d", res.Passed, runs, c.passed, c.runs)
+			}
+		})
+	}
+}
+
+func TestBaselineRunsAFailingSuiteAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name      string
+		fails     string
+		wantErr   string
+		wantFlaky []string
+	}{
+		{"a suite that passes has no flaky test", "", "", nil},
+		{"a test that fails and then passes is flaky", "1", "", []string{"TestFlaky"}},
+		{"a suite that fails every time stops the package", "1 2 3", "the tests fail before any mutation (failing: TestFlaky)", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "p.test")
+			script := "#!/bin/sh\nn=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count\n" +
+				"for f in " + c.fails + "; do if [ \"$f\" = \"$n\" ]; then echo '--- FAIL: TestFlaky (0.00s)'; echo FAIL; exit 1; fi; done\necho PASS\n"
+			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+				t.Fatal(err)
+			}
+			var progress notes
+			r := &runner{opts: Options{Observer: &progress}}
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin}
+			_, err := r.baseline(context.Background(), u)
+			if gotErr := fmt.Sprint(err); (c.wantErr == "" && err != nil) || (c.wantErr != "" && gotErr != c.wantErr) {
+				t.Fatalf("error %v, want %q", err, c.wantErr)
+			}
+			if !reflect.DeepEqual(u.flaky, c.wantFlaky) {
+				t.Errorf("flaky %v, want %v", u.flaky, c.wantFlaky)
+			}
+			if c.wantFlaky != nil && !strings.Contains(progress.String(), "TestFlaky failed without a mutant and then passed") {
+				t.Errorf("the progress does not name the flaky test:\n%s", progress.String())
+			}
+		})
+	}
+}
+
 func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

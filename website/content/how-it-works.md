@@ -36,11 +36,15 @@ sequenceDiagram
 1. gomagi type-checks the package, finds each operator it can mutate and splices a call to a small helper in its place, keeping every line number and evaluating every operand once and in the original order. The rewritten files reach the compiler through `-overlay`; nothing in your module is copied or changed. With no mutant selected the helpers do what the operator did. The tests get the overlay in `GOFLAGS` too, so a test that builds the package with `go build` or `go run` builds the same mutant.
 2. Each top-level test runs alone once with a coverage profile. Its lines tell which mutants it can reach; its duration orders the tests.
 3. Each mutant runs only the tests that reach its line, fastest first, in batches whose time roughly doubles, and stops at the first failure. A mutant a fast test kills never waits for a slow one.
-4. A mutant those tests let live runs against the whole suite, in its usual order, before it counts as lived, unless `--covering-only` is set. A test that reads what a covering test left behind sees the mutant only after that test ran.
+4. A mutant those tests let live runs against the whole suite, in its usual order, before it counts as lived, unless `--covering-only` is set. A test that reads what a covering test left behind sees the mutant only after that test ran. Such mutants run the suite in groups of up to eight, active together and each from a different function: a group that passes lets each of them live, and one that fails splits in halves until each mutant runs alone, so a kill is always one mutant's.
 
 ## Time and memory
 
 A mutant that turns `n--` into `n++` can loop forever. Coverage counts how often each line runs without a mutant, and a loop condition counts the iterations of its body; inside the test binary, a mutant that runs 100 times as often, and at least a million times, ends its process as timed out without waiting for a clock. A process that holds more memory than `--memory-limit` ends as killed: on Linux gomagi watches the resident memory of the process, elsewhere the test binary checks its Go heap. The time limit, ten times what the selected tests took without the mutant, stays for a mutant that blocks; a run that hits it runs once more with four times as long before it counts as timed out, since the limit was measured on a machine the mutants were not yet sharing.
+
+## Flaky tests
+
+The suite runs without a mutant before anything is mutated. When it fails, it runs again, three times at most; a test that failed and then passed is flaky. A run with a mutant that only flaky tests failed runs twice more, and the mutant counts as killed only when every run fails, so a test that fails by chance one time in two kills a living mutant one time in eight rather than one in two.
 
 ## Mutants compiled one at a time
 

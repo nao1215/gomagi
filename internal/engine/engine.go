@@ -288,6 +288,8 @@ type unit struct {
 	// holds gate exclusively; every other run shares it.
 	collides []bool
 	gate     sync.RWMutex
+	// flaky lists the tests that failed without a mutant and then passed.
+	flaky []string
 	// apart lists the colliding tests when the other tests of the package
 	// do not collide and each colliding test passes alone. Mutants run
 	// without them side by side, and settle runs them afterwards.
@@ -616,15 +618,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	}
 	u.tests = tests
 	u.collides = make([]bool, len(tests))
-	full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+	full, err := r.baseline(ctx, u)
 	if err != nil {
 		return err
-	}
-	if full.OutOfMemory {
-		return errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
-	}
-	if !full.Passed {
-		return fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(full.Failed, ", "))
 	}
 	u.full = full.Elapsed
 	if err := r.collide(ctx, u); err != nil {
@@ -715,6 +711,69 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		}
 	}
 	return clean, nil
+}
+
+// baselineTries is how many times the suite may run without a mutant
+// before its failure stops the package.
+const baselineTries = 3
+
+// baseline runs the whole suite without a mutant until it passes, at most
+// baselineTries times. A test that failed in a run before the one that
+// passed is flaky: a kill by it alone counts only when it repeats.
+func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
+	var failed []string
+	for range baselineTries {
+		full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+		if err != nil {
+			return full, err
+		}
+		if full.OutOfMemory {
+			return full, errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
+		}
+		if full.Passed {
+			if len(failed) > 0 {
+				slices.Sort(failed)
+				u.flaky = slices.Compact(failed)
+				r.note("%s: %s failed without a mutant and then passed; a kill by it counts only when it repeats",
+					u.pkg.ImportPath, listOrNone(u.flaky))
+			}
+			return full, nil
+		}
+		if len(full.Failed) == 0 {
+			return full, fmt.Errorf("the tests fail before any mutation (exit code %d)", full.ExitCode)
+		}
+		failed = append(failed, full.Failed...)
+	}
+	slices.Sort(failed)
+	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
+}
+
+// flakyRepeats is how many more times a run that only flaky tests failed
+// runs before the failure counts.
+const flakyRepeats = 2
+
+// mutantRun runs a test binary with a mutant active. A run that only flaky
+// tests failed runs again, flakyRepeats more times at most, and the first
+// run that does not fail that way stands.
+func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
+	res, err := r.execute(ctx, run)
+	for range flakyRepeats {
+		if err != nil || !u.onlyFlaky(res) {
+			break
+		}
+		res, err = r.execute(ctx, run)
+	}
+	return res, err
+}
+
+// onlyFlaky reports whether res failed by its tests alone, all of them
+// flaky, rather than by a guard, the clock or a crash.
+func (u *unit) onlyFlaky(res gotool.Result) bool {
+	if res.Passed || res.TimedOut || res.OutOfMemory || len(res.Failed) == 0 ||
+		res.ExitCode == schemata.ExitEndless || res.ExitCode == schemata.ExitMemory {
+		return false
+	}
+	return !slices.ContainsFunc(res.Failed, func(name string) bool { return !slices.Contains(u.flaky, name) })
 }
 
 // collide runs two copies of the whole suite at once, as mutants run the
@@ -1131,7 +1190,7 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 		}
 		selected, budget := u.names(g)
 		release := u.hold(g)
-		run, err := r.execute(ctx, gotool.Run{
+		run, err := r.mutantRun(ctx, u, gotool.Run{
 			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 			// --matrix runs every covering test, to see which kill.
 			Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
@@ -1251,7 +1310,7 @@ func (r *runner) suite(ctx context.Context, u *unit, bin string, env, skip []str
 	}
 	release := u.hold(indexes)
 	defer release()
-	return r.execute(ctx, gotool.Run{
+	return r.mutantRun(ctx, u, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: gotool.Selection{Skip: skip, FailFast: true}.Args(),
 	})
@@ -1312,7 +1371,7 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 		bin, env = built, nil
 	}
 	names, took := u.names(tests)
-	run, err := r.execute(ctx, gotool.Run{
+	run, err := r.mutantRun(ctx, u, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: append(env, overlayEnv(bin)...), Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		Args: gotool.Selection{Only: names, FailFast: true}.Args(),
 	})
