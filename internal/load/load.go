@@ -53,6 +53,11 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string) (
 		cfg.BuildFlags = []string{"-tags=" + tags}
 	}
 	pkgs, err := packages.Load(cfg, patterns...)
+	if ctx.Err() != nil {
+		// go/packages reports a cancelled go command as text, without the
+		// context's error, on some paths.
+		return nil, fmt.Errorf("load packages: %w", ctx.Err())
+	}
 	if err != nil {
 		return nil, fmt.Errorf("load packages: %w", err)
 	}
