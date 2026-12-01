@@ -1760,7 +1760,7 @@ func (u *unit) execute(ctx context.Context, run gotool.Run) (gotool.Result, erro
 	run.TestLog = filepath.Join(u.work, "testlog-"+strconv.FormatInt(n, 10))
 	res, err := gotool.Execute(ctx, run)
 	log, logErr := gotool.ReadTestLog(run.TestLog, run.Dir)
-	_ = os.Remove(run.TestLog)
+	_ = os.Remove(run.TestLog) //nolint:errcheck // the work directory is removed at the end anyway.
 	u.inputsMu.Lock()
 	defer u.inputsMu.Unlock()
 	switch {
