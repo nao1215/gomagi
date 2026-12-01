@@ -15,7 +15,7 @@
   <img src="doc/images/logo-small.png" alt="Go gopher holding goma-gi sticks over the gomagi title, with mutants marked killed and lived" width="320">
 </p>
 
-gomagi changes one operator of your Go code at a time, `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. It compiles each package once for all its mutants and runs each mutant against only the tests that reach it, so a run fits in a pull request.
+gomagi changes one operator of your Go code at a time, `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. It compiles each package once for all its mutants and runs each mutant against only the tests that reach it, so with `--diff` a pull request pays for one build per package and the tests that reach the changed lines. A package whose tests are slow is still slow to mutate; [GitHub Actions](https://nao1215.github.io/gomagi/github-actions/) shows how long gomagi takes on itself.
 
 ![gomagi on nao1215/jose](doc/images/demo.gif)
 
