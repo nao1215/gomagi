@@ -983,12 +983,17 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	dir := t.TempDir()
 	r := &runner{}
 	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
-	res, err := r.execute(context.Background(), run)
+	res, err := r.execute(context.Background(), &unit{}, run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.TimedOut || !res.Passed {
 		t.Errorf("the second run: timed out %t, passed %t; want a pass", res.TimedOut, res.Passed)
+	}
+	// The second chance is counted, so a run can report how much the
+	// longer limit absorbed.
+	if r.retried.Load() != 1 || r.retriedInTime.Load() != 1 {
+		t.Errorf("counted %d retries, %d in time; want 1 and 1", r.retried.Load(), r.retriedInTime.Load())
 	}
 }
 

@@ -158,6 +158,8 @@ type jsonPackage struct {
 	Build      float64 `json:"build_seconds"`
 	Coverage   float64 `json:"coverage_seconds"`
 	Mutation   float64 `json:"mutation_seconds"`
+	Builds     int     `json:"builds"`
+	Runs       int     `json:"test_runs"`
 }
 
 // JSON writes the results in the gremlins report layout plus gomagi's fields.
@@ -178,6 +180,7 @@ func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 		r.Packages = append(r.Packages, jsonPackage{
 			ImportPath: p.ImportPath, Tests: p.Tests,
 			Build: p.Build.Seconds(), Coverage: p.Coverage.Seconds(), Mutation: p.Mutation.Seconds(),
+			Builds: p.Builds, Runs: p.Runs,
 		})
 		for _, m := range p.Mutants {
 			name := rel(root, m.File)

@@ -16,7 +16,7 @@ func TestPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgs, err := Packages(context.Background(), dir, []string{"."}, "")
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +38,26 @@ func TestPackages(t *testing.T) {
 	}
 }
 
+func TestPackagesKeepsTheSitesIncludeAccepts(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", func(_ string, line int) bool { return line == 13 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs[0].Sites) == 0 {
+		t.Fatal("no site on line 13")
+	}
+	for _, s := range pkgs[0].Sites {
+		if s.Line != 13 {
+			t.Errorf("a site on line %d is kept", s.Line)
+		}
+	}
+}
+
 func TestPackagesErrors(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
@@ -51,10 +71,10 @@ func TestPackagesErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(empty, "docs"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Packages(context.Background(), empty, []string{"./..."}, ""); !errors.Is(err, ErrNoPackages) {
+	if _, err := Packages(context.Background(), empty, []string{"./..."}, "", nil); !errors.Is(err, ErrNoPackages) {
 		t.Errorf("a module without Go files: err = %v, want ErrNoPackages", err)
 	}
-	if _, err := Packages(context.Background(), dir, []string{"./missing"}, ""); err == nil {
+	if _, err := Packages(context.Background(), dir, []string{"./missing"}, "", nil); err == nil {
 		t.Error("a missing directory: err = nil, want an error")
 	}
 }
@@ -69,7 +89,7 @@ func TestPackagesStopsWhenCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Packages(ctx, dir, []string{"."}, ""); !errors.Is(err, context.Canceled) {
+	if _, err := Packages(ctx, dir, []string{"."}, "", nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("Packages after cancel = %v, want context.Canceled", err)
 	}
 }

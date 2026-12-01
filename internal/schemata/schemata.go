@@ -153,7 +153,7 @@ func apply(src []byte, es []edit) []byte {
 		b.Write(src[pos:e.offset])
 		// A helper name right after a keyword, as in return+a<b, would
 		// join it into one identifier.
-		if out := b.Bytes(); len(out) > 0 && len(e.text) > 0 && identByte(out[len(out)-1]) && identByte(e.text[0]) {
+		if out := b.Bytes(); len(out) > 0 && e.text != "" && identByte(out[len(out)-1]) && identByte(e.text[0]) {
 			b.WriteByte(' ')
 		}
 		b.WriteString(e.text)

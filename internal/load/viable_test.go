@@ -35,7 +35,7 @@ func Offset() int {
 			t.Fatal(err)
 		}
 	}
-	pkgs, err := Packages(context.Background(), dir, []string{"."}, "")
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestPackagesMarksARemovedShiftOfAnotherTypeNotViable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	pkgs, err := Packages(context.Background(), dir, []string{"."}, "")
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

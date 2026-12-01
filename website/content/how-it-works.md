@@ -40,7 +40,7 @@ sequenceDiagram
 
 ## Time and memory
 
-A mutant that turns `n--` into `n++` can loop forever. Coverage counts how often each line runs without a mutant, and a loop condition counts the iterations of its body; inside the test binary, a mutant that runs 100 times as often, and at least a million times, ends its process as timed out without waiting for a clock. A process that holds more memory than `--memory-limit` ends as killed: on Linux gomagi watches the resident memory of the process, elsewhere the test binary checks its Go heap. The time limit, ten times what the selected tests took without the mutant, stays for a mutant that blocks; a run that hits it runs once more with four times as long before it counts as timed out, since the limit was measured on a machine the mutants were not yet sharing.
+A mutant that turns `n--` into `n++` can loop forever. Coverage counts how often each line runs without a mutant, and a loop condition counts the iterations of its body; inside the test binary, a mutant that runs 100 times as often, and at least a million times, ends its process as timed out without waiting for a clock. A process that holds more memory than `--memory-limit` ends as killed: on Linux gomagi watches the resident memory of the process, elsewhere the test binary checks its Go heap. The time limit, ten times what the selected tests took without the mutant, stays for a mutant that blocks; a run that hits it runs once more with four times as long before it counts as timed out, since the limit was measured on a machine the mutants were not yet sharing. The run ends with a note of how many runs took that second chance and how many of them then finished.
 
 ## Flaky tests
 

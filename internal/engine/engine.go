@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/coverage"
@@ -162,6 +163,9 @@ type Package struct {
 	Build     time.Duration
 	Coverage  time.Duration
 	Mutation  time.Duration
+	// Builds and Runs count the test binaries compiled and the test
+	// processes started, coverage runs included.
+	Builds, Runs int
 }
 
 // startTimeout bounds runs whose length is not yet known.
@@ -195,7 +199,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags)
+	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, o.Include)
 	if err != nil {
 		return nil, err
 	}
@@ -227,6 +231,11 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 			results = append(results, res)
 		}
 	}
+	// A second chance that is never counted could hide a mutant that is
+	// slow only some of the time.
+	if n := r.retried.Load(); n > 0 {
+		r.note("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load())
+	}
 	return results, errors.Join(failures...)
 }
 
@@ -240,6 +249,9 @@ type runner struct {
 	// mu serializes the calls to the observer; mutants finish on several
 	// workers at once.
 	mu sync.Mutex
+	// retried counts the runs that hit the clock and ran again with a
+	// longer limit, retriedInTime those that then ended in time.
+	retried, retriedInTime atomic.Int64
 }
 
 // note sends one line about a package to the observer.
@@ -265,9 +277,13 @@ func (r *runner) finished(u *unit, m Mutant) {
 
 // unit is everything known about one package while it is being mutated.
 type unit struct {
-	pkg   *load.Package
-	sites []mutant.Site
-	lines map[string][]int
+	// builds and starts count the test binaries compiled and the test
+	// processes started for the package: the work of a run, which unlike
+	// its time does not depend on the machine.
+	builds, starts atomic.Int64
+	pkg            *load.Package
+	sites          []mutant.Site
+	lines          map[string][]int
 	// original maps each rewritten copy back to the source path it replaces,
 	// because the compiler names the copy in its errors.
 	original map[string]string
@@ -302,7 +318,7 @@ type unit struct {
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
-	u := &unit{pkg: p, sites: r.shard(r.included(p.Sites)), lines: lineStarts(p.Sources), original: map[string]string{}}
+	u := &unit{pkg: p, sites: r.shard(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}}
 	if mutant.Count(u.sites) == 0 {
 		r.started(Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
@@ -367,7 +383,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	u.coverBin = gotool.TestBinary(coverDir, p.ImportPath)
 	coverErr := make(chan error, 1)
 	go func() {
-		coverErr <- gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
+		coverErr <- u.build(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
 	}()
 	sharedErr := r.buildShared(ctx, u)
 	if err := <-coverErr; err != nil {
@@ -420,6 +436,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	mutants, err := r.mutate(ctx, u)
 	res.Mutants = mutants
 	res.Mutation = time.Since(start)
+	res.Builds, res.Runs = int(u.builds.Load()), int(u.starts.Load())
 	undone, undoErr := g.undo()
 	r.reportUndone(p.ImportPath, undone)
 	return res, errors.Join(err, undoErr)
@@ -470,19 +487,6 @@ func (r *runner) shard(sites []mutant.Site) []mutant.Site {
 	return out
 }
 
-func (r *runner) included(sites []mutant.Site) []mutant.Site {
-	if r.opts.Include == nil {
-		return sites
-	}
-	var out []mutant.Site
-	for _, s := range sites {
-		if r.opts.Include(s.File, s.Line) {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // buildShared compiles the test binary that holds every switchable mutant,
 // moving sites to the one-at-a-time path while the compiler rejects them.
 func (r *runner) buildShared(ctx context.Context, u *unit) error {
@@ -503,7 +507,7 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 			// An earlier attempt's overlay would reach the tests' go commands.
 			return err
 		}
-		err = gotool.BuildTest(ctx, opts)
+		err = u.build(ctx, opts)
 		if err == nil {
 			return nil
 		}
@@ -616,6 +620,7 @@ func moveSites(u *unit, e gotool.CompileError, span func(*mutant.Site) (int, int
 // each top-level test alone in the coverage build to learn the lines it
 // executes and how long it takes.
 func (r *runner) measure(ctx context.Context, u *unit) error {
+	u.starts.Add(1)
 	tests, err := gotool.ListTests(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: startTimeout, TempRoot: r.tmp})
 	if err != nil {
 		return err
@@ -712,13 +717,18 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	if err != nil {
 		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
 	}
+	// The sites are matched outside the lock: the tests measured at the
+	// same time only wait for the merge.
+	runs := make([]int64, len(u.sites))
+	for s := range u.sites {
+		runs[s] = siteRuns(lines, &u.sites[s])
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	for s := range u.sites {
 		site := &u.sites[s]
-		runs := siteRuns(lines, site)
-		u.runs[s] += runs
-		if site.Constant || site.Init || runs > 0 {
+		u.runs[s] += runs[s]
+		if site.Constant || site.Init || runs[s] > 0 {
 			u.covering[s] = append(u.covering[s], i)
 		}
 	}
@@ -769,7 +779,7 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 	if err := os.MkdirAll(children, 0o750); err != nil {
 		return err
 	}
-	res, err := gotool.Execute(ctx, gotool.Run{
+	res, err := u.execute(ctx, gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
 		Args: gotool.Selection{CoverProfile: profile}.Args(),
 	})
@@ -802,7 +812,7 @@ const baselineTries = 3
 func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 	var failed []string
 	for range baselineTries {
-		full, err := gotool.Execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 		if err != nil {
 			return full, err
 		}
@@ -835,12 +845,12 @@ const unsureRepeats = 2
 // tests failed runs again, unsureRepeats more times at most, and the first
 // run that does not fail that way stands.
 func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
-	res, err := r.execute(ctx, run)
+	res, err := r.execute(ctx, u, run)
 	for range unsureRepeats {
 		if err != nil || !u.onlyUnsure(res) {
 			break
 		}
-		res, err = r.execute(ctx, run)
+		res, err = r.execute(ctx, u, run)
 	}
 	return res, err
 }
@@ -866,9 +876,9 @@ func (u *unit) onlyUnsure(res gotool.Result) bool {
 // baselineTries times at most, as the suite without a mutant does: one that
 // then passes is flaky rather than one that needs other tests before it.
 func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, mu *sync.Mutex, alone bool) (gotool.Result, error) {
-	res, err := gotool.Execute(ctx, run)
+	res, err := u.execute(ctx, run)
 	for try := 1; err == nil && alone && !res.Passed && try < baselineTries; try++ {
-		if res, err = gotool.Execute(ctx, run); err == nil && res.Passed {
+		if res, err = u.execute(ctx, run); err == nil && res.Passed {
 			mu.Lock()
 			u.flaky = append(u.flaky, u.tests[i])
 			mu.Unlock()
@@ -898,7 +908,7 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 				return ctx.Err()
 			}
 		}
-		res, err := r.execute(ctx, gotool.Run{
+		res, err := r.execute(ctx, u, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
 			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		})
@@ -991,7 +1001,7 @@ func (r *runner) checkApart(ctx context.Context, u *unit) error {
 	skip, _ := u.names(u.apart)
 	run, indexes := r.suiteRun(u, u.bin, overlayEnv(u.bin), skip)
 	release := u.hold(indexes)
-	res, err := gotool.Execute(ctx, run)
+	res, err := u.execute(ctx, run)
 	release()
 	if err != nil || res.Passed {
 		return err
@@ -1501,7 +1511,7 @@ func (s *schedule) confirm(ctx context.Context, group []int) error {
 	_, skip := r.withoutApart(u, s.jobs[group[0]])
 	run, indexes := r.suiteRun(u, u.bin, append(env, overlayEnv(u.bin)...), skip)
 	release := u.hold(indexes)
-	suite, err := gotool.Execute(ctx, run)
+	suite, err := u.execute(ctx, run)
 	release()
 	if err != nil {
 		return err
@@ -1744,18 +1754,35 @@ func hitLimit(runs int64) int64 {
 // retryFactor multiplies the time limit of a run that hit it once.
 const retryFactor = 4
 
+// execute starts one test process of u and counts it.
+func (u *unit) execute(ctx context.Context, run gotool.Run) (gotool.Result, error) {
+	u.starts.Add(1)
+	return gotool.Execute(ctx, run)
+}
+
+// build compiles one test binary of u and counts it.
+func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
+	u.builds.Add(1)
+	return gotool.BuildTest(ctx, o)
+}
+
 // execute runs a test binary under a computed time limit. The limit comes
 // from runs without a mutant on a quieter machine than the one the mutants
 // share, so a run that hits it runs once more with retryFactor times the
 // time before it counts as timed out. A mutant that loops stops itself by
 // its run count instead; one that blocks waits out both runs.
-func (r *runner) execute(ctx context.Context, run gotool.Run) (gotool.Result, error) {
-	res, err := gotool.Execute(ctx, run)
+func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
+	res, err := u.execute(ctx, run)
 	if err != nil || !res.TimedOut {
 		return res, err
 	}
 	run.Timeout *= retryFactor
-	return gotool.Execute(ctx, run)
+	r.retried.Add(1)
+	res, err = u.execute(ctx, run)
+	if err == nil && !res.TimedOut {
+		r.retriedInTime.Add(1)
+	}
+	return res, err
 }
 
 // limit is the time a run of bin may take when the same tests took d
@@ -1797,7 +1824,7 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 		return "", false, err
 	}
 	bin := gotool.TestBinary(dir, u.pkg.ImportPath)
-	err := gotool.BuildTest(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
+	err := u.build(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
 	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
 		return "", false, nil
 	}

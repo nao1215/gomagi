@@ -20,7 +20,7 @@ import (
 func results(root string) []engine.Package {
 	file := filepath.Join(root, "calc", "calc.go")
 	return []engine.Package{{
-		ImportPath: "example.com/calc", Module: "example.com/calc", Tests: 3, Build: time.Second,
+		ImportPath: "example.com/calc", Module: "example.com/calc", Tests: 3, Build: time.Second, Builds: 3, Runs: 11,
 		Mutants: []engine.Mutant{
 			{ID: 1, Kind: mutant.ConditionalsBoundary, File: file, Line: 3, Column: 7, From: "<", To: "<=", Status: engine.Lived},
 			{ID: 2, Kind: mutant.ConditionalsNegation, File: file, Line: 3, Column: 7, From: "<", To: ">=", Status: engine.Killed, KilledBy: []string{"TestClamp"}},

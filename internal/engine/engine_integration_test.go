@@ -19,11 +19,11 @@ import (
 // (partcollide) and a colliding test another test needs (apartdep).
 var metamorphicFixtures = []string{"calc", "state", "grouped", "dependent", "partcollide", "apartdep"}
 
-func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
+// copyFixture copies the sources of testdata/fixture into a new directory:
+// partcollide holds a lock file in its directory, and a fixture runs
+// several times at once, here and in other tests.
+func copyFixture(t *testing.T, fixture string) string {
 	t.Helper()
-	// A copy of the sources per run: partcollide holds a lock file in its
-	// directory, and the fixture runs several times at once, here and in
-	// other tests.
 	dir := t.TempDir()
 	src := filepath.Join("..", "..", "testdata", fixture)
 	entries, err := os.ReadDir(src)
@@ -36,11 +36,17 @@ func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil { // #nosec G703 -- a name read from the fixture directory.
 				t.Fatal(err)
 			}
 		}
 	}
+	return dir
+}
+
+func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
+	t.Helper()
+	dir := copyFixture(t, fixture)
 	o.Dir, o.Patterns, o.MemoryLimit = dir, []string{"."}, 1<<30
 	if o.Workers == 0 {
 		o.Workers = 2
@@ -122,6 +128,40 @@ func TestRunGivesASubsetOfLinesTheirWholeRunOutcomes(t *testing.T) {
 				if whole[m] != s {
 					t.Errorf("%s: %s on odd lines only, %s in the whole run", m, s, whole[m])
 				}
+			}
+		})
+	}
+}
+
+// TestRunDoesNoMoreWorkThanItDid bounds the test binaries a run compiles
+// and the test processes it starts on fixtures. Unlike time these counts do
+// not depend on the machine, so a change that makes gomagi do more work,
+// such as a shard that sent its mutants to one-at-a-time builds, fails here
+// on any runner. Raise a bound only with the reason in the commit.
+func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		fixture        string
+		builds, starts int
+	}{
+		// Measured 2026-12-01: calc 3 builds and 38 to 40 runs (its
+		// endless-loop mutant and the scheduling move a run or two), grouped
+		// 2 and 19, ops 3 and 42. The bounds leave a tenth for that noise.
+		{"calc", 3, 44},
+		{"grouped", 2, 21},
+		{"ops", 3, 46},
+	}
+	for _, c := range cases {
+		t.Run(c.fixture, func(t *testing.T) {
+			t.Parallel()
+			dir := copyFixture(t, c.fixture)
+			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s: %d builds, %d test runs", c.fixture, pkgs[0].Builds, pkgs[0].Runs)
+			if pkgs[0].Builds > c.builds || pkgs[0].Runs > c.starts {
+				t.Errorf("%d builds and %d test runs, want at most %d and %d", pkgs[0].Builds, pkgs[0].Runs, c.builds, c.starts)
 			}
 		})
 	}

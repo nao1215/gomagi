@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/types"
+	"slices"
 
 	"golang.org/x/tools/go/packages"
 
@@ -19,6 +20,9 @@ func markNotViable(p *packages.Package, sources map[string][]byte, sites []mutan
 	index := map[string]int{}
 	for i, f := range p.Syntax {
 		index[p.Fset.File(f.Pos()).Name()] = i
+	}
+	if !slices.ContainsFunc(sites, func(s mutant.Site) bool { return s.CheckEach }) {
+		return
 	}
 	if len(p.Syntax) == 0 || !check(p, p.Syntax) {
 		// The unmutated package must pass this check, or a rejection

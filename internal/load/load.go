@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -41,8 +42,9 @@ var ErrNoPackages = errors.New("no packages matched")
 
 // Packages loads the packages that patterns name, resolved from dir, with
 // the given build tags (comma separated, may be empty), and finds their
-// mutants. Cancelling ctx stops the go command it runs.
-func Packages(ctx context.Context, dir string, patterns []string, tags string) ([]Package, error) {
+// mutants: those on the lines include accepts, every one when include is
+// nil. Cancelling ctx stops the go command it runs.
+func Packages(ctx context.Context, dir string, patterns []string, tags string, include func(file string, line int) bool) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedModule,
@@ -75,7 +77,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string) (
 		if len(p.GoFiles) == 0 {
 			continue
 		}
-		pkg, err := convert(p)
+		pkg, err := convert(p, include)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +89,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string) (
 	return out, nil
 }
 
-func convert(p *packages.Package) (Package, error) {
+func convert(p *packages.Package, include func(string, int) bool) (Package, error) {
 	sources := make(map[string][]byte, len(p.GoFiles))
 	for _, f := range p.GoFiles {
 		b, err := os.ReadFile(f) // #nosec G304 -- f is a file of a package the user named.
@@ -102,6 +104,11 @@ func convert(p *packages.Package) (Package, error) {
 		moduleDir, modulePath, goVersion = p.Module.Dir, p.Module.Path, p.Module.GoVersion
 	}
 	sites := mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types)
+	if include != nil {
+		// Before the viability checks, which type-check the package once
+		// per mutant they look at.
+		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool { return !include(s.File, s.Line) })
+	}
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,

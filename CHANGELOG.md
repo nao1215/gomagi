@@ -9,8 +9,12 @@ All notable changes to this project are documented in this file. The format is b
 - `--min-score` fails a run in which no mutant was killed or lived but some are not covered by any test, such as `--diff` on new code without tests; a run without mutants, or with only timed-out and non-viable ones, still passes.
 - A test's coverage includes what the child processes it starts from its own binary executed, and when a test fails alone the whole suite runs once more with coverage: a mutant only that run reaches runs against the whole suite instead of counting as not covered.
 
+- The JSON report gives, per package, the test binaries gomagi compiled (`builds`) and the test processes it started (`test_runs`), and a run that let some runs take a second, longer time limit ends with a note of how many did and how many then finished.
+- `--diff` selects its lines before gomagi type-checks the package for mutants the compiler may reject, and a package without such mutants is not type-checked again at all.
+
 ### Fixed
 
+- A mutated expression right after `return` without a space, such as `return+a<b`, no longer makes the rewritten package fail to compile.
 - Restoring the files of a package no longer writes outside it when a mutant replaced one of its directories, such as testdata, with a symbolic link.
 - `--shard` keeps the shared binary for a site whose mutants it splits, such as the two mutants of `a < b`; the rewritten package used to fail to compile and every mutant of the function was compiled on its own.
 - `--verify` corrects a mutant that lived only beside the other mutants of its whole-suite group, which can cancel each other out, instead of putting the difference down to a flaky test.
