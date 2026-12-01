@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-01
+
 ### Added
 
 - `gomagi run` mutates the packages named by go package patterns with eleven kinds of mutant: arithmetic, conditional boundary and negation, increment/decrement, unary negation, logical, loop control, assignment, removed self-assignment, bitwise and bitwise assignment.
