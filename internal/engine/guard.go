@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/gotool"
@@ -97,6 +98,12 @@ func (g *guard) undo() (undone, error) {
 			}
 			return nil
 		}
+		if e.dir && !d.IsDir() {
+			// A directory became a file or a symbolic link: replace it
+			// with a directory, so its files are not restored through it.
+			errs = append(errs, g.dirAgain(rel))
+			return nil
+		}
 		if info, err := d.Info(); err == nil && !e.dir && changed(e, info) {
 			errs = append(errs, g.put(rel, e, &u))
 		}
@@ -132,8 +139,10 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 		return nil
 	}
 	path := filepath.Join(g.root, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
+	if dir := filepath.ToSlash(filepath.Dir(filepath.FromSlash(rel))); dir != "." {
+		if err := g.dirAgain(dir); err != nil {
+			return err
+		}
 	}
 	// Whatever is there now goes first: writing to it would follow a
 	// symbolic link a mutant left out of the package.
@@ -145,6 +154,31 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 	}
 	u.Restored = append(u.Restored, rel)
 	return os.Chtimes(path, e.mod, e.mod)
+}
+
+// dirAgain makes every directory on the path rel a real directory within
+// the root, removing a file or symbolic link that stands in for one, so
+// nothing restored below it leaves the package.
+func (g *guard) dirAgain(rel string) error {
+	path := g.root
+	for part := range strings.SplitSeq(rel, "/") {
+		path = filepath.Join(path, part)
+		info, err := os.Lstat(path)
+		switch {
+		case err == nil && info.IsDir():
+			continue
+		case err == nil:
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		case !errors.Is(err, fs.ErrNotExist):
+			return err
+		}
+		if err := os.Mkdir(path, 0o750); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // walk calls fn for every file and directory under the guarded root that

@@ -136,3 +136,41 @@ func TestGuardReplacesALinkInsteadOfWritingThroughIt(t *testing.T) {
 		t.Errorf("fixture.txt is not the original regular file again: %v, %v", info, err)
 	}
 }
+
+// TestGuardReplacesALinkedDirectoryInsteadOfWritingThroughIt: a directory a
+// mutant turned into a symbolic link used to have its files restored through
+// the link, over the files of the same name outside the package.
+func TestGuardReplacesALinkedDirectoryInsteadOfWritingThroughIt(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root := filepath.Join(base, "p")
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	write(t, filepath.Join(root, "testdata", "fixture.txt"), "original\n")
+	outside := filepath.Join(base, "outside")
+	important := filepath.Join(outside, "fixture.txt")
+	write(t, important, "keep me\n")
+	g, err := snapshot(root, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	testdata := filepath.Join(root, "testdata")
+	if err := os.RemoveAll(testdata); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, testdata); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, important); got != "keep me\n" {
+		t.Errorf("the file outside the package became %q", got)
+	}
+	info, err := os.Lstat(testdata)
+	if err != nil || !info.IsDir() {
+		t.Errorf("testdata is not a directory again: %v, %v", info, err)
+	}
+	if got := read(t, filepath.Join(testdata, "fixture.txt")); got != "original\n" {
+		t.Errorf("testdata/fixture.txt = %q, want the original", got)
+	}
+}
