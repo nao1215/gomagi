@@ -599,6 +599,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(full.Failed, ", "))
 	}
 	u.full = full.Elapsed
+	if err := r.collide(ctx, u); err != nil {
+		return err
+	}
 	u.duration = make([]time.Duration, len(tests))
 	u.excluded = make([]bool, len(tests))
 	u.covering = make([][]int, len(u.sites))
@@ -683,6 +686,43 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		}
 	}
 	return clean, nil
+}
+
+// collide runs two copies of the whole suite at once, as mutants run the
+// same tests side by side. Each test ran once while it was measured, so a
+// test that holds a fixed resource, such as a port or a file, never met a
+// copy of itself; when a copy fails here, though the suite passed alone,
+// every mutant of the package runs alone.
+func (r *runner) collide(ctx context.Context, u *unit) error {
+	if r.opts.Workers < 2 {
+		return nil
+	}
+	runs := make([]gotool.Result, 2)
+	err := parallel(ctx, 2, 2, func(_, i int) error {
+		res, err := gotool.Execute(ctx, gotool.Run{
+			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
+			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		})
+		runs[i] = res
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, run := range runs {
+		if !run.Passed {
+			failed = append(failed, run.Failed...)
+		}
+	}
+	if len(failed) == 0 && runs[0].Passed && runs[1].Passed {
+		return nil
+	}
+	slices.Sort(failed)
+	u.alone = true
+	r.note("%s: %s failed beside a copy of the suite and passed alone; its mutants run one at a time",
+		u.pkg.ImportPath, listOrNone(slices.Compact(failed)))
+	return nil
 }
 
 // coverAlone runs, one at a time, the tests that failed or skipped beside

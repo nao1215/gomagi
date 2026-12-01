@@ -134,6 +134,10 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// The whole-suite run skipped the covering tests, so a test that
 		// reads what a covering test left saw nothing and the mutant lived.
 		{"state", map[string]Status{"9:24 ARITHMETIC_BASE": Killed}},
+		// Each test ran once while it was measured, so a test that holds a
+		// fixed resource never met a copy of itself until two mutants ran it
+		// at once, and the one that lost was counted as killed.
+		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
