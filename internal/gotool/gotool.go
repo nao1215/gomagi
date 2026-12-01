@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,9 +230,6 @@ type Selection struct {
 	Verbose bool
 	// CoverProfile, when set, writes a coverage profile there.
 	CoverProfile string
-	// TestLog, when set, has the binary log there the environment variables
-	// and files the tests read, as go test has it do for its cache.
-	TestLog string
 }
 
 // Args returns the test binary flags of s.
@@ -251,9 +249,6 @@ func (s Selection) Args() []string {
 	}
 	if s.CoverProfile != "" {
 		args = append(args, "-test.coverprofile", s.CoverProfile)
-	}
-	if s.TestLog != "" {
-		args = append(args, "-test.testlogfile", s.TestLog)
 	}
 	return args
 }
@@ -305,6 +300,10 @@ type Run struct {
 	// writing one fixed name under os.TempDir in several processes at once
 	// do not collide.
 	TempRoot string
+	// TestLog, when set, has the binary log there the environment variables
+	// and files the tests read, as go test has it do for its cache;
+	// ReadTestLog reads it.
+	TestLog string
 }
 
 // Result is the outcome of a Run.
@@ -335,7 +334,11 @@ const maxOutput = 1 << 20
 func Execute(ctx context.Context, r Run) (Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
+	args := r.Args
+	if r.TestLog != "" {
+		args = append(slices.Clone(args), "-test.testlogfile", r.TestLog)
+	}
+	cmd := exec.CommandContext(ctx, r.Bin, args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
 	if r.Dir != "" {
@@ -535,13 +538,32 @@ func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
 	return slices.Compact(dirs), nil
 }
 
-// Env returns the go command's settings that change what a build produces:
-// the Go version, the target platform, experiments, flags and cgo.
+// buildEnv are the go command's settings that change what a build of dir
+// produces: the Go version, the target platform and its instruction set
+// levels, experiments, flags, cgo, and the workspace, whose go.work can
+// replace any dependency.
+var buildEnv = []string{
+	"GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM", "GOARM64", "GO386", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM",
+	"GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED", "CC", "CGO_CFLAGS", "CGO_LDFLAGS", "GOWORK",
+}
+
+// Env returns the settings of buildEnv for dir, one per line, followed by
+// the content of the workspace's go.work and go.work.sum when there is one.
 func Env(ctx context.Context, dir string) (string, error) {
-	cmd := goCommand(ctx, dir, "env", "GOVERSION", "GOOS", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED")
-	out, err := cmd.Output()
+	out, err := goCommand(ctx, dir, append([]string{"env"}, buildEnv...)...).Output()
 	if err != nil {
 		return "", fmt.Errorf("go env: %w", err)
 	}
-	return string(out), nil
+	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	env := string(out)
+	if work := lines[len(lines)-1]; filepath.IsAbs(work) {
+		for _, path := range []string{work, work + ".sum"} {
+			b, err := os.ReadFile(path) // #nosec G304 -- the workspace file the go command names.
+			if err != nil && !os.IsNotExist(err) {
+				return "", fmt.Errorf("read workspace: %w", err)
+			}
+			env += fmt.Sprintf("%s %x\n", filepath.Base(path), sha256.Sum256(b))
+		}
+	}
+	return env, nil
 }

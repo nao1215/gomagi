@@ -19,14 +19,17 @@ import (
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
-// cacheKey hashes everything that can change the outcome of a package's
-// mutants: gomagi itself, the options that change outcomes, the go command's
-// settings, go.mod and go.sum, the mutants selected, and every file of the
-// package and of the packages its tests build from the module or from a
-// module replaced by a local directory, testdata included, with where each
-// symbolic link among them points. What else the tests read, environment
-// variables and files elsewhere in the module, is checked when the result
-// is read back (see testInputs). A run with the same key would run the same tests against the same code.
+// cacheKey hashes what the outcome of a package's mutants is built from:
+// gomagi itself, the options that change outcomes, the go command's build
+// settings and workspace (see gotool.Env), go.mod and go.sum, the mutants
+// selected, and every file of the package and of the packages its tests
+// build from the module or from a module replaced by a local directory,
+// testdata included, with where each symbolic link among them points. What
+// the tests read at run time, environment variables and files elsewhere in
+// the module, is checked when the result is read back (see testInputs).
+// Files outside the module, modification times, and what a test reads
+// before the test binary starts its log, in a package initializer, are in
+// neither.
 func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.Site) (string, error) {
 	h := sha256.New()
 	keyLine(h, "gomagi %s\n", r.self)

@@ -5,41 +5,25 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/nao1215/gomagi/internal/gotool"
 )
 
-func TestReadTestLog(t *testing.T) {
+func TestTestInputsKeepWhatTheModuleHolds(t *testing.T) {
 	t.Parallel()
 	mod := t.TempDir()
-	pkg := filepath.Join(mod, "sub")
 	outside := t.TempDir()
-	log := testLogHeader +
-		"getenv HOME\n" +
-		"getenv TMPDIR\n" +
-		"getenv HOME\n" +
-		"open data.txt\n" +
-		"stat " + filepath.Join(mod, "go.mod") + "\n" +
-		"open " + filepath.Join(outside, "x") + "\n" +
-		"chdir " + mod + "\n" +
-		"open shared.txt\n"
-	path := filepath.Join(t.TempDir(), "testlog")
-	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	got, err := readTestLog(path, pkg, mod)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := testInputs{Env: []string{"HOME"}, Open: []string{"shared.txt", "sub/data.txt"}, Stat: []string{"go.mod"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("readTestLog = %+v, want %+v", got, want)
-	}
-	for _, bad := range []string{"no header\n", testLogHeader + "nonsense\n", testLogHeader + "write x\n"} {
-		if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := readTestLog(path, pkg, mod); err == nil {
-			t.Errorf("readTestLog(%q) returned no error", bad)
-		}
+	var in testInputs
+	in.add(gotool.TestLog{
+		Getenv: []string{"HOME", "TMPDIR", "HOME"},
+		Open:   []string{filepath.Join(mod, "sub", "data.txt"), filepath.Join(outside, "x")},
+		Stat:   []string{filepath.Join(mod, "go.mod")},
+	}, mod)
+	// A second run adds what only it read.
+	in.add(gotool.TestLog{Getenv: []string{"ALLOW"}, Open: []string{filepath.Join(mod, "shared.txt")}}, mod)
+	want := testInputs{Env: []string{"ALLOW", "HOME"}, Open: []string{"shared.txt", "sub/data.txt"}, Stat: []string{"go.mod"}}
+	if !reflect.DeepEqual(in, want) {
+		t.Errorf("inputs = %+v, want %+v", in, want)
 	}
 }
 

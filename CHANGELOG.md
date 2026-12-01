@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
-- `--cache` reuses a result only while what the tests read is unchanged: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, which the test binary logs as it does for go test's cache. A result used to depend on the package's own files and the go settings only, so a test that read an environment variable or a file at the module root got a result made with other values.
+- `--cache` reuses a result only while what the tests read is unchanged: the environment variables they looked up, GODEBUG, and the files and directories inside the module they opened or looked at, which the test binary logs as it does for go test's cache, in every run, so a variable only a mutant's branch reads counts too. A result used to depend on the package's own files and the go settings only, so a test that read an environment variable or a file at the module root got a result made with other values.
 
 ## [0.1.3] - 2026-12-01
 

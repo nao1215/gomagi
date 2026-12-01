@@ -182,27 +182,30 @@ func TestRunPlacesACachedResultInTheCheckoutThatReadsIt(t *testing.T) {
 func TestRunReusesAResultOnlyWhileWhatTheTestsReadIsUnchanged(t *testing.T) {
 	dir := copyFixture(t, "readsenv")
 	cache := t.TempDir()
-	run := func() bool {
+	// run mutates the package pkg of the fixture and reports whether its
+	// result came from the cache.
+	run := func(pkg string) bool {
 		t.Helper()
 		var progress notes
-		_, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress})
+		_, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./" + pkg}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return strings.Contains(progress.String(), "from the cache")
 	}
 	t.Setenv("READSENV_MODE", "a")
-	if run() {
+	t.Setenv("READSENV_ALLOW", "1")
+	if run("sub") || run("gate") {
 		t.Fatal("the first run read the empty cache")
 	}
-	if !run() {
+	if !run("sub") {
 		t.Fatal("a second run with nothing changed did not read the cache")
 	}
 	t.Setenv("READSENV_MODE", "b")
-	if run() {
+	if run("sub") {
 		t.Error("a run after the environment variable the test reads changed read the cache")
 	}
-	if !run() {
+	if !run("sub") {
 		t.Fatal("a run with the new value stored did not read the cache")
 	}
 	// TMPDIR is gomagi's own per-run value; the tests read it through
@@ -210,7 +213,16 @@ func TestRunReusesAResultOnlyWhileWhatTheTestsReadIsUnchanged(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("changed\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if run() {
+	if run("sub") {
 		t.Error("a run after the module-root file the test reads changed read the cache")
+	}
+	// Only the negated mutant of gate reads READSENV_ALLOW; it lived with 1
+	// and dies with 0.
+	if !run("gate") {
+		t.Fatal("a second run of gate did not read the cache")
+	}
+	t.Setenv("READSENV_ALLOW", "0")
+	if run("gate") {
+		t.Error("a run after a variable only a mutant reads changed read the cache")
 	}
 }

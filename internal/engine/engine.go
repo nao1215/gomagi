@@ -295,9 +295,13 @@ type unit struct {
 	duration []time.Duration
 	excluded []bool
 	covering [][]int
-	// inputs is what the tests read without a mutant, logged when the
-	// cache is on; nil otherwise.
-	inputs *testInputs
+	// logInputs has every test process log what it reads, when the cache
+	// is on. inputs gathers what all of them read; inputsLost is set when
+	// a log could not be read, and then the result is not stored.
+	logInputs  bool
+	inputsMu   sync.Mutex
+	inputs     testInputs
+	inputsLost bool
 	// reach marks the sites no test reaches alone that the whole suite
 	// reaches, such as code only a test that fails alone runs: their
 	// mutants go straight to the whole suite.
@@ -326,7 +330,7 @@ type unit struct {
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, error) {
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
-	u := &unit{pkg: p, sites: r.shard(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}}
+	u := &unit{pkg: p, sites: r.shard(p.Sites), lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
 	if mutant.Count(u.sites) == 0 {
 		r.started(Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
@@ -337,8 +341,8 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, index int) (Package, 
 		return cached, nil
 	}
 	res, err := r.run(ctx, p, u, res, index)
-	if key != "" && err == nil && u.inputs != nil {
-		if err := r.storeCached(key, p.ModuleDir, res, *u.inputs); err != nil {
+	if key != "" && err == nil && !u.inputsLost {
+		if err := r.storeCached(key, p.ModuleDir, res, u.inputs); err != nil {
 			r.note("%s: could not store the result in the cache: %v", p.ImportPath, err)
 		}
 	}
@@ -819,13 +823,7 @@ const baselineTries = 3
 func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 	var failed []string
 	for range baselineTries {
-		// With the cache on, the binary logs what the tests read, which
-		// the stored result then depends on.
-		sel := gotool.Selection{}
-		if r.opts.CacheDir != "" {
-			sel.TestLog = filepath.Join(u.work, "testlog")
-		}
-		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: sel.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
+		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp})
 		if err != nil {
 			return full, err
 		}
@@ -833,9 +831,6 @@ func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 			return full, errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
 		}
 		if full.Passed {
-			if err := u.recordInputs(sel.TestLog); err != nil {
-				return full, err
-			}
 			if len(failed) > 0 {
 				slices.Sort(failed)
 				u.flaky = slices.Compact(failed)
@@ -851,20 +846,6 @@ func (r *runner) baseline(ctx context.Context, u *unit) (gotool.Result, error) {
 	}
 	slices.Sort(failed)
 	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
-}
-
-// recordInputs reads what the tests read from the log at path, when the
-// run wrote one.
-func (u *unit) recordInputs(path string) error {
-	if path == "" {
-		return nil
-	}
-	in, err := readTestLog(path, u.pkg.Dir, u.pkg.ModuleDir)
-	if err != nil {
-		return fmt.Errorf("read what the tests read: %w", err)
-	}
-	u.inputs = &in
-	return nil
 }
 
 // unsureRepeats is how many more times a run that only unsure tests failed
@@ -1750,10 +1731,35 @@ func hitLimit(runs int64) int64 {
 // retryFactor multiplies the time limit of a run that hit it once.
 const retryFactor = 4
 
-// execute starts one test process of u and counts it.
+// execute starts one test process of u and counts it. With the cache on,
+// the process logs what its tests read, and u adds that to its inputs.
 func (u *unit) execute(ctx context.Context, run gotool.Run) (gotool.Result, error) {
-	u.starts.Add(1)
-	return gotool.Execute(ctx, run)
+	n := u.starts.Add(1)
+	if !u.logInputs {
+		return gotool.Execute(ctx, run)
+	}
+	run.TestLog = filepath.Join(u.work, "testlog-"+strconv.FormatInt(n, 10))
+	res, err := gotool.Execute(ctx, run)
+	log, logErr := gotool.ReadTestLog(run.TestLog, run.Dir)
+	_ = os.Remove(run.TestLog)
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	switch {
+	case logErr == nil:
+		u.inputs.add(log, u.pkg.ModuleDir)
+	case err == nil && !stopped(res):
+		// The process ended on its own without a log; what it read is
+		// unknown. One gomagi stopped for its time or memory never flushed
+		// its log, and its outcome comes from the mutant's own behavior.
+		u.inputsLost = true
+	}
+	return res, err
+}
+
+// stopped reports whether gomagi, or the mutant guard inside the test
+// binary, ended the run for its time or memory.
+func stopped(res gotool.Result) bool {
+	return res.TimedOut || res.OutOfMemory || res.ExitCode == schemata.ExitEndless || res.ExitCode == schemata.ExitMemory
 }
 
 // build compiles one test binary of u and counts it.
