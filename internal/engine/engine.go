@@ -2008,8 +2008,10 @@ const retryFactor = 4
 // stopped as an endless loop. A mutant can make its line run far more often
 // and still end: tidwall/pretty's break -> continue in a backslash scan runs
 // eleven million times over the suite and ends in a quarter of a second. An
-// endless loop reaches the higher count too, within about a second.
-const endlessRetryFactor = 100
+// endless loop reaches the higher count too, within about a tenth of a
+// second; a higher factor would let one that allocates as it loops hold
+// gigabytes first.
+const endlessRetryFactor = 10
 
 // execute starts one test process of u and counts it. With the cache on,
 // the process logs what its tests read, and u adds that to its inputs.

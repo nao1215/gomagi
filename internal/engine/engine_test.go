@@ -16,8 +16,8 @@ import (
 
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
-	"github.com/nao1215/gomagi/internal/schemata"
 	"github.com/nao1215/gomagi/internal/mutant"
+	"github.com/nao1215/gomagi/internal/schemata"
 )
 
 func TestRunOnFixture(t *testing.T) {
@@ -1024,8 +1024,8 @@ func TestExecuteGivesARunStoppedAsEndlessASecondChance(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got := strings.Fields(string(b)); !reflect.DeepEqual(got, []string{"1000000", "100000000"}) {
-					t.Errorf("limits %v, want 1000000 then 100000000", got)
+				if got := strings.Fields(string(b)); !reflect.DeepEqual(got, []string{"1000000", "10000000"}) {
+					t.Errorf("limits %v, want 1000000 then 10000000", got)
 				}
 			}
 		})
