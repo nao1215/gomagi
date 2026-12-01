@@ -384,6 +384,21 @@ scenarios:
           stderr:
             contains: "example.com/notests: no test files; 1 mutants not covered"
 
+  - name: --min-score fails a run whose mutants no test covers
+    steps:
+      - fixture: {file: notests/go.mod, from: ../../testdata/notests/go.mod}
+      - fixture: {file: notests/notests.go, from: ../../testdata/notests/notests.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --min-score 80 .
+          cwd: notests
+          timeout: 120s
+      - assert:
+          exit_code: 3
+          stdout:
+            contains: "Killed: 0, Lived: 0, Not covered: 1"
+          stderr:
+            contains: "1 mutants are not covered by any test"
+
   - name: the runs that include a colliding test run one at a time
     steps:
       - fixture: {file: collide/go.mod, from: ../../testdata/collide/go.mod}
