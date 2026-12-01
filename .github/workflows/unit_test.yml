@@ -37,6 +37,11 @@ jobs:
         run: |
           args=()
           if [[ "$GO_VERSION" == stable && "$RUNNER_OS" == Linux ]]; then args+=(-race); fi
+          # The engine tests each run gomagi on a fixture, which starts test
+          # processes of its own. A Windows runner starts each new executable
+          # slowly, and with every fixture at once the clock-based limits
+          # judged mutants as timed out or tests as failing to start.
+          if [[ "$RUNNER_OS" == Windows ]]; then args+=(-p 2 -parallel 2); fi
           go test "${args[@]}" ./...
 
   e2e:
