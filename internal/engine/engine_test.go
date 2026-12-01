@@ -848,8 +848,7 @@ echo PASS`
 	}
 }
 
-func TestBaselineRunsAFailingSuiteAgain(t *testing.T) {
-	t.Parallel()
+func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see below.
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
@@ -863,16 +862,24 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) {
 		{"a test that fails and then passes is flaky", "1", "", []string{"TestFlaky"}},
 		{"a suite that fails every time stops the package", "1 2 3", "the tests fail before any mutation (failing: TestFlaky)", nil},
 	}
-	for _, c := range cases {
+	// The scripts are written before the test runs in parallel: a process
+	// another test starts meanwhile would inherit a script still open for
+	// writing, and running it would fail with "text file busy".
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = filepath.Join(t.TempDir(), "p.test")
+		script := "#!/bin/sh\nn=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count\n" +
+			"for f in " + c.fails + "; do if [ \"$f\" = \"$n\" ]; then echo '--- FAIL: TestFlaky (0.00s)'; echo FAIL; exit 1; fi; done\necho PASS\n"
+		if err := os.WriteFile(bins[i], []byte(script), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+			t.Fatal(err)
+		}
+	}
+	t.Parallel()
+	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			dir := t.TempDir()
-			bin := filepath.Join(dir, "p.test")
-			script := "#!/bin/sh\nn=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count\n" +
-				"for f in " + c.fails + "; do if [ \"$f\" = \"$n\" ]; then echo '--- FAIL: TestFlaky (0.00s)'; echo FAIL; exit 1; fi; done\necho PASS\n"
-			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- the script must be executable.
-				t.Fatal(err)
-			}
+			bin := bins[i]
+			dir := filepath.Dir(bin)
 			var progress notes
 			r := &runner{opts: Options{Observer: &progress}}
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin}
@@ -973,5 +980,31 @@ func TestRunJudgesEachMutantAlone(t *testing.T) {
 	want := map[string]Status{"10:30 ARITHMETIC_BASE": Killed, "13:31 ARITHMETIC_BASE": Killed}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v, want %v\n%s", got, want, progress.String())
+	}
+}
+
+// TestRunAppliesTheMutantUnderASymbolicLink: in a module reached through a
+// symbolic link, a test that builds its command used to get gomagi's own
+// PWD, so the go command resolved the link, missed the overlay written with
+// the linked paths and built the original: the mutant lived.
+func TestRunAppliesTheMutantUnderASymbolicLink(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	target := filepath.Join(base, "target")
+	if err := os.CopyFS(target, os.DirFS(filepath.Join("..", "..", "testdata", "builds"))); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: link, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range pkgs[0].Mutants {
+		if place(m) == "13:35 ARITHMETIC_BASE" && m.Status != Killed {
+			t.Errorf("%s: %s, want KILLED", place(m), m.Status)
+		}
 	}
 }

@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- In a module reached through a symbolic link, such as one under /tmp on macOS, a test that builds its own command now builds the mutant: test processes and go commands get a PWD naming their own directory, where an inherited PWD made the go command resolve the link and miss the overlay, so such mutants were reported as lived.
 - A mutated expression right after `return` without a space, such as `return+a<b`, no longer makes the rewritten package fail to compile.
 - Restoring the files of a package no longer writes outside it when a mutant replaced one of its directories, such as testdata, with a symbolic link.
 - `--shard` keeps the shared binary for a site whose mutants it splits, such as the two mutants of `a < b`; the rewritten package used to fail to compile and every mutant of the function was compiled on its own.

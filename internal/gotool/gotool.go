@@ -97,8 +97,7 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 		args = append(args, "-tags", o.Tags)
 	}
 	args = append(args, o.ImportPath)
-	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
-	cmd.Dir = o.ModuleDir
+	cmd := goCommand(ctx, o.ModuleDir, args...)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -130,6 +129,15 @@ func parseCompileErrors(dir string, out []byte) []CompileError {
 		errs = append(errs, CompileError{File: filepath.Clean(file), Line: line, Text: m[3]})
 	}
 	return errs
+}
+
+// goCommand returns the go command with args run in dir, with PWD naming
+// dir, so the go command keeps a path through a symbolic link as it is.
+func goCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PWD="+dir)
+	return cmd
 }
 
 // CoverText converts the coverage data that instrumented processes wrote
@@ -324,6 +332,13 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	cmd.Env = append(inherited(), r.Env...)
+	if r.Dir != "" {
+		// As under go test, PWD names the directory the test runs in. An
+		// inherited one names another, and a go command the test starts
+		// would then resolve symbolic links in its directory and miss an
+		// overlay that names the files by the linked path.
+		cmd.Env = append(cmd.Env, "PWD="+r.Dir)
+	}
 	tmp, removeTemp, err := privateTemp(cmd, r.TempRoot)
 	if err != nil {
 		return Result{}, fmt.Errorf("create a temporary directory for %s: %w", r.Bin, err)
@@ -502,8 +517,7 @@ func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
 		args = append(args, "-tags", o.Tags)
 	}
 	args = append(args, o.ImportPath)
-	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
-	cmd.Dir = o.ModuleDir
+	cmd := goCommand(ctx, o.ModuleDir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -518,8 +532,7 @@ func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
 // Env returns the go command's settings that change what a build produces:
 // the Go version, the target platform, experiments, flags and cgo.
 func Env(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION", "GOOS", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED")
-	cmd.Dir = dir
+	cmd := goCommand(ctx, dir, "env", "GOVERSION", "GOOS", "GOARCH", "GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("go env: %w", err)

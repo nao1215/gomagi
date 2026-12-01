@@ -222,7 +222,6 @@ func TestCoverTextWritesNothingForAnEmptyDirectory(t *testing.T) {
 // TestListTestsStopsABinaryThatHangs: -test.list still runs TestMain and
 // package initialization, which can block. Listing used to wait for ever.
 func TestListTestsStopsABinaryThatHangs(t *testing.T) {
-	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("the stand-in test binary is a shell script")
 	}
@@ -234,12 +233,16 @@ func TestListTestsStopsABinaryThatHangs(t *testing.T) {
 		}
 		return path
 	}
+	// The scripts are written before the test runs in parallel: a process
+	// another test starts meanwhile would inherit a script still open for
+	// writing, and running it would fail with "text file busy".
 	quick := script("quick", "echo TestA\necho BenchmarkB\necho ExampleC\n")
+	hang := script("hang", "echo TestA\nsleep 30\n")
+	t.Parallel()
 	got, err := ListTests(context.Background(), Run{Bin: quick, Dir: dir, Timeout: time.Minute})
 	if err != nil || !slices.Equal(got, []string{"TestA", "ExampleC"}) {
 		t.Errorf("ListTests = %v, %v; want [TestA ExampleC]", got, err)
 	}
-	hang := script("hang", "echo TestA\nsleep 30\n")
 	start := time.Now()
 	if _, err := ListTests(context.Background(), Run{Bin: hang, Dir: dir, Timeout: 200 * time.Millisecond}); err == nil {
 		t.Error("ListTests of a binary that hangs returned no error")
