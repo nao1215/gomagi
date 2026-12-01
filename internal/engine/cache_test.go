@@ -86,7 +86,7 @@ func TestRunReusesAResultUntilSomethingItDependsOnChanges(t *testing.T) {
 
 func TestLoadCachedIgnoresWhatIsNotAResult(t *testing.T) {
 	t.Parallel()
-	r := &runner{opts: Options{CacheDir: t.TempDir()}}
+	r := newRunner(Options{CacheDir: t.TempDir()}, "", 1)
 	if _, ok := r.loadCached("missing", ""); ok {
 		t.Error("a missing entry was found")
 	}
@@ -120,7 +120,7 @@ func TestStoreCachedReportsAnUnusableDirectory(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := &runner{opts: Options{CacheDir: filepath.Join(file, "cache")}}
+	r := newRunner(Options{CacheDir: filepath.Join(file, "cache")}, "", 1)
 	if err := r.storeCached("k", "", Package{}, testInputs{}); err == nil {
 		t.Error("storeCached under a file returned no error")
 	}
@@ -129,9 +129,9 @@ func TestStoreCachedReportsAnUnusableDirectory(t *testing.T) {
 func TestFromCacheRunsWithoutTheCacheWhenTheKeyFails(t *testing.T) {
 	t.Parallel()
 	var progress notes
-	r := &runner{opts: Options{CacheDir: t.TempDir(), Observer: &progress}}
-	p := &load.Package{ImportPath: "example.com/p", ModuleDir: filepath.Join(t.TempDir(), "missing")}
-	if key, _, ok := r.fromCache(context.Background(), p, nil); key != "" || ok {
+	r := newRunner(Options{CacheDir: t.TempDir(), Observer: &progress}, "", 1)
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p", ModuleDir: filepath.Join(t.TempDir(), "missing")}}
+	if key, _, ok := r.fromCache(context.Background(), u); key != "" || ok {
 		t.Errorf("fromCache = %q, %t; want no key", key, ok)
 	}
 	if !strings.Contains(progress.String(), "example.com/p: running without the cache") {

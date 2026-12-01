@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -126,5 +127,47 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 				t.Errorf("%d builds and %d test runs, want at most %d and %d", pkgs[0].Builds, pkgs[0].Runs, c.builds, c.starts)
 			}
 		})
+	}
+}
+
+// order records the packages in the order the observer hears of them.
+type order struct {
+	notes
+	started []string
+}
+
+func (o *order) Started(s Start) { o.started = append(o.started, s.ImportPath) }
+
+// TestRunKeepsCollidingRunsAloneAcrossPackages: the tests of overlap/a and
+// overlap/c take one lock file, and each package's lived mutant would be
+// killed by a run of the other package's test beside it. Packages run at
+// once, so a colliding test must wait for every package, not only its own.
+func TestRunKeepsCollidingRunsAloneAcrossPackages(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "overlap")
+	var progress order
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	got := map[string]Status{}
+	for _, p := range pkgs {
+		paths = append(paths, p.ImportPath)
+		for _, m := range p.Mutants {
+			got[filepath.Base(m.File)+":"+m.From+"->"+m.To] = m.Status
+		}
+	}
+	want := []string{"overlap/a", "overlap/b", "overlap/c"}
+	if !reflect.DeepEqual(paths, want) {
+		t.Errorf("results in order %v, want %v", paths, want)
+	}
+	if !reflect.DeepEqual(progress.started, want) {
+		t.Errorf("progress in order %v, want %v", progress.started, want)
+	}
+	for _, m := range []string{"a.go:*->/", "c.go:/->*"} {
+		if got[m] != Lived {
+			t.Errorf("%s is %s, want %s (all: %v)", m, got[m], Lived, got)
+		}
 	}
 }

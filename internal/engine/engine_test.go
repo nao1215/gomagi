@@ -401,7 +401,7 @@ func TestScheduleStopsOnACanceledContext(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &schedule{r: &runner{opts: Options{Workers: 2}}, u: &unit{}, jobs: make([]job, 3), out: make([]Mutant, 3), jumped: make([]bool, 3), reported: make([]bool, 3)}
+	s := &schedule{r: newRunner(Options{Workers: 2}, "", 1), u: &unit{}, jobs: make([]job, 3), out: make([]Mutant, 3), jumped: make([]bool, 3), reported: make([]bool, 3)}
 	if err := s.run(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("got %v, want %v", err, context.Canceled)
 	}
@@ -605,9 +605,10 @@ func TestListOrNone(t *testing.T) {
 func TestReportUndone(t *testing.T) {
 	t.Parallel()
 	var progress notes
-	r := &runner{opts: Options{Observer: &progress}}
-	r.reportUndone("example.com/p", undone{})
-	r.reportUndone("example.com/p", undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
+	r := newRunner(Options{Observer: &progress}, "", 1)
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}}
+	r.reportUndone(u, undone{})
+	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
 	want := "example.com/p: the mutants wrote into the package directory; removed out.txt, restored nothing\n" +
 		"example.com/p: the mutants changed p.go; gomagi left them as they are"
 	if progress.String() != want {
@@ -688,7 +689,7 @@ func TestMarkFallbackMovesTheFunctionOfAnErrorNoSiteSpans(t *testing.T) {
 func TestNoteFallbackNamesTheOriginalLine(t *testing.T) {
 	t.Parallel()
 	var progress notes
-	r := &runner{opts: Options{Observer: &progress}}
+	r := newRunner(Options{Observer: &progress}, "", 1)
 	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, original: map[string]string{"/tmp/w/src/p.go": "/m/p.go"}}
 	r.noteFallback(u, []gotool.CompileError{{File: "/tmp/w/src/p.go", Line: 9, Text: "missing return"}})
 	const want = "example.com/p: the rewritten p.go:9 does not compile (missing return); the sites around it compile one mutant at a time"
@@ -841,6 +842,11 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
 		{"a failure of a test that is not flaky counts at once", "1 2 3", "TestSteady", false, 1},
 		{"a test set apart as colliding is as unsure as a flaky one", "1", "TestCollide", true, 2},
+		// A whole-suite run fails by a test that never reached the mutant's
+		// site; under load such a test may fail by chance, as gorilla/websocket's
+		// proxy tests did, so its kill must repeat.
+		{"a test that does not reach the site is unsure", "1", "TestElsewhere", true, 2},
+		{"a test that does not reach the site kills when it repeats", "1 2 3", "TestElsewhere", false, 3},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -849,9 +855,9 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) {
 			script := `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
 for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: ` + c.test + ` (0.00s)"; echo FAIL; exit 1; fi; done
 echo PASS`
-			r := &runner{}
-			u := &unit{flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide"}, apart: []int{1}}
-			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second})
+			r := newRunner(Options{}, "", 1)
+			u := &unit{flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, share, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -871,14 +877,16 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.
 		t.Skip("the script needs a POSIX shell")
 	}
 	cases := []struct {
-		name      string
-		fails     string
-		wantErr   string
-		wantFlaky []string
+		name        string
+		fails       string
+		wantErr     string
+		wantFlaky   []string
+		wantCollide bool
 	}{
-		{"a suite that passes has no flaky test", "", "", nil},
-		{"a test that fails and then passes is flaky", "1", "", []string{"TestFlaky"}},
-		{"a suite that fails every time stops the package", "1 2 3", "the tests fail before any mutation (failing: TestFlaky)", nil},
+		{"a suite that passes has no flaky test", "", "", nil, false},
+		{"a test that fails beside other packages and then passes alone collides", "1", "", nil, true},
+		{"a test that fails alone and then passes is flaky", "1 2", "", []string{"TestFlaky"}, false},
+		{"a suite that fails every time stops the package", "1 2 3", "the tests fail before any mutation (failing: TestFlaky)", nil, false},
 	}
 	// The scripts are written before the test runs in parallel: a process
 	// another test starts meanwhile would inherit a script still open for
@@ -899,9 +907,9 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.
 			bin := bins[i]
 			dir := filepath.Dir(bin)
 			var progress notes
-			r := &runner{opts: Options{Observer: &progress}}
-			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin}
-			_, err := r.baseline(context.Background(), u)
+			r := newRunner(Options{Observer: &progress}, "", 1)
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin, tests: []string{"TestFlaky"}, collides: []bool{false}}
+			_, err := r.baseline(context.Background(), u, &sync.Mutex{})
 			if gotErr := fmt.Sprint(err); (c.wantErr == "" && err != nil) || (c.wantErr != "" && gotErr != c.wantErr) {
 				t.Fatalf("error %v, want %q", err, c.wantErr)
 			}
@@ -910,6 +918,12 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.
 			}
 			if c.wantFlaky != nil && !strings.Contains(progress.String(), "TestFlaky failed without a mutant and then passed") {
 				t.Errorf("the progress does not name the flaky test:\n%s", progress.String())
+			}
+			if u.collides[0] != c.wantCollide {
+				t.Errorf("colliding %t, want %t", u.collides[0], c.wantCollide)
+			}
+			if c.wantCollide && !strings.Contains(progress.String(), "TestFlaky failed beside other test processes and passed alone") {
+				t.Errorf("the progress does not name the colliding test:\n%s", progress.String())
 			}
 		})
 	}
@@ -940,7 +954,7 @@ func TestCoverRunTellsAFlakyTestFromOneThatNeedsOthers(t *testing.T) {
 for f in ` + c.fails + `; do if [ "$f" = "$n" ]; then echo "--- FAIL: TestA (0.00s)"; echo FAIL; exit 1; fi; done
 echo PASS`
 			var progress notes
-			r := &runner{opts: Options{Observer: &progress}}
+			r := newRunner(Options{Observer: &progress}, "", 1)
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, tests: []string{"TestA"}}
 			var mu sync.Mutex
 			res, err := r.coverRun(context.Background(), u, 0, gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", script}, Timeout: 10 * time.Second}, &mu, c.alone)
@@ -968,9 +982,9 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 		t.Skip("the script needs a POSIX shell")
 	}
 	dir := t.TempDir()
-	r := &runner{}
+	r := newRunner(Options{}, "", 1)
 	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
-	res, err := r.execute(context.Background(), &unit{}, run)
+	res, err := r.execute(context.Background(), &unit{}, run, share)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- Packages overlap: one compiles and measures its coverage while another's mutants run, and a package waiting for its last mutant leaves its idle workers to the next, the package with the most mutants first. The test processes of all of them stay within `--workers`, the progress still comes in import path order, and a run that must be alone, such as one that includes a colliding test, now waits for the test processes of every package.
+- On Linux a test process whose tests used little processor time without a mutant, such as tests that sleep or wait for a server, takes a part of a worker, so up to eight of them run per worker. With `--workers 4` on a 32-thread Ryzen AI Max+ 395, robfig/cron at bc59245 went from 540 s to 158 s, emirpasic/gods at 1d83d5a from 52 s to 26 s and gorilla/websocket at e064f32 from 47 s to 38 s, with the same outcomes. `--workers 1` still runs one process at a time.
+- The suite runs without a mutant while the tests' coverage is measured, instead of before it.
+
+### Fixed
+
+- A kill in a whole-suite run by a test that never reached the mutant's line when it ran alone counts only when it repeats in two more runs, as a kill by a flaky test does. On a busy machine, gorilla/websocket's proxy tests failed by chance and killed eleven mutants they never reach.
+- A test that fails beside the test processes of other packages and passes alone is treated as colliding, not as flaky.
+
 ## [0.1.4] - 2026-12-02
 
 ### Changed
