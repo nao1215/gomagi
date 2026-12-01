@@ -26,6 +26,9 @@ type Package struct {
 	ModuleDir string
 	// ModulePath is the path of that module, empty outside a module.
 	ModulePath string
+	// GoVersion is the go version the module's go.mod declares, such as
+	// "1.16", empty when it has none.
+	GoVersion string
 	// Sources holds the content of every non-test Go file, by absolute path.
 	Sources map[string][]byte
 	// Sites are the mutation sites, with mutant IDs numbered from 1.
@@ -87,9 +90,9 @@ func convert(p *packages.Package) (Package, error) {
 		sources[f] = b
 	}
 	moduleDir := filepath.Dir(p.GoFiles[0])
-	modulePath := ""
+	modulePath, goVersion := "", ""
 	if p.Module != nil && p.Module.Dir != "" {
-		moduleDir, modulePath = p.Module.Dir, p.Module.Path
+		moduleDir, modulePath, goVersion = p.Module.Dir, p.Module.Path, p.Module.GoVersion
 	}
 	sites := mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types)
 	markNotViable(p, sources, sites)
@@ -98,6 +101,7 @@ func convert(p *packages.Package) (Package, error) {
 		Name:       p.Name,
 		Dir:        filepath.Dir(p.GoFiles[0]),
 		ModuleDir:  moduleDir,
+		GoVersion:  goVersion,
 		ModulePath: modulePath,
 		Sources:    sources,
 		Sites:      sites,

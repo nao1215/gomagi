@@ -187,6 +187,28 @@ func TestRunVerifiesChainsOfOperators(t *testing.T) {
 	}
 }
 
+// TestRunMutatesAModuleThatPredatesGenerics: the rewritten files call
+// generic helpers, which a module that declares go 1.16 could not compile.
+func TestRunMutatesAModuleThatPredatesGenerics(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "oldgo"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 10, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestRunMeasuresATestThatRunsItsOwnBinary(t *testing.T) {
 	t.Parallel()
 	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "reexec"))

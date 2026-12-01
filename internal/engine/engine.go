@@ -507,16 +507,30 @@ func (r *runner) writeRewrite(u *unit) (gotool.Overlay, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create source directory: %w", err)
 	}
+	// The helpers are generic; a module that declares an older go version
+	// gets its rewritten files raised to one that compiles them.
+	raise := func(_ string, content []byte) ([]byte, error) { return content, nil }
+	if schemata.NeedsRaise(u.pkg.GoVersion) {
+		raise = schemata.Raise
+	}
 	for path, content := range files {
 		dst := filepath.Join(dir, filepath.Base(path))
-		if err := os.WriteFile(dst, content, 0o600); err != nil {
+		raised, err := raise(path, content)
+		if err != nil {
+			return nil, err
+		}
+		if err := os.WriteFile(dst, raised, 0o600); err != nil {
 			return nil, fmt.Errorf("write rewritten source: %w", err)
 		}
 		overlay[path] = dst
 		u.original[dst] = path
 	}
 	runtime := filepath.Join(dir, schemata.RuntimeFile)
-	if err := os.WriteFile(runtime, schemata.Runtime(u.pkg.Name), 0o600); err != nil {
+	helpers, err := raise(schemata.RuntimePath(u.pkg.Dir), schemata.Runtime(u.pkg.Name))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(runtime, helpers, 0o600); err != nil {
 		return nil, fmt.Errorf("write runtime source: %w", err)
 	}
 	overlay[schemata.RuntimePath(u.pkg.Dir)] = runtime
