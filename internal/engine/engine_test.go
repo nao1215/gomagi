@@ -352,17 +352,17 @@ func TestRunReportsMutantsWhereVerifyDisagrees(t *testing.T) {
 	dir := copyFixture(t, "verifydiff")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Verify: 1, Observer: &progress})
-	mismatch, ok := errors.AsType[*MismatchError](err)
+	mismatch, ok := errors.AsType[*mismatchError](err)
 	if !ok {
-		t.Fatalf("got error %v, want a MismatchError", err)
+		t.Fatalf("got error %v, want a mismatchError", err)
 	}
 	if len(pkgs) != 1 {
 		t.Fatalf("got %d packages, want the package whose verification failed", len(pkgs))
 	}
-	if mismatch.Checked != 1 || len(mismatch.Mismatches) != 1 {
-		t.Fatalf("checked %d, %d disagree; want 1 and 1", mismatch.Checked, len(mismatch.Mismatches))
+	if mismatch.checked != 1 || len(mismatch.mismatches) != 1 {
+		t.Fatalf("checked %d, %d disagree; want 1 and 1", mismatch.checked, len(mismatch.mismatches))
 	}
-	m := mismatch.Mismatches[0]
+	m := mismatch.mismatches[0]
 	if m.Shared != Lived || m.Rebuilt != Killed || !reflect.DeepEqual(m.RebuiltKilledBy, []string{"TestHalf"}) {
 		t.Errorf("got shared %s, rebuilt %s by %v; want lived and killed by TestHalf", m.Shared, m.Rebuilt, m.RebuiltKilledBy)
 	}
@@ -594,7 +594,7 @@ func TestReportUndone(t *testing.T) {
 
 func TestMismatchErrorNamesEachMutant(t *testing.T) {
 	t.Parallel()
-	e := &MismatchError{Checked: 5, Mismatches: []Mismatch{{File: "/m/p.go", Line: 7, Mutation: "< -> <=", Shared: Lived, Rebuilt: Killed}}}
+	e := &mismatchError{checked: 5, mismatches: []mismatch{{File: "/m/p.go", Line: 7, Mutation: "< -> <=", Shared: Lived, Rebuilt: Killed}}}
 	want := "1 of 5 verified mutants disagree with a separate build:\n  /m/p.go:7 < -> <=: shared LIVED, rebuilt KILLED"
 	if e.Error() != want {
 		t.Errorf("got %q, want %q", e.Error(), want)

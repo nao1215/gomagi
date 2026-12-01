@@ -197,18 +197,18 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 	return sites
 }
 
-// IgnoreDirective is the comment that keeps gomagi away from code: at the
+// ignoreDirective is the comment that keeps gomagi away from code: at the
 // end of a line it ignores the mutants of that line, and in the doc comment
 // of a function it ignores the whole function. Text may follow it after a
 // space, such as the reason.
-const IgnoreDirective = "//gomagi:ignore"
+const ignoreDirective = "//gomagi:ignore"
 
 func directive(c *ast.Comment) bool {
-	return c.Text == IgnoreDirective || strings.HasPrefix(c.Text, IgnoreDirective+" ")
+	return c.Text == ignoreDirective || strings.HasPrefix(c.Text, ignoreDirective+" ")
 }
 
 // ignored reports, by line and byte offset, which positions of file an
-// IgnoreDirective covers.
+// ignoreDirective covers.
 func ignored(fset *token.FileSet, file *ast.File) func(line, offset int) bool {
 	lines := map[int]bool{}
 	for _, group := range file.Comments {
@@ -233,7 +233,7 @@ func ignored(fset *token.FileSet, file *ast.File) func(line, offset int) bool {
 }
 
 // ignoredFuncs returns the byte ranges of the functions whose doc comment
-// holds an IgnoreDirective.
+// holds an ignoreDirective.
 func ignoredFuncs(fset *token.FileSet, file *ast.File) [][2]int {
 	var spans [][2]int
 	for _, decl := range file.Decls {

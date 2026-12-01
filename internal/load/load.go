@@ -37,8 +37,8 @@ type Package struct {
 	Sites []mutant.Site
 }
 
-// ErrNoPackages is returned when the patterns match no package.
-var ErrNoPackages = errors.New("no packages matched")
+// errNoPackages is returned when the patterns match no package.
+var errNoPackages = errors.New("no packages matched")
 
 // Packages loads the packages that patterns name, resolved from dir, with
 // the given build tags (comma separated, may be empty), and finds their
@@ -84,7 +84,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, i
 		out = append(out, pkg)
 	}
 	if len(out) == 0 {
-		return nil, ErrNoPackages
+		return nil, errNoPackages
 	}
 	return out, nil
 }

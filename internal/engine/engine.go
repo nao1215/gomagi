@@ -228,7 +228,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 			// its failure is reported with the results.
 			failures = append(failures, fmt.Errorf("%s: %w", pkgs[i].ImportPath, err))
 		}
-		if _, mismatch := errors.AsType[*MismatchError](err); err == nil || mismatch {
+		if _, disagree := errors.AsType[*mismatchError](err); err == nil || disagree {
 			results = append(results, res)
 		}
 	}
@@ -1143,9 +1143,9 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 	return results, verifyErr
 }
 
-// Mismatch is a mutant whose outcome in the shared binary differs from its
+// mismatch is a mutant whose outcome in the shared binary differs from its
 // outcome when it is compiled on its own.
-type Mismatch struct {
+type mismatch struct {
 	ID       int
 	File     string
 	Line     int
@@ -1157,18 +1157,18 @@ type Mismatch struct {
 	RebuiltKilledBy []string
 }
 
-// MismatchError reports the mutants that --verify found disagreeing. The
+// mismatchError reports the mutants that --verify found disagreeing. The
 // shared binary is then not trustworthy for that package, which is a bug in
 // gomagi's rewriting.
-type MismatchError struct {
-	Checked    int
-	Mismatches []Mismatch
+type mismatchError struct {
+	checked    int
+	mismatches []mismatch
 }
 
-func (e *MismatchError) Error() string {
+func (e *mismatchError) Error() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d of %d verified mutants disagree with a separate build:", len(e.Mismatches), e.Checked)
-	for _, m := range e.Mismatches {
+	fmt.Fprintf(&b, "%d of %d verified mutants disagree with a separate build:", len(e.mismatches), e.checked)
+	for _, m := range e.mismatches {
 		fmt.Fprintf(&b, "\n  %s:%d %s: shared %s%s, rebuilt %s%s", m.File, m.Line, m.Mutation, m.Shared, by(m.SharedKilledBy), m.Rebuilt, by(m.RebuiltKilledBy))
 	}
 	return b.String()
@@ -1238,7 +1238,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	if err != nil {
 		return err
 	}
-	e := &MismatchError{Checked: len(picks)}
+	e := &mismatchError{checked: len(picks)}
 	for d, k := range differ {
 		i := picks[k]
 		if !disagree(shared[i], again[k], sharedAgain[d], rebuiltAgain[d]) {
@@ -1247,14 +1247,14 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 				shared[i].Status, sharedAgain[d].Status, again[k].Status, rebuiltAgain[d].Status)
 			continue
 		}
-		e.Mismatches = append(e.Mismatches, Mismatch{
+		e.mismatches = append(e.mismatches, mismatch{
 			ID: shared[i].ID, File: shared[i].File, Line: shared[i].Line,
 			Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
 			SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
 		})
 	}
-	r.note("%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.Mismatches))
-	if len(e.Mismatches) > 0 {
+	r.note("%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.mismatches))
+	if len(e.mismatches) > 0 {
 		return e
 	}
 	return nil
