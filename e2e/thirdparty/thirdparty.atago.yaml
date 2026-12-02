@@ -8,7 +8,9 @@
 # the clone is left as it was checked out, and no test process outlives the
 # run. Failures are gomagi's to fix here; nothing is reported upstream.
 #
-# make thirdparty runs them all; the ThirdParty workflow runs one per job.
+# make thirdparty runs them all; the ThirdParty workflow runs one per job, on
+# Linux, macOS and Windows. On Windows the shell steps need a POSIX shell:
+# ATAGO_SHELL points at Git Bash.
 version: "1"
 
 suite:
@@ -29,7 +31,8 @@ scenarios:
           cwd: src
           # gomagi's work directory, where every test binary it runs lives,
           # goes under this scenario's, so the check below sees this run only.
-          env: {TMPDIR: "${workdir}/tmp"}
+          # TMP and TEMP name it on Windows.
+          env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp"}
           timeout: 2400s
       - assert: &done
           exit_code: 0
@@ -47,7 +50,12 @@ scenarios:
       - run: &strays
           shell: true
           # [p] keeps the pattern from matching this shell's own command line.
-          command: "! pgrep -f '${workdir}/tm[p]/gomagi-'"
+          # Windows has no pgrep; there the check matches the path of each
+          # running executable, and a test binary of this run lives under the
+          # work directory.
+          command: >-
+            if command -v pgrep > /dev/null; then ! pgrep -f '${workdir}/tm[p]/gomagi-';
+            else powershell -NoProfile -Command 'if (Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -match "[\\/]tmp[\\/]gomagi-" }) { exit 1 }'; fi
       - assert: &none
           exit_code: 0
 
@@ -167,7 +175,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
           cwd: src
-          env: {TMPDIR: "${workdir}/tmp"}
+          env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp"}
           # About 240 mutants live, and each runs the whole suite, which its
           # time-boxed random tests hold at 10 s; on a hosted runner this
           # takes about 36 minutes.
