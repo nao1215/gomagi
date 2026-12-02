@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -249,5 +252,114 @@ func TestGuardFollowsAPackageDirectoryThatIsALink(t *testing.T) {
 	}
 	if !slices.Equal(got.Removed, []string{"p.1"}) {
 		t.Errorf("removed %v, want p.1", got.Removed)
+	}
+}
+
+// TestSnapshotKeepsCopiesWithinTheLimits: a file of exactly
+// backupFileLimit bytes is copied, and copies stop where they would pass
+// backupTotalLimit; a file without a copy that changes is only reported.
+func TestSnapshotKeepsCopiesWithinTheLimits(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// 65 files of the largest size copied: the first 64 fill the total.
+	const files = backupTotalLimit/backupFileLimit + 1
+	name := func(i int) string { return fmt.Sprintf("f%02d", i) }
+	for i := range files {
+		f, err := os.Create(filepath.Join(dir, name(i))) // #nosec G304 -- a file in this test's temporary directory.
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(f.Truncate(backupFileLimit), f.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g, err := snapshot(dir, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{files - 2, files - 1} {
+		write(t, filepath.Join(dir, name(i)), "changed")
+	}
+	u, err := g.undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := undone{Restored: []string{name(files - 2)}, Kept: []string{name(files - 1)}}
+	if !reflect.DeepEqual(u, want) {
+		t.Errorf("undo = %+v, want %+v", u, want)
+	}
+}
+
+// TestPutRestoresAFileWhereItsDirectoryWasRemoved: the directory of a
+// file to restore is made again, and the file gets its old time back.
+func TestPutRestoresAFileWhereItsDirectoryWasRemoved(t *testing.T) {
+	t.Parallel()
+	saved := filepath.Join(t.TempDir(), "0")
+	write(t, saved, "data")
+	mod := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	g := &guard{root: t.TempDir()}
+	var u undone
+	if err := g.put("sub/a.txt", entry{saved: saved, mod: mod, mode: 0o600}, &u); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(g.root, "sub", "a.txt")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, path); got != "data" || !info.ModTime().Equal(mod) || !slices.Equal(u.Restored, []string{"sub/a.txt"}) {
+		t.Errorf("content %q, time %v, restored %v; want data, %v, [sub/a.txt]", got, info.ModTime(), u.Restored, mod)
+	}
+}
+
+// TestDirAgainMakesEveryDirectoryOnThePath: a file that stands in for a
+// directory is replaced, and every missing directory below it is made.
+func TestDirAgainMakesEveryDirectoryOnThePath(t *testing.T) {
+	t.Parallel()
+	g := &guard{root: t.TempDir()}
+	write(t, filepath.Join(g.root, "a"), "a file where a directory was")
+	if err := g.dirAgain("a/b/c"); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(g.root, "a", "b", "c")); err != nil || !info.IsDir() {
+		t.Errorf("a/b/c: %v, %v; want a directory", info, err)
+	}
+}
+
+func TestChanged(t *testing.T) {
+	t.Parallel()
+	g := &guard{root: t.TempDir()}
+	write(t, filepath.Join(g.root, "a"), "a")
+	info, err := os.Lstat(filepath.Join(g.root, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := entry{size: info.Size(), mod: info.ModTime(), mode: info.Mode()}
+	cases := []struct {
+		name   string
+		change func(e entry) entry
+		want   bool
+	}{
+		{"a file as it was", func(e entry) entry { return e }, false},
+		{"another size", func(e entry) entry { e.size++; return e }, true},
+		{"another time", func(e entry) entry { e.mod = e.mod.Add(time.Second); return e }, true},
+		{"another mode", func(e entry) entry { e.mode ^= 0o100; return e }, true},
+	}
+	for _, c := range cases {
+		if got := g.changed("a", c.change(same), info); got != c.want {
+			t.Errorf("%s: changed = %t, want %t", c.name, got, c.want)
+		}
+	}
+	if err := os.Symlink("a", filepath.Join(g.root, "link")); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	links := []struct {
+		target string
+		want   bool
+	}{{"a", false}, {"b", true}}
+	for _, l := range links {
+		if got := g.changed("link", entry{link: l.target}, info); got != l.want {
+			t.Errorf("a link to a that was a link to %s: changed = %t, want %t", l.target, got, l.want)
+		}
 	}
 }

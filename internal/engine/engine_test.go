@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nao1215/gomagi/internal/coverage"
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
 	"github.com/nao1215/gomagi/internal/mutant"
@@ -24,7 +25,8 @@ import (
 func TestRunOnFixture(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "calc")
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30})
+	var progress record
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30, Observer: &progress})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,9 +35,24 @@ func TestRunOnFixture(t *testing.T) {
 	}
 	counts := map[Status]int{}
 	byPlace := map[string]Mutant{}
-	for _, m := range pkgs[0].Mutants {
+	rebuilt := 0
+	for i, m := range pkgs[0].Mutants {
 		counts[m.Status]++
 		byPlace[place(m)] = m
+		if m.Rebuilt {
+			rebuilt++
+		}
+		if i > 0 && m.ID <= pkgs[0].Mutants[i-1].ID {
+			t.Errorf("mutant %d follows mutant %d; want the mutants by ID", m.ID, pkgs[0].Mutants[i-1].ID)
+		}
+	}
+	if len(progress.starts) != 1 || progress.starts[0].Rebuilt != rebuilt {
+		t.Errorf("started %+v, want one package with %d mutants rebuilt", progress.starts, rebuilt)
+	}
+	// The run count stops the endless loop of 74:4, and the run that
+	// confirms it is counted.
+	if !strings.Contains(progress.String(), "runs stopped as endless loops ran again") {
+		t.Errorf("the progress does not count the runs stopped as endless loops:\n%s", progress.String())
 	}
 	want := map[Status]int{Killed: 22, Lived: 2, NotCovered: 2, TimedOut: 1}
 	for status, n := range want {
@@ -620,8 +637,10 @@ func TestReportUndone(t *testing.T) {
 	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}}
 	r.reportUndone(u, undone{})
 	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
+	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Restored: []string{"in.txt"}})
 	want := "example.com/p: the mutants wrote into the package directory; removed out.txt, restored nothing\n" +
-		"example.com/p: the mutants changed p.go; gomagi left them as they are"
+		"example.com/p: the mutants changed p.go; gomagi left them as they are\n" +
+		"example.com/p: the mutants wrote into the package directory; removed out.txt, restored in.txt"
 	if progress.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", progress.String(), want)
 	}
@@ -670,6 +689,13 @@ func TestRunOnFixtureShapes(t *testing.T) {
 			}
 			if !strings.Contains(progress.String(), c.note) {
 				t.Errorf("the progress lacks %q:\n%s", c.note, progress.String())
+			}
+			// Without the cache nothing is stored, and a count of no runs
+			// is not worth a line.
+			for _, line := range progress.lines {
+				if strings.Contains(line, "cache") || strings.HasPrefix(line, "0 runs") {
+					t.Errorf("unexpected progress line %q", line)
+				}
 			}
 		})
 	}
@@ -756,6 +782,7 @@ func TestSuiteFrom(t *testing.T) {
 	}{
 		{"a slow last batch is replaced by the suite", 100 * ms, [][]int{{0}, {1}, {2}, {3}}, 3},
 		{"cheap batches before the suite run", 125 * ms, [][]int{{0}, {1}, {2}, {3}}, 2},
+		{"a last batch of half the suite is replaced by it", 120 * ms, [][]int{{0}, {1}, {2}, {3}}, 3},
 		{"batches far shorter than the suite all run", 1000 * ms, [][]int{{0}, {1}, {2}, {3}}, 4},
 		{"no batch", 100 * ms, nil, 0},
 	}
@@ -773,10 +800,10 @@ func TestSuiteFrom(t *testing.T) {
 func TestLimitGivesAFreshBinaryMoreTimeToStart(t *testing.T) {
 	t.Parallel()
 	u := &unit{bin: "shared"}
-	if got, want := u.limit("shared", time.Second), 10*time.Second+slack; got != want {
+	if got, want := u.limit("shared", time.Second), 12*time.Second; got != want {
 		t.Errorf("limit(shared) = %s, want %s", got, want)
 	}
-	if got, want := u.limit("single", time.Second), 10*time.Second+freshSlack; got != want {
+	if got, want := u.limit("single", time.Second), 20*time.Second; got != want {
 		t.Errorf("limit(single) = %s, want %s", got, want)
 	}
 }
@@ -874,7 +901,8 @@ echo PASS`)
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
-			r := newRunner(Options{}, "", 1)
+			var progress notes
+			r := newRunner(Options{Observer: &progress}, "", 1)
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
 			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bins[i], Dir: dir, Timeout: 10 * time.Second}, share, job{})
 			if err != nil {
@@ -889,6 +917,10 @@ echo PASS`)
 			}
 			if c.passed && !u.isFlaky(c.test) && c.test != "TestCollide" {
 				t.Errorf("%s failed and then passed but is not flaky (flaky: %v)", c.test, u.flaky)
+			}
+			// A test that was flaky already is not named again.
+			if named := strings.Contains(progress.String(), "failed with a mutant and passed"); named != (c.passed && c.test != "TestFlaky") {
+				t.Errorf("the progress names a new flaky test %t:\n%s", named, progress.String())
 			}
 		})
 	}
@@ -1004,8 +1036,8 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.
 			if !reflect.DeepEqual(u.flaky, c.wantFlaky) {
 				t.Errorf("flaky %v, want %v", u.flaky, c.wantFlaky)
 			}
-			if c.wantFlaky != nil && !strings.Contains(progress.String(), "TestFlaky failed without a mutant and then passed") {
-				t.Errorf("the progress does not name the flaky test:\n%s", progress.String())
+			if flaky := strings.Contains(progress.String(), "failed without a mutant and then passed"); flaky != (c.wantFlaky != nil) {
+				t.Errorf("the progress names a flaky test %t, want %t:\n%s", flaky, c.wantFlaky != nil, progress.String())
 			}
 			if u.collides[0] != c.wantCollide {
 				t.Errorf("colliding %t, want %t", u.collides[0], c.wantCollide)
@@ -1120,20 +1152,35 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
-	dir := t.TempDir()
-	r := newRunner(Options{}, "", 1)
-	run := gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", "if [ -e once ]; then exit 0; fi; : > once; sleep 5"}, Timeout: time.Second}
-	res, err := r.execute(context.Background(), &unit{}, run, share, 0)
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name     string
+		script   string
+		timedOut bool
+		inTime   int64
+	}{
+		// The second run takes longer than the first limit and less than
+		// retryFactor times it.
+		{"a run that ends within the longer limit stands", "if [ -e once ]; then sleep 0.6; exit 0; fi; : > once; exec sleep 5", false, 1},
+		{"a run that hits the longer limit too timed out", "exec sleep 5", true, 0},
 	}
-	if res.TimedOut || !res.Passed {
-		t.Errorf("the second run: timed out %t, passed %t; want a pass", res.TimedOut, res.Passed)
-	}
-	// The second chance is counted, so a run can report how much the
-	// longer limit absorbed.
-	if r.retried.Load() != 1 || r.retriedInTime.Load() != 1 {
-		t.Errorf("counted %d retries, %d in time; want 1 and 1", r.retried.Load(), r.retriedInTime.Load())
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(Options{}, "", 1)
+			run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", c.script}, Timeout: 300 * time.Millisecond}
+			res, err := r.execute(context.Background(), &unit{}, run, share, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.TimedOut != c.timedOut || res.Passed == c.timedOut {
+				t.Errorf("the second run: timed out %t, passed %t; want timed out %t", res.TimedOut, res.Passed, c.timedOut)
+			}
+			// The second chance is counted, so a run can report how much the
+			// longer limit absorbed.
+			if r.retried.Load() != 1 || r.retriedInTime.Load() != c.inTime {
+				t.Errorf("counted %d retries, %d in time; want 1 and %d", r.retried.Load(), r.retriedInTime.Load(), c.inTime)
+			}
+		})
 	}
 }
 
@@ -1181,5 +1228,967 @@ func TestRunAppliesTheMutantUnderASymbolicLink(t *testing.T) {
 		if place(m) == "13:35 ARITHMETIC_BASE" && m.Status != Killed {
 			t.Errorf("%s: %s, want KILLED", place(m), m.Status)
 		}
+	}
+}
+
+// record keeps what an Observer is told: the notes, the starts and the IDs
+// of the mutants that finished, in order.
+type record struct {
+	notes
+	starts []Start
+	ids    []int
+}
+
+func (r *record) Started(s Start)             { r.starts = append(r.starts, s) }
+func (r *record) Finished(_ string, m Mutant) { r.ids = append(r.ids, m.ID) }
+
+func TestStartOrderPutsTheMostMutantsFirst(t *testing.T) {
+	t.Parallel()
+	site := func(n int) []mutant.Site { return []mutant.Site{{Mutants: make([]mutant.Mutant, n)}} }
+	// Packages with as many mutants keep their order.
+	got := startOrder([][]mutant.Site{site(1), site(3), site(2), nil, site(3)})
+	if want := []int{1, 4, 2, 0, 3}; !slices.Equal(got, want) {
+		t.Errorf("startOrder = %v, want %v", got, want)
+	}
+}
+
+func TestCollect(t *testing.T) {
+	t.Parallel()
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	boom := errors.New("boom")
+	pkgs := []load.Package{{ImportPath: "a"}, {ImportPath: "b"}, {ImportPath: "c"}}
+	done := []Package{{ImportPath: "a"}, {ImportPath: "b"}, {ImportPath: "c"}}
+	cases := []struct {
+		name     string
+		ctx      context.Context
+		errs     []error
+		finished []bool
+		results  []string
+		failures []string
+	}{
+		{"an unfinished package is left out", context.Background(), []error{nil, nil, nil}, []bool{true, false, true}, []string{"a", "c"}, nil},
+		{"a failed package is reported and left out", context.Background(), []error{nil, boom, nil}, []bool{true, true, true}, []string{"a", "c"}, []string{"b: boom"}},
+		{"a package whose verified mutants disagree is reported with its result", context.Background(), []error{nil, &mismatchError{checked: 1}, nil}, []bool{true, true, true}, []string{"a", "b", "c"}, []string{"b: 0 of 1 verified mutants disagree with a separate build:"}},
+		{"a package the end of ctx stopped is left out without a failure", canceled, []error{nil, context.Canceled, nil}, []bool{true, true, true}, []string{"a", "c"}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			results, failures := collect(c.ctx, pkgs, done, c.errs, c.finished)
+			var got, gotFailures []string
+			for _, p := range results {
+				got = append(got, p.ImportPath)
+			}
+			for _, err := range failures {
+				gotFailures = append(gotFailures, err.Error())
+			}
+			if !slices.Equal(got, c.results) || !slices.Equal(gotFailures, c.failures) {
+				t.Errorf("collect = %v, %q; want %v, %q", got, gotFailures, c.results, c.failures)
+			}
+		})
+	}
+}
+
+func TestShardDropsASiteWithNoMutantInTheShard(t *testing.T) {
+	t.Parallel()
+	m := func(id int) mutant.Mutant { return mutant.Mutant{ID: id} }
+	sites := []mutant.Site{
+		{Line: 1, Mutants: []mutant.Mutant{m(1), m(2)}},
+		{Line: 2, Mutants: []mutant.Mutant{m(3)}},
+		{Line: 3, Mutants: []mutant.Mutant{m(4)}},
+	}
+	// The second of two shards takes every second mutant: 2 and 4.
+	r := newRunner(Options{Shard: Shard{Index: 2, Count: 2}}, "", 1)
+	var got []string
+	for _, s := range r.shard(sites) {
+		for _, m := range s.Mutants {
+			got = append(got, fmt.Sprintf("line %d mutant %d", s.Line, m.ID))
+		}
+		if len(s.Mutants) == 0 {
+			got = append(got, fmt.Sprintf("line %d without mutants", s.Line))
+		}
+	}
+	if want := []string{"line 1 mutant 2", "line 3 mutant 4"}; !slices.Equal(got, want) {
+		t.Errorf("shard = %q, want %q", got, want)
+	}
+}
+
+func TestMarkFallbackMovesTheSitesOnEachNamedLine(t *testing.T) {
+	t.Parallel()
+	// Line 2 of each file starts at byte 10 and holds a site at bytes 18-19.
+	src := []byte("package p\nvar a = 1\nvar b = 2\n")
+	u := &unit{
+		lines:    lineStarts(map[string][]byte{"/m/p.go": src, "/m/q.go": src}),
+		original: map[string]string{},
+		sites: []mutant.Site{
+			{File: "/m/p.go", Start: 18, End: 19},
+			{File: "/m/q.go", Start: 18, End: 19},
+			{File: "/m/p.go", Start: 28, End: 29},
+			{File: "/m/p.go", Start: 18, End: 19, Fallback: true},
+		},
+	}
+	n := markFallback(u, []gotool.CompileError{{File: "/m/p.go", Line: 2}, {File: "/m/q.go", Line: 2}})
+	var fallback []bool
+	for _, s := range u.sites {
+		fallback = append(fallback, s.Fallback)
+	}
+	if want := []bool{true, true, false, true}; n != 2 || !slices.Equal(fallback, want) {
+		t.Errorf("moved %d sites, fallback %v; want 2 moved, fallback %v", n, fallback, want)
+	}
+}
+
+func TestLineAt(t *testing.T) {
+	t.Parallel()
+	starts := lineStarts(map[string][]byte{"p.go": []byte("ab\ncd\n")})["p.go"]
+	if want := []int{0, 3, 6}; !slices.Equal(starts, want) {
+		t.Fatalf("lineStarts = %v, want %v", starts, want)
+	}
+	cases := []struct{ offset, line int }{{0, 1}, {2, 1}, {3, 2}, {5, 2}, {6, 3}}
+	for _, c := range cases {
+		if got := lineAt(starts, c.offset); got != c.line {
+			t.Errorf("lineAt(%d) = %d, want %d", c.offset, got, c.line)
+		}
+	}
+}
+
+func TestFailedByTests(t *testing.T) {
+	t.Parallel()
+	failed := []string{"TestA"}
+	cases := []struct {
+		name string
+		res  gotool.Result
+		want bool
+	}{
+		{"a test failed", gotool.Result{ExitCode: 1, Failed: failed}, true},
+		{"the run passed", gotool.Result{Passed: true, Failed: failed}, false},
+		{"the clock stopped the run", gotool.Result{TimedOut: true, Failed: failed}, false},
+		{"the memory limit stopped the run", gotool.Result{OutOfMemory: true, Failed: failed}, false},
+		{"the run failed without naming a test", gotool.Result{ExitCode: 2}, false},
+		{"the run count stopped an endless loop", gotool.Result{ExitCode: schemata.ExitEndless, Failed: failed}, false},
+		{"the binary stopped itself for its memory", gotool.Result{ExitCode: schemata.ExitMemory, Failed: failed}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := failedByTests(c.res); got != c.want {
+				t.Errorf("failedByTests(%+v) = %t, want %t", c.res, got, c.want)
+			}
+		})
+	}
+}
+
+func TestStopped(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		res  gotool.Result
+		want bool
+	}{
+		{"a run that failed", gotool.Result{ExitCode: 1}, false},
+		{"a run that passed", gotool.Result{Passed: true}, false},
+		{"the clock", gotool.Result{TimedOut: true}, true},
+		{"the memory limit", gotool.Result{OutOfMemory: true}, true},
+		{"the run count", gotool.Result{ExitCode: schemata.ExitEndless}, true},
+		{"the binary's own memory guard", gotool.Result{ExitCode: schemata.ExitMemory}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := stopped(c.res); got != c.want {
+				t.Errorf("stopped(%+v) = %t, want %t", c.res, got, c.want)
+			}
+		})
+	}
+}
+
+func TestOnlyUnsure(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		covering []int
+		apart    []int
+		failed   []string
+		site     int
+		want     bool
+	}{
+		{"a test that reaches the site is sure", []int{0, 1}, nil, []string{"TestA"}, 0, false},
+		{"the first test, which does not reach the site, is unsure", []int{1}, nil, []string{"TestA"}, 0, true},
+		{"the first test set apart is unsure", []int{0, 1}, []int{0}, []string{"TestA"}, 0, true},
+		{"a flaky test is unsure", []int{0, 1, 2}, nil, []string{"TestC"}, 0, true},
+		{"a sure test among unsure ones makes the failure sure", []int{0, 1, 2}, nil, []string{"TestB", "TestC"}, 0, false},
+		{"a test the package does not list is sure", nil, nil, []string{"TestX"}, 0, false},
+		{"without a site every test reaches it", nil, nil, []string{"TestA"}, -1, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: []string{"TestA", "TestB", "TestC"}, covering: [][]int{c.covering}, apart: c.apart, flaky: []string{"TestC"}}
+			if got := u.onlyUnsure(gotool.Result{ExitCode: 1, Failed: c.failed}, c.site); got != c.want {
+				t.Errorf("onlyUnsure(%v) = %t, want %t", c.failed, got, c.want)
+			}
+		})
+	}
+	u := &unit{tests: []string{"TestA"}, covering: [][]int{nil}}
+	if u.onlyUnsure(gotool.Result{TimedOut: true, Failed: []string{"TestA"}}, 0) {
+		t.Error("a run the clock stopped counted as failed by unsure tests")
+	}
+}
+
+func TestPickSpreadsTheVerifiedMutants(t *testing.T) {
+	t.Parallel()
+	// Ten jobs on ten sites; the site of job 4 compiles one mutant at a
+	// time, so it is never picked.
+	sites := make([]mutant.Site, 10)
+	sites[4].Fallback = true
+	jobs := make([]job, 10)
+	for i := range jobs {
+		jobs[i].site = i
+	}
+	cases := []struct {
+		verify int
+		want   []int
+	}{
+		{0, nil},
+		{3, []int{0, 3, 7}},
+		{9, []int{0, 1, 2, 3, 5, 6, 7, 8, 9}},
+		{12, []int{0, 1, 2, 3, 5, 6, 7, 8, 9}},
+	}
+	for _, c := range cases {
+		r := newRunner(Options{Verify: c.verify}, "", 1)
+		if got := r.pick(&unit{sites: sites}, jobs); !slices.Equal(got, c.want) {
+			t.Errorf("pick with --verify %d = %v, want %v", c.verify, got, c.want)
+		}
+	}
+}
+
+func TestApartFor(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		opts  Options
+		apart []int
+		want  []int
+	}{
+		{"no test is set apart", Options{}, nil, nil},
+		{"every colliding test runs for the whole suite", Options{}, []int{1, 2}, []int{1, 2}},
+		{"--covering-only keeps those that cover the site", Options{SkipSuite: true}, []int{1, 2}, []int{1}},
+		{"--matrix sets nothing apart", Options{Matrix: true}, []int{1, 2}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{apart: c.apart, covering: [][]int{{0, 1}}}
+			if got := newRunner(c.opts, "", 1).apartFor(u, job{site: 0}); !slices.Equal(got, c.want) {
+				t.Errorf("apartFor = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestNamesAddsTheTimesOfTheTests(t *testing.T) {
+	t.Parallel()
+	u := &unit{tests: []string{"TestA", "TestB", "TestC"}, duration: []time.Duration{time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond}}
+	names, took := u.names([]int{2, 0})
+	if want := []string{"TestC", "TestA"}; !slices.Equal(names, want) || took != 5*time.Millisecond {
+		t.Errorf("names = %v, %v; want %v, 5ms", names, took, want)
+	}
+}
+
+func TestHitLimit(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ runs, want int64 }{{0, 1_000_000}, {10_000, 1_000_000}, {20_000, 2_000_000}}
+	for _, c := range cases {
+		if got := hitLimit(c.runs); got != c.want {
+			t.Errorf("hitLimit(%d) = %d, want %d", c.runs, got, c.want)
+		}
+	}
+}
+
+func TestRaiseHitLimit(t *testing.T) {
+	t.Parallel()
+	limit := schemata.EnvHitLimit + "="
+	cases := []struct {
+		name string
+		env  []string
+		want []string
+	}{
+		{"the run count is multiplied", []string{"A=1", limit + "5"}, []string{"A=1", limit + "50"}},
+		{"a count that is not a number stays", []string{limit + "many"}, []string{limit + "many"}},
+		{"a negative count stays", []string{limit + "-5"}, []string{limit + "-5"}},
+		{"no count", []string{"A=1"}, []string{"A=1"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := raiseHitLimit(c.env, 10); !slices.Equal(got, c.want) {
+				t.Errorf("raiseHitLimit(%q) = %q, want %q", c.env, got, c.want)
+			}
+		})
+	}
+}
+
+func TestParallelReturnsTheErrorOfTheLastItem(t *testing.T) {
+	t.Parallel()
+	boom := errors.New("boom")
+	err := parallel(context.Background(), 2, 3, func(_, i int) error {
+		if i == 2 {
+			return boom
+		}
+		return nil
+	})
+	if !errors.Is(err, boom) {
+		t.Errorf("parallel = %v, want %v", err, boom)
+	}
+}
+
+func TestScheduleWithoutJobsEnds(t *testing.T) {
+	t.Parallel()
+	s := &schedule{r: newRunner(Options{Workers: 2}, "", 1), u: &unit{}}
+	if err := s.run(context.Background()); err != nil {
+		t.Errorf("run = %v, want nil", err)
+	}
+}
+
+func TestSiteRunsCountsTheLoopBody(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(string(filepath.Separator)+"m", "p")
+	lines, err := coverage.Parse([]byte("mode: count\nexample.com/p/p.go:3.10,3.20 1 5\nexample.com/p/p.go:3.21,5.2 1 40\n"), "example.com/p", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "p.go")
+	cases := []struct {
+		name string
+		site mutant.Site
+		want int64
+	}{
+		{"a statement runs as its block", mutant.Site{File: file, Line: 3, Column: 12}, 5},
+		// The condition of a for loop runs once per entry and once per
+		// iteration of the body.
+		{"a loop condition runs with its body", mutant.Site{File: file, Line: 3, Column: 12, Body: [4]int{3, 21, 5, 2}}, 45},
+	}
+	for _, c := range cases {
+		if got := siteRuns(lines, &c.site); got != c.want {
+			t.Errorf("%s: siteRuns = %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
+func TestRunnersAllowShareRunsPerWorker(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ workers, want int }{{0, 1}, {1, 1}, {2, 2 * share}, {4, 4 * share}}
+	for _, c := range cases {
+		if got := newRunner(Options{Workers: c.workers}, "", 1).runners(); got != c.want {
+			t.Errorf("runners with %d workers = %d, want %d", c.workers, got, c.want)
+		}
+	}
+}
+
+// scriptUnit returns a unit of the package example.com/p in dir whose
+// shared and coverage binary is bin, with the named tests, each of which
+// took a millisecond without a mutant, a whole suite of a second, and one
+// site per covering list.
+func scriptUnit(bin string, tests []string, covering ...[]int) *unit {
+	u := &unit{
+		pkg: &load.Package{ImportPath: "example.com/p", Dir: filepath.Dir(bin)}, bin: bin, coverBin: bin,
+		tests: tests, duration: make([]time.Duration, len(tests)), cpu: make([]time.Duration, len(tests)),
+		collides: make([]bool, len(tests)), excluded: make([]bool, len(tests)),
+		sites: make([]mutant.Site, len(covering)), covering: covering, reach: make([]bool, len(covering)), runs: make([]int64, len(covering)),
+		full: time.Second,
+	}
+	for i := range u.duration {
+		u.duration[i] = time.Millisecond
+	}
+	return u
+}
+
+// failing is the shell code with which a test script reports that test
+// failed and exits.
+func failing(test string) string {
+	return `echo "--- FAIL: ` + test + ` (0.00s)"; echo FAIL; exit 1`
+}
+
+// mutantScript returns a test binary that logs each run, as the active
+// mutant and the arguments, to the file runs beside it and then runs the
+// shell case clauses of rules on that line; a run no clause ends passes.
+func mutantScript(t *testing.T, rules string) string {
+	t.Helper()
+	return writeScript(t, `line="${GOMAGI_ACTIVE:-0} $*"; echo "$line" >> "$(dirname "$0")/runs"
+case "$line" in
+`+rules+`
+esac
+echo PASS`)
+}
+
+// runLines returns the runs a script of mutantScript logged.
+func runLines(t *testing.T, bin string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(bin), "runs")) // #nosec G304 -- the file is in this test's temporary directory.
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// TestCoveringDecidesWithAsFewRunsAsItCan: a kill by several covering tests
+// in one process stands when they pass together without the mutant, which
+// takes one run; only when they fail together do they run one at a time.
+func TestCoveringDecidesWithAsFewRunsAsItCan(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	// The mutant is 1; runs without it see 0. TestA fails with the mutant;
+	// TestB fails beside TestA, without the mutant or whatever runs.
+	killsA := `"1 "*TestA*) ` + failing("TestA") + ";;"
+	together := `*TestA*TestB*|*TestB*TestA*) ` + failing("TestB") + ";;"
+	togetherAlone := `"0 "*TestA*TestB*|"0 "*TestB*TestA*) ` + failing("TestB") + ";;"
+	cases := []struct {
+		name     string
+		rules    string
+		g        []int
+		decided  bool
+		status   Status
+		killedBy []string
+		runs     int
+	}{
+		{"a kill by tests that pass together stands", killsA, []int{0, 1}, true, Killed, []string{"TestA"}, 3},
+		{"tests that fail together run one at a time until one kills", togetherAlone + "\n" + killsA, []int{0, 1}, true, Killed, []string{"TestA"}, 5},
+		{"a test that does not kill alone is passed over", togetherAlone + "\n" + killsA, []int{1, 0}, true, Killed, []string{"TestA"}, 6},
+		{"a kill only tests that fail together made decides nothing", together, []int{0, 1}, false, Lived, nil, 6},
+		{"a single test that kills decides at once", killsA, []int{0}, true, Killed, []string{"TestA"}, 2},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = mutantScript(t, c.rules)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"})
+			res := Mutant{ID: 1, Status: Lived}
+			decided, err := newRunner(Options{}, "", 1).covering(context.Background(), u, &res, c.g, u.bin, []string{schemata.EnvActive + "=1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := runLines(t, u.bin)
+			if decided != c.decided || res.Status != c.status || !slices.Equal(res.KilledBy, c.killedBy) || len(runs) != c.runs {
+				t.Errorf("decided %t, %s by %v after %d runs %q; want decided %t, %s by %v after %d runs",
+					decided, res.Status, res.KilledBy, len(runs), runs, c.decided, c.status, c.killedBy, c.runs)
+			}
+		})
+	}
+}
+
+// TestCoveringWithMatrixNamesEveryTestThatKills: with --matrix, tests that
+// fail together without the mutant run one at a time, and every one that
+// kills is named.
+func TestCoveringWithMatrixNamesEveryTestThatKills(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	u := scriptUnit(mutantScript(t, `"1 "*TestA*TestB*) echo "--- FAIL: TestA (0.00s)"; `+failing("TestB")+`;;
+"0 "*TestA*TestB*) `+failing("TestB")+`;;
+"1 "*TestA*) `+failing("TestA")+`;;
+"1 "*TestB*) `+failing("TestB")+";;"), []string{"TestA", "TestB"})
+	res := Mutant{ID: 1, Status: Lived}
+	decided, err := newRunner(Options{Matrix: true}, "", 1).covering(context.Background(), u, &res, []int{0, 1}, u.bin, []string{schemata.EnvActive + "=1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := runLines(t, u.bin); !decided || res.Status != Killed || !slices.Equal(res.KilledBy, []string{"TestA", "TestB"}) || len(runs) != 7 {
+		t.Errorf("decided %t, %s by %v after runs %q; want decided, KILLED by [TestA TestB] after 7 runs", decided, res.Status, res.KilledBy, runs)
+	}
+}
+
+// TestCheckLeavesSlowCoveringTestsToTheSuite: when the covering tests still
+// to run take as long as half the suite, the suite runs them instead.
+func TestCheckLeavesSlowCoveringTestsToTheSuite(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name   string
+		full   time.Duration
+		runs   int
+		jumped bool
+	}{
+		{"a slow last test is left to the suite", 150 * time.Millisecond, 2, true},
+		{"tests far shorter than the suite all run", 10 * time.Second, 3, false},
+	}
+	bins := make([]string, len(cases))
+	for i := range cases {
+		bins[i] = mutantScript(t, "")
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(bins[i], []string{"TestA", "TestB", "TestC"}, []int{0, 1, 2})
+			u.duration[2], u.full = 100*time.Millisecond, c.full
+			res, open, jumped, err := newRunner(Options{}, "", 1).check(context.Background(), u, job{site: 0, m: mutant.Mutant{ID: 1}}, Mutant{ID: 1, Status: Lived}, u.bin, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if runs := runLines(t, u.bin); res.Status != Lived || !open || jumped != c.jumped || len(runs) != c.runs {
+				t.Errorf("%s, open %t, jumped %t after runs %q; want LIVED, open, jumped %t after %d runs", res.Status, open, jumped, runs, c.jumped, c.runs)
+			}
+		})
+	}
+}
+
+// TestEvaluateRunsTheSuiteOnlyForAMutantTheCoveringTestsLetLive: a kill by
+// a covering test ends the mutant; one they let live meets the suite, and
+// is SuiteOnly when the suite kills it though no test that left covering
+// tests to it did so.
+func TestEvaluateRunsTheSuiteOnlyForAMutantTheCoveringTestsLetLive(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	// The whole suite runs with -test.failfast and no -test.run.
+	const suite = `"1 -test.count=1 -test.failfast"`
+	cases := []struct {
+		name      string
+		rules     string
+		status    Status
+		killedBy  []string
+		suiteOnly bool
+		runs      int
+	}{
+		{"a covering test that kills ends the mutant", `"1 "*TestA*) ` + failing("TestA") + ";;", Killed, []string{"TestA"}, false, 2},
+		{"a mutant the suite lets live lives", "", Lived, nil, false, 2},
+		// TestB does not cover the site, so its kill repeats twice.
+		{"a kill only the suite makes is the suite's", suite + `|"1 "*TestB*) ` + failing("TestB") + ";;", Killed, []string{"TestB"}, true, 4},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = mutantScript(t, c.rules)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"}, []int{0})
+			j := job{site: 0, m: mutant.Mutant{ID: 1}}
+			res, err := newRunner(Options{}, "", 1).evaluate(context.Background(), u, j, Mutant{ID: 1, Status: Lived}, u.bin, []string{schemata.EnvActive + "=1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			runs := runLines(t, u.bin)
+			if res.Status != c.status || !slices.Equal(res.KilledBy, c.killedBy) || res.SuiteOnly != c.suiteOnly || len(runs) != c.runs {
+				t.Errorf("%s by %v, suite only %t after runs %q; want %s by %v, suite only %t after %d runs",
+					res.Status, res.KilledBy, res.SuiteOnly, runs, c.status, c.killedBy, c.suiteOnly, c.runs)
+			}
+		})
+	}
+}
+
+// TestConfirmTellsWhetherAKillIsTheSuites: a kill by the suite is the
+// suite's own unless check left covering tests to it and one of those
+// killed.
+func TestConfirmTellsWhetherAKillIsTheSuites(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name      string
+		killer    string
+		jumped    bool
+		suiteOnly bool
+	}{
+		{"a kill by a covering test the suite ran on its own", "TestA", false, true},
+		{"a kill by a covering test left to the suite", "TestA", true, false},
+		{"a kill by a test that does not cover the site", "TestB", true, true},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = mutantScript(t, `"1 "*) `+failing(c.killer)+";;")
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"}, []int{0})
+			j := job{site: 0, m: mutant.Mutant{ID: 1}}
+			res, err := newRunner(Options{}, "", 1).confirm(context.Background(), u, j, Mutant{ID: 1, Status: Lived}, u.bin, []string{schemata.EnvActive + "=1"}, c.jumped)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != Killed || res.SuiteOnly != c.suiteOnly {
+				t.Errorf("%s, suite only %t; want KILLED, suite only %t", res.Status, res.SuiteOnly, c.suiteOnly)
+			}
+		})
+	}
+}
+
+// TestMutateReportsEachMutantOnce: the observer hears of a mutant from the
+// cache before the others run, of a mutant its covering tests decided as
+// soon as they did, and of one that settle runs again after that, but not
+// of a mutant that needs no run.
+func TestMutateReportsEachMutantOnce(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	// Mutant 1 fails TestA; mutant 2 fails TestB, which is set apart and
+	// runs only in the whole suite of settle.
+	bin := mutantScript(t, `"1 "*) `+failing("TestA")+`;;
+"2 "*-test.skip*) ;;
+"2 "*TestB*|"2 -test.count=1 -test.failfast") `+failing("TestB")+";;")
+	u := scriptUnit(bin, []string{"TestA", "TestB"}, []int{0}, []int{0}, []int{0}, nil, nil)
+	for i, m := range []mutant.Mutant{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5, NotViable: true}} {
+		u.sites[i].Mutants = []mutant.Mutant{m}
+	}
+	u.apart = []int{1}
+	u.reuse = map[int]Mutant{3: {ID: 3, Status: Killed}}
+	var progress record
+	got, err := newRunner(Options{Observer: &progress}, "", 1).mutate(context.Background(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var statuses []Status
+	for _, m := range got {
+		statuses = append(statuses, m.Status)
+	}
+	if want := []Status{Killed, Killed, Killed, NotCovered, NotViable}; !slices.Equal(statuses, want) {
+		t.Errorf("statuses %v, want %v", statuses, want)
+	}
+	if want := []int{3, 1, 2}; !slices.Equal(progress.ids, want) {
+		t.Errorf("the observer heard of mutants %v, want %v", progress.ids, want)
+	}
+}
+
+// TestDoReportsAMutantTheCoveringTestsDecide: with --covering-only the
+// covering tests decide every mutant, and the observer hears of it at once.
+func TestDoReportsAMutantTheCoveringTestsDecide(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	u := scriptUnit(mutantScript(t, ""), []string{"TestA"}, []int{0})
+	u.sites[0].Mutants = []mutant.Mutant{{ID: 1}}
+	var progress record
+	s := &schedule{r: newRunner(Options{SkipSuite: true, Observer: &progress}, "", 1), u: u, jobs: []job{{site: 0, m: mutant.Mutant{ID: 1}}}, out: make([]Mutant, 1), jumped: make([]bool, 1), reported: make([]bool, 1)}
+	if err := s.run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if s.out[0].Status != Lived || !s.reported[0] || !slices.Equal(progress.ids, []int{1}) {
+		t.Errorf("%s, reported %t, observer heard of %v; want LIVED, reported, [1]", s.out[0].Status, s.reported[0], progress.ids)
+	}
+}
+
+// TestSettleRunsTheTestsSetApart: a mutant the other tests let live meets
+// the colliding tests in the whole suite, and a kill by a test that does
+// not cover its site is the suite's.
+func TestSettleRunsTheTestsSetApart(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name      string
+		killer    string
+		suiteOnly bool
+	}{
+		{"a kill by the covering test", "TestA", false},
+		{"a kill by a test that does not cover the site", "TestB", true},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = mutantScript(t, `"1 "*) `+failing(c.killer)+";;")
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"}, []int{0})
+			u.apart = []int{1}
+			res := Mutant{ID: 1, Status: Lived}
+			if err := newRunner(Options{}, "", 1).settle(context.Background(), u, job{site: 0, m: mutant.Mutant{ID: 1}}, &res); err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != Killed || res.SuiteOnly != c.suiteOnly {
+				t.Errorf("%s, suite only %t; want KILLED, suite only %t", res.Status, res.SuiteOnly, c.suiteOnly)
+			}
+		})
+	}
+}
+
+// TestCollideFindsTestsThatFailBesideACopyOfTheSuite runs two copies of a
+// script suite side by side.
+func TestCollideFindsTestsThatFailBesideACopyOfTheSuite(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name     string
+		script   string
+		collides []bool
+		note     string
+	}{
+		{"a suite that passes beside its copy", "echo PASS", []bool{false, false}, ""},
+		{"a named test collides", failing("TestB"), []bool{false, true}, "example.com/p: TestB failed beside a copy of the suite and passed alone; the runs that include it run one at a time"},
+		// The first copy takes the directory and fails without naming a
+		// test; the second passes.
+		{
+			"a copy that fails without a name makes every test collide", `mkdir "$(dirname "$0")/taken" 2>/dev/null && exit 1; exit 0`,
+			[]bool{true, true},
+			"example.com/p: the suite failed beside a copy of itself and passed alone; its mutants run one at a time",
+		},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = writeScript(t, c.script)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var progress notes
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"})
+			if err := newRunner(Options{Workers: 2, Observer: &progress}, "", 1).collide(context.Background(), u); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(u.collides, c.collides) || progress.String() != c.note {
+				t.Errorf("collides %v, notes %q; want %v, %q", u.collides, progress.String(), c.collides, c.note)
+			}
+		})
+	}
+}
+
+func TestCheckApartKeepsTheTestsApartWhileTheSuitePassesWithoutThem(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name   string
+		script string
+		apart  []int
+		note   string
+	}{
+		{"the suite passes without them", "echo PASS", []int{1}, ""},
+		{"the suite fails without them", failing("TestA"), nil, "example.com/p: the suite fails without TestB; it runs whole, one run at a time"},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = writeScript(t, c.script)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var progress notes
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"})
+			u.apart = []int{1}
+			if err := newRunner(Options{Observer: &progress}, "", 1).checkApart(context.Background(), u); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(u.apart, c.apart) || progress.String() != c.note {
+				t.Errorf("apart %v, notes %q; want %v, %q", u.apart, progress.String(), c.apart, c.note)
+			}
+		})
+	}
+}
+
+// coverScript returns a coverage binary that writes a profile in which line
+// 3 of p.go ran seven times and then ends as outcome says: PASS, SKIP or
+// FAIL for TestA.
+func coverScript(t *testing.T, outcome string) string {
+	t.Helper()
+	return writeScript(t, `while [ $# -gt 0 ]; do [ "$1" = -test.coverprofile ] && profile=$2; shift; done
+printf 'mode: count\nexample.com/p/p.go:3.1,3.20 1 7\n' > "$profile"
+echo "--- `+outcome+`: TestA (0.00s)"; [ `+outcome+` != FAIL ]`)
+}
+
+// TestCoverRecordsWhatATestReaches: a test that passes beside other
+// processes covers what it reached; one that skipped or failed there is
+// left for a run alone, where a skip still counts and a failure excludes
+// the test.
+func TestCoverRecordsWhatATestReaches(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name     string
+		outcome  string
+		alone    bool
+		clean    bool
+		covering []int
+		runs     int64
+		skipped  bool
+		excluded bool
+	}{
+		{"a test that passes beside others", "PASS", false, true, []int{0, 1}, 14, false, false},
+		{"a test that skips beside others is left for later", "SKIP", false, false, nil, 0, false, false},
+		{"a test that skips alone still covers", "SKIP", true, false, []int{0, 1}, 14, true, false},
+		{"a test that fails alone is excluded", "FAIL", true, false, nil, 0, false, true},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = coverScript(t, c.outcome)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(bins[i], []string{"TestA", "TestB"}, nil)
+			u.work = t.TempDir()
+			u.sites[0] = mutant.Site{File: filepath.Join(u.pkg.Dir, "p.go"), Line: 3, Column: 5}
+			r := newRunner(Options{}, "", 1)
+			var mu sync.Mutex
+			for test := range u.tests {
+				clean, err := r.cover(context.Background(), u, test, t.TempDir(), &mu, c.alone)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if clean != c.clean {
+					t.Errorf("%s: clean %t, want %t", u.tests[test], clean, c.clean)
+				}
+			}
+			if !slices.Equal(u.covering[0], c.covering) || u.runs[0] != c.runs || u.skippedAlone != c.skipped || u.excluded[0] != c.excluded {
+				t.Errorf("covering %v, runs %d, skipped alone %t, excluded %t; want %v, %d, %t, %t",
+					u.covering[0], u.runs[0], u.skippedAlone, u.excluded[0], c.covering, c.runs, c.skipped, c.excluded)
+			}
+		})
+	}
+}
+
+// TestCoverAloneFindsTheTestsThatPassAlone: tests that failed or skipped
+// beside other processes and pass alone collide with them.
+func TestCoverAloneFindsTheTestsThatPassAlone(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	u := scriptUnit(coverScript(t, "PASS"), []string{"TestA", "TestB"}, nil)
+	u.work = t.TempDir()
+	var progress notes
+	if err := newRunner(Options{Observer: &progress}, "", 1).coverAlone(context.Background(), u, []int{1, 0}, t.TempDir(), &sync.Mutex{}); err != nil {
+		t.Fatal(err)
+	}
+	const want = "example.com/p: TestA, TestB failed or skipped beside other test processes and passed alone; the runs that include them run one at a time"
+	if !slices.Equal(u.collides, []bool{true, true}) || progress.String() != want {
+		t.Errorf("collides %v, notes %q; want both, %q", u.collides, progress.String(), want)
+	}
+}
+
+// TestReachBySuiteMarksWhatOnlyTheSuiteReaches: when a test failed or
+// skipped alone, the whole suite runs once with coverage, and the sites no
+// test reached alone that it reaches run their mutants against the suite.
+func TestReachBySuiteMarksWhatOnlyTheSuiteReaches(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name      string
+		outcome   string
+		opts      Options
+		excluded  bool
+		skipped   bool
+		reach     []bool
+		runs      []int64
+		suiteRuns int
+	}{
+		{"no test failed or skipped alone", "PASS", Options{}, false, false, []bool{false, false, false}, []int64{0, 0, 0}, 0},
+		{"a test failed alone", "PASS", Options{}, true, false, []bool{false, true, false}, []int64{0, 7, 0}, 1},
+		{"a test skipped alone", "PASS", Options{}, false, true, []bool{false, true, false}, []int64{0, 7, 0}, 1},
+		{"--covering-only runs no suite", "PASS", Options{SkipSuite: true}, true, false, []bool{false, false, false}, []int64{0, 0, 0}, 0},
+		{"a suite that fails reaches every site no test reached", "FAIL", Options{}, true, false, []bool{false, true, true}, []int64{0, 0, 0}, 1},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = coverScript(t, c.outcome)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			// Site 0 is covered by TestA, site 1 lies on line 3, which the
+			// suite runs, and site 2 on line 9, which it does not.
+			u := scriptUnit(bins[i], []string{"TestA"}, []int{0}, nil, nil)
+			u.work = t.TempDir()
+			file := filepath.Join(u.pkg.Dir, "p.go")
+			u.sites[0] = mutant.Site{File: file, Line: 3, Column: 2}
+			u.sites[1] = mutant.Site{File: file, Line: 3, Column: 5}
+			u.sites[2] = mutant.Site{File: file, Line: 9, Column: 2}
+			u.excluded[0], u.skippedAlone = c.excluded, c.skipped
+			if err := newRunner(c.opts, "", 1).reachBySuite(context.Background(), u, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(u.reach, c.reach) || !slices.Equal(u.runs, c.runs) || int(u.starts.Load()) != c.suiteRuns {
+				t.Errorf("reach %v, runs %v after %d runs; want %v, %v after %d", u.reach, u.runs, u.starts.Load(), c.reach, c.runs, c.suiteRuns)
+			}
+		})
+	}
+}
+
+// TestExecuteTakesAWholeWorkerWhenThePartsAreUnknown: a run of no parts, as
+// one whose processor time is unknown, takes a whole worker.
+func TestExecuteTakesAWholeWorkerWhenThePartsAreUnknown(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name  string
+		parts int
+		ends  bool
+	}{
+		{"a run of one part fits beside the part taken", 1, true},
+		{"a run of no parts waits for the whole worker", 0, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{pool: newPool(1)}
+			if err := u.pool.acquire(context.Background(), 0, 1); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			_, err := u.execute(ctx, gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", "exit 0"}, Timeout: 10 * time.Second}, c.parts, 0)
+			if ends := err == nil; ends != c.ends {
+				t.Errorf("execute = %v; want it to end %t", err, c.ends)
+			}
+		})
+	}
+}
+
+// TestExecuteKeepsTrackOfLostTestLogs: with the cache on, a run that ended
+// without its test log makes its mutant run again from the cache, or keeps
+// the result out of the cache when no mutant ran; a run gomagi or the guard
+// stopped never wrote its log, and says nothing about the inputs.
+func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name   string
+		script string
+		mutant int
+		again  []int
+		lost   bool
+	}{
+		{"a mutant whose run crashed runs again", "exit 2", 5, []int{5}, false},
+		{"a run without a mutant that crashed loses the inputs", "exit 2", 0, nil, true},
+		{"a mutant the run count stopped needs no log", "exit 97", 5, nil, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			u := &unit{logInputs: true, work: t.TempDir(), pkg: &load.Package{ModuleDir: dir}}
+			if _, err := u.execute(context.Background(), gotool.Run{Bin: "/bin/sh", Dir: dir, Args: []string{"-c", c.script}, Timeout: 10 * time.Second}, share, c.mutant); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(u.again, c.again) || u.inputsLost != c.lost {
+				t.Errorf("again %v, lost %t; want %v, %t", u.again, u.inputsLost, c.again, c.lost)
+			}
+		})
 	}
 }
