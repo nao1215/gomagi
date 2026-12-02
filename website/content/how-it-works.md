@@ -33,7 +33,7 @@ sequenceDiagram
     G->>G: undo what the mutants wrote into the package directory
 ```
 
-1. gomagi replaces each operator it can mutate with a call to a small helper, keeping every line number and evaluating every operand once and in order. The rewritten files reach the compiler through `-overlay`, so nothing in your module changes. With no mutant selected the helpers do what the operator did, and the compiler inlines them all. A test that builds the package with `go build` gets the same overlay through `GOFLAGS`.
+1. gomagi replaces each operator it can mutate with a call to a small helper, keeping every line number and evaluating every operand once and in order. The rewritten files reach the compiler through `-overlay`, so nothing in your module changes. With no mutant selected the helpers do what the operator did, and the compiler inlines them all. Each function keeps its body as written beside the switched copy, which runs only when one of that function's mutants is active, so the rest of the package runs at its usual speed; a `//line` directive keeps the copy's positions those of the original. A test that builds the package with `go build` gets the same overlay through `GOFLAGS`.
 2. Each top-level test runs alone with coverage, child processes of its own binary included. The lines it reaches decide which mutants it can kill, and its duration orders the tests.
 3. Each mutant runs only the tests that reach its line, fastest first, and stops at the first failure.
 4. A mutant those tests let live runs the whole suite in its usual order before it counts as lived, since a later test can read what a covering test left behind. `--covering-only` skips this step.

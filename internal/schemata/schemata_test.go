@@ -27,7 +27,7 @@ func rewrite(t *testing.T, src string) string {
 		t.Fatal(err)
 	}
 	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
-	out := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)
+	out := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)
 	return string(out["/p/p.go"])
 }
 
@@ -169,7 +169,7 @@ func TestRewriteLeavesASiteWhoseMutantsDoNotCompile(t *testing.T) {
 	// load marks the mutant of the negated minimum as not viable: +9223372036854775808
 	// overflows int64, and so would the switched call.
 	sites[0].Mutants[0].NotViable = true
-	got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"])
+	got := string(inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"])
 	want := "package p\n\nvar low int64 = -9223372036854775808\n\nfunc f(a, b int) int { return _gomagiAdd(2, a , b) }\n"
 	if got != want {
 		t.Errorf("Rewrite:\n%s\nwant:\n%s", got, want)
@@ -286,7 +286,7 @@ func TestRewriteKeepsHelperSlotsForPartOfASite(t *testing.T) {
 				}
 				sites[i].Mutants = kept
 			}
-			got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(c.src)}, sites)["/p/p.go"])
+			got := string(inPlace(map[string][]byte{"/p/p.go": []byte(c.src)}, sites)["/p/p.go"])
 			if got != c.want {
 				t.Fatalf("Rewrite:\n got %q\nwant %q", got, c.want)
 			}
@@ -297,8 +297,9 @@ func TestRewriteKeepsHelperSlotsForPartOfASite(t *testing.T) {
 	}
 }
 
-// FuzzRewrite: whatever source type-checks, its rewritten form parses,
-// keeps every line where it was and type-checks beside the runtime.
+// FuzzRewrite: whatever source type-checks, its rewritten form keeps every
+// line where it was and type-checks beside the runtime, and so does the form
+// with switched copies of the function bodies.
 func FuzzRewrite(f *testing.F) {
 	seeds := []string{
 		"package p\n\nfunc f(a, b int) bool { return a < b }\n",
@@ -326,17 +327,104 @@ func FuzzRewrite(f *testing.F) {
 			return
 		}
 		sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
-		got, ok := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
+		got, ok := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
 		if !ok {
 			return
 		}
 		if strings.Count(string(got), "\n") != strings.Count(src, "\n") {
 			t.Fatalf("rewriting changed the number of lines:\n%s", got)
 		}
+		// The engine compiles a site that does not type-check on its own
+		// instead; only a site the finder did not mark is a bug.
 		if err := checkWithRuntime(t, string(got)); err != nil {
-			// The engine compiles such a site on its own instead; only a
-			// site the finder did not mark is a bug.
 			t.Fatalf("the rewritten source does not type-check: %v\n%s", err, got)
 		}
+		split := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
+		if err := checkWithRuntime(t, string(split)); err != nil {
+			t.Fatalf("the source with switched copies does not type-check: %v\n%s", err, split)
+		}
 	})
+}
+
+// TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne: a function with
+// switched sites keeps its body as written, which runs unless one of the
+// function's mutants is active, and gains the switched copy, whose lines a
+// //line directive maps back to the original ones. With the helpers in
+// every function, zeebo/xxh3's suite ran four times as long as without
+// gomagi, with no mutant active.
+func TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "a one-line function",
+			src:  "package p\n\nfunc f(a, b int) bool { return a < b }\n",
+			want: "package p\n\nfunc f(a, b int) bool {if !_gomagiIn(1, 2) { return a < b } else {\n//line /p/p.go:3:24\n return _gomagiLss(1, 2, a , b) }}\n",
+		},
+		{
+			name: "labels of the copy are renamed, since a function has one label namespace",
+			src:  "package p\n\nfunc f(n int) int {\nL:\n\tfor n > 0 {\n\t\tn--\n\t\tcontinue L\n\t}\n\treturn n\n}\n",
+			want: "package p\n\nfunc f(n int) int {if !_gomagiIn(1, 3) {\nL:\n\tfor n > 0 {\n\t\tn--\n\t\tcontinue L\n\t}\n\treturn n\n} else {\n//line /p/p.go:3:20\n\nL_gomagi:\n\tfor _gomagiGtr(1, 2, n , 0) {\n\t\t_gomagiDec(3, &(n))\n\t\tcontinue L_gomagi\n\t}\n\treturn n\n}}\n",
+		},
+		{
+			name: "a function with a compiler directive keeps the helpers in place",
+			src:  "package p\n\n//go:noinline\nfunc f(a, b int) int { return a + b }\n",
+			want: "package p\n\n//go:noinline\nfunc f(a, b int) int { return _gomagiAdd(1, a , b) }\n",
+		},
+		{
+			// Inside a block, := would declare a new err instead of assigning
+			// the result, which the deferred function then would not see, as
+			// in nao1215/imaging's Open.
+			name: "a body whose := redeclares a result keeps the helpers in place",
+			src:  "package p\n\nfunc f(a int) (n int, err error) {\n\tx, err := a+1, error(nil)\n\treturn x, err\n}\n",
+			want: "package p\n\nfunc f(a int) (n int, err error) {\n\tx, err := _gomagiAdd(1, a,1), error(nil)\n\treturn x, err\n}\n",
+		},
+		{
+			name: "a package variable keeps the helpers in place",
+			src:  "package p\n\nvar x = len(\"ab\") + 1\n",
+			want: "package p\n\nvar x = _gomagiAdd[int](1, len(\"ab\") , 1)\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "/p/p.go", c.src, parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+			pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(c.src)}, mutant.Find(fset, []*ast.File{file}, info, pkg))["/p/p.go"])
+			if got != c.want {
+				t.Fatalf("Rewrite:\n got %q\nwant %q", got, c.want)
+			}
+			if err := checkWithRuntime(t, got); err != nil {
+				t.Errorf("rewritten source does not type-check: %v\n%s", err, got)
+			}
+		})
+	}
+}
+
+// inPlace returns the rewritten content of every file that has a
+// switchable site, each site's helper in place of its operator: the
+// switched copy of a body, without the original beside it.
+func inPlace(sources map[string][]byte, sites []mutant.Site) map[string][]byte {
+	byFile := map[string][]edit{}
+	for i := range sites {
+		if s := &sites[i]; switched(s) {
+			byFile[s.File] = append(byFile[s.File], edits(s)...)
+		}
+	}
+	out := make(map[string][]byte, len(byFile))
+	for file, es := range byFile {
+		out[file] = apply(sources[file], es)
+	}
+	return out
 }

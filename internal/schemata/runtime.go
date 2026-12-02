@@ -130,6 +130,12 @@ func _gomagiOn(id int) bool {
 	return true
 }
 
+// _gomagiIn reports whether the active mutant is one of lo to hi, the
+// mutants of one function, whose switched copy then runs.
+func _gomagiIn(lo, hi int) bool {
+	return _gomagiActive >= lo && _gomagiActive <= hi
+}
+
 // _gomagiPick returns 1 when mutant a is active, 2 when b is, and 0
 // otherwise, counting the run as _gomagiOn does. It lets a helper with two
 // mutants check both within the inlining budget.

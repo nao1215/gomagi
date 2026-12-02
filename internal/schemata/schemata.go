@@ -8,10 +8,13 @@ package schemata
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
 	"go/token"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/nao1215/gomagi/internal/mutant"
 )
@@ -20,20 +23,170 @@ import (
 // site, keyed by its path. Sites marked Fallback are left as they are, and
 // so are sites whose every mutant is NotViable: their switched call would
 // not compile either.
+//
+// A function declaration with switched sites keeps its body as written and
+// gains a switched copy of it after a check of the active mutant, so the
+// body runs at the speed of the original unless one of the function's own
+// mutants is active. Both copies run in the same frame, which keeps
+// recover, runtime.Caller and the names of the original's function
+// literals as they were. A //line directive maps the copy's lines to the
+// original ones, so a stack trace or a compiler error points where it
+// would without gomagi. A function with a compiler directive, such as
+// //go:noinline, keeps its helpers in place.
 func Rewrite(sources map[string][]byte, sites []mutant.Site) map[string][]byte {
-	byFile := map[string][]edit{}
+	byFile := map[string][]*mutant.Site{}
 	for i := range sites {
-		s := &sites[i]
-		if s.Fallback || !slices.ContainsFunc(s.Mutants, func(m mutant.Mutant) bool { return !m.NotViable }) {
-			continue
+		if s := &sites[i]; switched(s) {
+			byFile[s.File] = append(byFile[s.File], s)
 		}
-		byFile[s.File] = append(byFile[s.File], edits(s)...)
 	}
 	out := make(map[string][]byte, len(byFile))
-	for file, es := range byFile {
-		out[file] = apply(sources[file], es)
+	for file, ss := range byFile {
+		out[file] = rewriteFile(file, sources[file], ss)
 	}
 	return out
+}
+
+// switched reports whether s is rewritten into a helper call.
+func switched(s *mutant.Site) bool {
+	return !s.Fallback && slices.ContainsFunc(s.Mutants, func(m mutant.Mutant) bool { return !m.NotViable })
+}
+
+// rewriteFile rewrites src, the file at path, for sites.
+func rewriteFile(path string, src []byte, sites []*mutant.Site) []byte {
+	bodies := cloneable(src)
+	inside := map[int][]*mutant.Site{}
+	var es []edit
+	for _, s := range sites {
+		if _, ok := bodies[s.Func[0]]; ok && s.Func[1] > 0 {
+			inside[s.Func[0]] = append(inside[s.Func[0]], s)
+			continue
+		}
+		es = append(es, edits(s)...)
+	}
+	for start, ss := range inside {
+		es = append(es, bodies[start].split(path, src, ss))
+	}
+	return apply(src, es)
+}
+
+// body is the block of a function declaration whose body can be copied:
+// the offsets of its braces and of the labels in it.
+type body struct {
+	lbrace, rbrace int
+	labels         []label
+}
+
+// label is the name of a label and the offset of one of its uses.
+type label struct {
+	offset int
+	name   string
+}
+
+// cloneable returns the bodies of the function declarations of src that
+// carry no compiler directive, by the offset of their func keyword.
+func cloneable(src []byte) map[int]body {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	out := map[int]body{}
+	for _, d := range file.Decls {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || directive(fn.Doc) || redeclares(fn) {
+			continue
+		}
+		b := body{lbrace: fset.Position(fn.Body.Lbrace).Offset, rbrace: fset.Position(fn.Body.Rbrace).Offset}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			var id *ast.Ident
+			switch n := n.(type) {
+			case *ast.LabeledStmt:
+				id = n.Label
+			case *ast.BranchStmt:
+				id = n.Label
+			}
+			if id != nil {
+				b.labels = append(b.labels, label{offset: fset.Position(id.Pos()).Offset, name: id.Name})
+			}
+			return true
+		})
+		out[fset.Position(fn.Pos()).Offset] = b
+	}
+	return out
+}
+
+// redeclares reports whether a := at the top level of fn's body names one
+// of its parameters, results or receiver. There it assigns the parameter;
+// inside the block that holds each copy of the body it would declare a new
+// variable, which a deferred function or a bare return would then not see.
+func redeclares(fn *ast.FuncDecl) bool {
+	names := map[string]bool{}
+	for _, l := range []*ast.FieldList{fn.Recv, fn.Type.Params, fn.Type.Results} {
+		if l == nil {
+			continue
+		}
+		for _, f := range l.List {
+			for _, n := range f.Names {
+				names[n.Name] = true
+			}
+		}
+	}
+	for _, st := range fn.Body.List {
+		for l, ok := st.(*ast.LabeledStmt); ok; l, ok = st.(*ast.LabeledStmt) {
+			st = l.Stmt
+		}
+		a, ok := st.(*ast.AssignStmt)
+		if !ok || a.Tok != token.DEFINE {
+			continue
+		}
+		for _, e := range a.Lhs {
+			if id, ok := e.(*ast.Ident); ok && names[id.Name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// directive reports whether doc holds a //go: compiler directive.
+func directive(doc *ast.CommentGroup) bool {
+	return doc != nil && slices.ContainsFunc(doc.List, func(c *ast.Comment) bool { return strings.HasPrefix(c.Text, "//go:") })
+}
+
+// split returns the edit that turns b's body, inside src at path, into the
+// original body, run unless a mutant of sites is active, and the switched
+// copy, run when one is.
+func (b body) split(path string, src []byte, sites []*mutant.Site) edit {
+	start := b.lbrace + 1
+	original := src[start:b.rbrace]
+	var es []edit
+	lo, hi := 0, 0
+	for _, s := range sites {
+		for _, e := range edits(s) {
+			e.offset -= start
+			es = append(es, e)
+		}
+		for _, m := range s.Mutants {
+			if lo == 0 || m.ID < lo {
+				lo = m.ID
+			}
+			hi = max(hi, m.ID)
+		}
+	}
+	for _, l := range b.labels {
+		// A function has one namespace of labels, which both copies share.
+		es = append(es, edit{offset: l.offset - start, class: replace, cut: len(l.name), text: l.name + "_gomagi"})
+	}
+	line := bytes.Count(src[:b.lbrace], []byte("\n")) + 1
+	column := b.lbrace - bytes.LastIndexByte(src[:b.lbrace], '\n') + 1
+	var t strings.Builder
+	t.WriteString("if !_gomagiIn(" + strconv.Itoa(lo) + ", " + strconv.Itoa(hi) + ") {")
+	t.Write(original)
+	t.WriteString("} else {\n//line " + path + ":" + strconv.Itoa(line) + ":" + strconv.Itoa(column) + "\n")
+	t.Write(apply(original, es))
+	t.WriteString("}")
+	return edit{offset: start, class: replace, cut: len(original), text: t.String()}
 }
 
 type class int
