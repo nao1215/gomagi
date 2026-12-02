@@ -1083,6 +1083,33 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // th
 	}
 }
 
+func TestBaselineStopsAtATimeLimitWithoutRunningAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "p.test")
+	// The script stands for a test binary whose -test.timeout fired; it
+	// records the flags it was given and counts its runs.
+	writeExecutable(t, bin, "#!/bin/sh\necho \"$@\" >> runs\n"+
+		"printf 'panic: test timed out after 9m0s\\n\\trunning tests:\\n\\t\\tTestHang (9m0s)\\n'\nexit 2\n")
+	r := newRunner(Options{}, "", 1)
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin, tests: []string{"TestHang"}, collides: []bool{false}}
+	_, err := r.baseline(context.Background(), u, &sync.Mutex{})
+	want := "the tests do not finish before any mutation: TestHang ran past the 9m0s limit"
+	if fmt.Sprint(err) != want {
+		t.Errorf("error %v, want %q", err, want)
+	}
+	runs, err := os.ReadFile(filepath.Join(dir, "runs")) // #nosec G304 -- a file the script in a temporary directory wrote.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(strings.TrimSpace(string(runs)), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "-test.timeout=9m0s") {
+		t.Errorf("the suite ran %d times with %q, want once with -test.timeout=9m0s", len(lines), runs)
+	}
+}
+
 func TestCoverRunTellsAFlakyTestFromOneThatNeedsOthers(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

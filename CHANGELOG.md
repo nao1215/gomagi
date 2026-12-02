@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file. The format is b
 - `--min-coverage P` exits 3 when the share of mutants some test reaches is below P percent. With `--min-score`, a run below both thresholds reports both.
 - `--exclude-mutators LIST` leaves out the kinds of mutant a comma-separated list names, each as the report names it in lower case with dashes, such as `invert-bitwise`. It may repeat.
 
+### Fixed
+
+- A suite that does not finish without a mutant stops its package at once, with an error that names the tests still running after 9 minutes. Before, gomagi waited 10 minutes and then ran the suite again with every other package held, so on blnkfinance/blnk one hanging test held the whole run for more than 20 minutes and the error named no test.
+
 ## [0.1.8] - 2026-12-02
 
 ### Changed

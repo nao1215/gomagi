@@ -138,7 +138,7 @@ func goCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, "go", args...) // #nosec G204 -- the arguments are gomagi's own flags and the package the user named.
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PWD="+dir)
-	// Cancelling kills the compilers and tools the go command started too,
+	// Canceling kills the compilers and tools the go command started too,
 	// and a descendant that keeps the output open is not waited for long.
 	newGroup(cmd)
 	cmd.WaitDelay = time.Second
@@ -234,6 +234,9 @@ type Selection struct {
 	Verbose bool
 	// CoverProfile, when set, writes a coverage profile there.
 	CoverProfile string
+	// Timeout, when set, makes the binary panic once it runs that long and
+	// name the tests still running, which Result.Hung lists.
+	Timeout time.Duration
 }
 
 // Args returns the test binary flags of s.
@@ -253,6 +256,9 @@ func (s Selection) Args() []string {
 	}
 	if s.CoverProfile != "" {
 		args = append(args, "-test.coverprofile", s.CoverProfile)
+	}
+	if s.Timeout > 0 {
+		args = append(args, "-test.timeout="+s.Timeout.String())
 	}
 	return args
 }
@@ -328,6 +334,9 @@ type Result struct {
 	// Skipped lists the top-level tests that skipped themselves or one of
 	// their subtests; the binary reports skips only under -test.v.
 	Skipped []string
+	// Hung lists the top-level tests still running when the binary's own
+	// time limit, Selection.Timeout, fired.
+	Hung []string
 	// Output is what the process printed, up to its first megabyte.
 	Output []byte
 }
@@ -386,7 +395,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
-	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
+	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Hung: hung(out.Bytes()), Output: out.Bytes()}
 	return settle(res, r.Bin, cmd, err, exceeded, ctx.Err() != nil, killErr)
 }
 
@@ -530,6 +539,32 @@ func reported(out []byte, prefix string) []string {
 		top, _, _ := strings.Cut(name, "/")
 		if !seen[top] {
 			seen[top] = true
+			names = append(names, top)
+		}
+	}
+	return names
+}
+
+// hung lists, once each, the top-level tests that the panic of a test
+// binary past its -test.timeout names as running.
+func hung(out []byte) []string {
+	_, rest, ok := strings.Cut(string(out), "panic: test timed out after ")
+	if !ok {
+		return nil
+	}
+	_, rest, ok = strings.Cut(rest, "running tests:\n")
+	if !ok {
+		return nil
+	}
+	var names []string
+	for line := range strings.SplitSeq(rest, "\n") {
+		entry, ok := strings.CutPrefix(line, "\t\t")
+		if !ok {
+			break
+		}
+		name, _, _ := strings.Cut(entry, " ")
+		top, _, _ := strings.Cut(name, "/")
+		if !slices.Contains(names, top) {
 			names = append(names, top)
 		}
 	}

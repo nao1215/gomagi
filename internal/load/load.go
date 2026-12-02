@@ -49,7 +49,7 @@ type Filter struct {
 
 // Packages loads the packages that patterns name, resolved from dir, with
 // the given build tags (comma separated, may be empty), and finds their
-// mutants: those keep accepts. Cancelling ctx stops the go command it runs.
+// mutants: those keep accepts. Canceling ctx stops the go command it runs.
 func Packages(ctx context.Context, dir string, patterns []string, tags string, keep Filter) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
