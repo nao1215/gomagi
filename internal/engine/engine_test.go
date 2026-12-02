@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/token"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -987,13 +989,49 @@ echo "--- FAIL: `+c.failer+` (0.00s)"; echo FAIL; exit 1`)
 func writeScript(t *testing.T, body string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "p.test")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
-		t.Fatal(err)
-	}
+	writeExecutable(t, bin, "#!/bin/sh\n"+body+"\n")
 	return bin
 }
 
-func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see below.
+// writeExecutable writes an executable file while no process starts. A
+// process another test starts meanwhile would inherit the file still open
+// for writing until it runs its own program, and running the file then
+// fails with "text file busy".
+func writeExecutable(t *testing.T, path, content string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil { // #nosec G306 -- the file must be executable.
+		t.Fatal(err)
+	}
+}
+
+// TestWriteExecutableLeavesNoFileBusy: scripts written while other
+// goroutines start processes run. Written without the fork lock, about one
+// in five failed with "text file busy" here.
+func TestWriteExecutableLeavesNoFileBusy(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for g := range 16 {
+		wg.Go(func() {
+			for i := range 50 {
+				path := filepath.Join(dir, strconv.Itoa(g)+"-"+strconv.Itoa(i))
+				writeExecutable(t, path, "#!/bin/sh\nexit 0\n")
+				if err := exec.CommandContext(t.Context(), path).Run(); err != nil { // #nosec G204 -- a script this test wrote.
+					t.Error(err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // the scripts are written before t.Parallel, as each case counts its own runs.
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
@@ -1009,17 +1047,12 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // t.
 		{"a test that fails alone and then passes is flaky", "1 2", "", []string{"TestFlaky"}, false},
 		{"a suite that fails every time stops the package", "1 2 3", "the tests fail before any mutation (failing: TestFlaky)", nil, false},
 	}
-	// The scripts are written before the test runs in parallel: a process
-	// another test starts meanwhile would inherit a script still open for
-	// writing, and running it would fail with "text file busy".
 	bins := make([]string, len(cases))
 	for i, c := range cases {
 		bins[i] = filepath.Join(t.TempDir(), "p.test")
 		script := "#!/bin/sh\nn=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count\n" +
 			"for f in " + c.fails + "; do if [ \"$f\" = \"$n\" ]; then echo '--- FAIL: TestFlaky (0.00s)'; echo FAIL; exit 1; fi; done\necho PASS\n"
-		if err := os.WriteFile(bins[i], []byte(script), 0o700); err != nil { // #nosec G306 -- the script must be executable.
-			t.Fatal(err)
-		}
+		writeExecutable(t, bins[i], script)
 	}
 	t.Parallel()
 	for i, c := range cases {
