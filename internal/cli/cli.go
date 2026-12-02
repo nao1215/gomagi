@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/nao1215/gomagi/internal/diff"
 	"github.com/nao1215/gomagi/internal/engine"
+	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -62,6 +64,10 @@ tests whose coverage reaches it.
                             whole suite; faster, but misses kills by tests whose coverage is not
                             recorded, such as tests that run a built binary
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
+  --exclude REGEXP          leave out the files whose path relative to this directory, with slashes,
+                            the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
+  --exclude-mutators LIST   leave out the kinds of mutant LIST names, comma separated, each as the
+                            report names it in lower case with dashes, such as invert-bitwise; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
@@ -72,13 +78,15 @@ tests whose coverage reaches it.
                             not changed since a run with --cache, kept in the user cache directory
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent;
                             a run with no killed or lived mutant passes unless some are not covered
+  --min-coverage P          exit 3 when the share of mutants some test reaches, killed, lived or timed
+                            out, is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
   --version                 print the version
   --help                    print this help
 
 Flags may come before, between or after the packages; -- ends the flags.
-Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --min-score.
+Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --min-score or --min-coverage.
 `
 
 // Run executes the command line args and returns the exit code.
@@ -103,6 +111,7 @@ type runFlags struct {
 	tags         string
 	output       string
 	minScore     float64
+	minCoverage  float64
 	memory       uint64
 	verify       int
 	coveringOnly bool
@@ -110,6 +119,8 @@ type runFlags struct {
 	matrix       bool
 	shard        string
 	cache        bool
+	exclude      []*regexp.Regexp
+	mutators     []mutant.Kind
 	patterns     []string
 }
 
@@ -131,6 +142,7 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.StringVar(&f.tags, "tags", "", "")
 	fs.StringVar(&f.output, "output", "", "")
 	fs.Float64Var(&f.minScore, "min-score", 0, "")
+	fs.Float64Var(&f.minCoverage, "min-coverage", 0, "")
 	fs.BoolVar(&f.coveringOnly, "covering-only", false, "")
 	fs.StringVar(&f.diff, "diff", "", "")
 	fs.BoolVar(&f.matrix, "matrix", false, "")
@@ -138,11 +150,35 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.Uint64Var(&f.memory, "memory-limit", 4096, "")
 	fs.StringVar(&f.shard, "shard", "", "")
 	fs.BoolVar(&f.cache, "cache", false, "")
+	// The flag package hides why a value is invalid, which for a regular
+	// expression the user needs to know.
+	var invalid error
+	fs.Func("exclude", "", func(expr string) error {
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			invalid = usageError("--exclude has an invalid value: " + err.Error() + seeHelp)
+			return err
+		}
+		f.exclude = append(f.exclude, re)
+		return nil
+	})
+	fs.Func("exclude-mutators", "", func(list string) error {
+		kinds, err := kindsNamed(list)
+		if err != nil {
+			invalid = err
+			return err
+		}
+		f.mutators = append(f.mutators, kinds...)
+		return nil
+	})
 	if err := singleDash(fs, args); err != nil {
 		return nil, err
 	}
 	for {
 		if err := fs.Parse(args); err != nil {
+			if invalid != nil {
+				return nil, invalid
+			}
 			return nil, flagError(err)
 		}
 		rest := fs.Args()
@@ -242,11 +278,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return f.judge(stderr, report.Count(pkgs))
 }
 
-// judge applies --min-score. A run in which no mutant was killed or lived
-// has no score to judge: it fails when no test covers its mutants, such as
-// --diff on new code without tests, and passes otherwise, such as --diff on
-// a change that touches no Go code.
+// judge applies --min-score and --min-coverage, reporting every
+// threshold the run falls below.
 func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
+	code := f.judgeScore(stderr, t)
+	if f.minCoverage > 0 && t.Killed+t.Lived+t.TimedOut+t.NotCovered > 0 {
+		if coverage := t.Coverage(); coverage < f.minCoverage {
+			code = diagnose(stderr, ExitThreshold, fmt.Sprintf("mutant coverage %.2f%% is below --min-coverage %.2f%%", coverage, f.minCoverage))
+		}
+	}
+	return code
+}
+
+// judgeScore applies --min-score. A run in which no mutant was killed or
+// lived has no score to judge: it fails when no test covers its mutants,
+// such as --diff on new code without tests, and passes otherwise, such as
+// --diff on a change that touches no Go code.
+func (f *runFlags) judgeScore(stderr io.Writer, t report.Totals) int {
 	if f.minScore <= 0 {
 		return ExitOK
 	}
@@ -262,13 +310,19 @@ func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 	return ExitOK
 }
 
-// check validates the flags whose values have a range: --min-score, a
-// percentage, --memory-limit, which must fit in bytes, and --shard, a K/N
+// check validates the flags whose values have a range: --min-score and
+// --min-coverage, percentages, --memory-limit, which must fit in bytes, and --shard, a K/N
 // pair, which it returns.
 func (f *runFlags) check() (engine.Shard, error) {
 	// NaN compares false with every score, which would turn the gate off.
-	if math.IsNaN(f.minScore) || f.minScore < 0 || f.minScore > 100 {
-		return engine.Shard{}, fmt.Errorf("--min-score must be a percentage from 0 to 100, not %v", f.minScore)
+	for _, p := range []struct {
+		flag  string
+		value float64
+	}{{"--min-score", f.minScore}, {"--min-coverage", f.minCoverage}} {
+		// NaN compares false with every percentage, which would turn the gate off.
+		if math.IsNaN(p.value) || p.value < 0 || p.value > 100 {
+			return engine.Shard{}, fmt.Errorf("%s must be a percentage from 0 to 100, not %v", p.flag, p.value)
+		}
 	}
 	if f.memory > maxMemoryMiB {
 		return engine.Shard{}, fmt.Errorf("--memory-limit must be at most %d MiB", uint64(maxMemoryMiB))
@@ -304,6 +358,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), Observer: observer,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, Matrix: f.matrix,
+		Disable: f.mutators,
 	}
 	if f.diff != "" {
 		changed, err := diff.Since(ctx, dir, f.diff)
@@ -311,6 +366,9 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 			return engine.Options{}, err
 		}
 		opts.Include = changed.Contains
+	}
+	if len(f.exclude) > 0 {
+		opts.Include = f.leaveOut(dir, opts.Include)
 	}
 	if f.cache {
 		base, err := os.UserCacheDir()
@@ -320,6 +378,50 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		opts.CacheDir = filepath.Join(base, "gomagi")
 	}
 	return opts, nil
+}
+
+// leaveOut returns include without the files that an --exclude expression
+// matches. An expression is matched against the path of the file relative
+// to dir, the directory gomagi runs in, with slashes. A nil include accepts every line.
+func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool) func(file string, line int) bool {
+	return func(file string, line int) bool {
+		rel, err := filepath.Rel(dir, file)
+		if err != nil {
+			rel = file
+		}
+		rel = filepath.ToSlash(rel)
+		for _, re := range f.exclude {
+			if re.MatchString(rel) {
+				return false
+			}
+		}
+		return include == nil || include(file, line)
+	}
+}
+
+// kindName is the name --exclude-mutators takes for kind: the kind in lower case with
+// dashes, such as invert-bitwise for INVERT_BITWISE.
+func kindName(kind mutant.Kind) string {
+	return strings.ReplaceAll(strings.ToLower(string(kind)), "_", "-")
+}
+
+// kindsNamed returns the kinds a comma-separated list of --exclude-mutators names.
+func kindsNamed(list string) ([]mutant.Kind, error) {
+	byName := map[string]mutant.Kind{}
+	names := make([]string, 0, len(mutant.Kinds))
+	for _, k := range mutant.Kinds {
+		byName[kindName(k.Kind)] = k.Kind
+		names = append(names, kindName(k.Kind))
+	}
+	var kinds []mutant.Kind
+	for name := range strings.SplitSeq(list, ",") {
+		kind, ok := byName[strings.TrimSpace(name)]
+		if !ok {
+			return nil, usageError("--exclude-mutators has an unknown kind " + name + "; the kinds are " + strings.Join(names, ", ") + seeHelp)
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds, nil
 }
 
 // report writes the summary to stdout and, with --output, the JSON report.

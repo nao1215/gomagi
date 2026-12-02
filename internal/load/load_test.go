@@ -18,7 +18,7 @@ func TestPackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestPackagesKeepsTheSitesIncludeAccepts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", func(_ string, line int) bool { return line == 13 })
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", Filter{Lines: func(_ string, line int) bool { return line == 13 }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +57,47 @@ func TestPackagesKeepsTheSitesIncludeAccepts(t *testing.T) {
 		if s.Line != 13 {
 			t.Errorf("a site on line %d is kept", s.Line)
 		}
+	}
+}
+
+// TestPackagesKeepsTheKindsTheFilterAccepts: a site loses the mutants of
+// the kinds left out, and a site left with none goes.
+func TestPackagesKeepsTheKindsTheFilterAccepts(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "ops"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := Packages(context.Background(), dir, []string{"."}, "", Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := Filter{Kinds: func(k mutant.Kind) bool { return k != mutant.RemoveSelfAssignments && k != mutant.InvertBitwise }}
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func(sites []mutant.Site) map[mutant.Kind]int {
+		n := map[mutant.Kind]int{}
+		for _, s := range sites {
+			if len(s.Mutants) == 0 {
+				t.Errorf("a site at %d:%d has no mutant left", s.Line, s.Column)
+			}
+			for _, m := range s.Mutants {
+				n[m.Kind]++
+			}
+		}
+		return n
+	}
+	before, after := count(all[0].Sites), count(pkgs[0].Sites)
+	if before[mutant.RemoveSelfAssignments] == 0 || before[mutant.InvertBitwise] == 0 || before[mutant.InvertAssignments] == 0 {
+		t.Fatalf("the fixture lacks a kind: %v", before)
+	}
+	want := maps.Clone(before)
+	delete(want, mutant.RemoveSelfAssignments)
+	delete(want, mutant.InvertBitwise)
+	if !maps.Equal(after, want) {
+		t.Errorf("kinds = %v, want %v", after, want)
 	}
 }
 
@@ -73,10 +114,10 @@ func TestPackagesErrors(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(empty, "docs"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Packages(context.Background(), empty, []string{"./..."}, "", nil); !errors.Is(err, errNoPackages) {
+	if _, err := Packages(context.Background(), empty, []string{"./..."}, "", Filter{}); !errors.Is(err, errNoPackages) {
 		t.Errorf("a module without Go files: err = %v, want errNoPackages", err)
 	}
-	if _, err := Packages(context.Background(), dir, []string{"./missing"}, "", nil); err == nil {
+	if _, err := Packages(context.Background(), dir, []string{"./missing"}, "", Filter{}); err == nil {
 		t.Error("a missing directory: err = nil, want an error")
 	}
 }
@@ -91,7 +132,7 @@ func TestPackagesStopsWhenCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Packages(ctx, dir, []string{"."}, "", nil); !errors.Is(err, context.Canceled) {
+	if _, err := Packages(ctx, dir, []string{"."}, "", Filter{}); !errors.Is(err, context.Canceled) {
 		t.Errorf("Packages after cancel = %v, want context.Canceled", err)
 	}
 }
@@ -128,7 +169,7 @@ func TestPackagesLoadsTheFilesOfTheBuildTags(t *testing.T) {
 		{tags: "extra", files: []string{"extra.go", "plain.go"}},
 	}
 	for _, c := range cases {
-		pkgs, err := Packages(context.Background(), dir, []string{"."}, c.tags, nil)
+		pkgs, err := Packages(context.Background(), dir, []string{"."}, c.tags, Filter{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -152,7 +193,7 @@ func TestPackagesSkipsAPackageWithOnlyTests(t *testing.T) {
 		"a/a_test.go": "package a\n",
 		"b/b.go":      "package b\n\n// F adds one.\nfunc F(x int) int { return x + 1 }\n",
 	})
-	pkgs, err := Packages(context.Background(), dir, []string{"./..."}, "", nil)
+	pkgs, err := Packages(context.Background(), dir, []string{"./..."}, "", Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +209,7 @@ func TestPackagesOutsideAModule(t *testing.T) {
 	dir := writeModule(t, map[string]string{
 		"gp.go": "package gp\n\nconst name = \"onions\"\n\n// F adds one.\nfunc F(x int) int { return x + 1 }\n\n// Buffer has a constant capacity that turns negative with 5 - len(name).\nfunc Buffer() []byte { return make([]byte, 0, 5+len(name)) }\n",
 	})
-	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}

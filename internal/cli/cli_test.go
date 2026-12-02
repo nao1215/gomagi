@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nao1215/gomagi/internal/engine"
+	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -46,6 +47,7 @@ func TestRunCommands(t *testing.T) {
 		{"--shard without a count", []string{"run", "--shard", "2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"2\"\n"},
 		{"--min-score that is not a number", []string{"run", "--min-score", "NaN"}, ExitUsage, "", "gomagi: --min-score must be a percentage from 0 to 100, not NaN\n"},
 		{"--min-score above 100", []string{"run", "--min-score", "101"}, ExitUsage, "", "gomagi: --min-score must be a percentage from 0 to 100, not 101\n"},
+		{"--min-coverage below 0", []string{"run", "--min-coverage", "-1"}, ExitUsage, "", "gomagi: --min-coverage must be a percentage from 0 to 100, not -1\n"},
 		{"--memory-limit past what bytes can hold", []string{"run", "--memory-limit", "17592186044416"}, ExitUsage, "", "gomagi: --memory-limit must be at most 17592186044415 MiB\n"},
 		{"--shard counted from 0", []string{"run", "--shard=0/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"0/4\"\n"},
 		{"a flag after a package", []string{"run", ".", "--shard=9/2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"9/2\"\n"},
@@ -187,6 +189,35 @@ func TestRunDefaultsToEveryPackage(t *testing.T) {
 	}
 }
 
+func TestJudgeMutantCoverage(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		minScore float64
+		minCover float64
+		totals   report.Totals
+		code     int
+		stderr   string
+	}{
+		{"no threshold", 0, 0, report.Totals{NotCovered: 5}, ExitOK, ""},
+		{"at the threshold", 0, 75, report.Totals{Killed: 2, Lived: 1, NotCovered: 1}, ExitOK, ""},
+		{"timed out mutants are covered", 0, 75, report.Totals{Killed: 1, TimedOut: 2, NotCovered: 1}, ExitOK, ""},
+		{"below the threshold", 0, 76, report.Totals{Killed: 2, Lived: 1, NotCovered: 1}, ExitThreshold, "mutant coverage 75.00% is below --min-coverage 76.00%"},
+		{"no mutant at all", 0, 80, report.Totals{NotViable: 1}, ExitOK, ""},
+		{"both thresholds fail", 90, 90, report.Totals{Killed: 1, Lived: 1, NotCovered: 2}, ExitThreshold, "mutation score 50.00% is below --min-score 90.00%\ngomagi: mutant coverage 50.00% is below --min-coverage 90.00%"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var stderr bytes.Buffer
+			f := &runFlags{minScore: c.minScore, minCoverage: c.minCover}
+			if code := f.judge(&stderr, c.totals); code != c.code || !strings.Contains(stderr.String(), c.stderr) {
+				t.Errorf("judge = %d, %q; want %d with %q", code, stderr.String(), c.code, c.stderr)
+			}
+		})
+	}
+}
+
 func TestJudge(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -252,6 +283,7 @@ func TestCheckAcceptsTheLimits(t *testing.T) {
 		want  engine.Shard
 	}{
 		{"--min-score 100", runFlags{minScore: 100}, engine.Shard{}},
+		{"--min-coverage 100", runFlags{minCoverage: 100}, engine.Shard{}},
 		{"the largest --memory-limit", runFlags{memory: maxMemoryMiB}, engine.Shard{}},
 		{"the first shard", runFlags{shard: "1/2"}, engine.Shard{Index: 1, Count: 2}},
 		{"the last shard", runFlags{shard: "2/2"}, engine.Shard{Index: 2, Count: 2}},
@@ -301,6 +333,76 @@ func TestOptions(t *testing.T) {
 					opts.Patterns, opts.MemoryLimit, opts.CacheDir, opts.Include != nil, c.patterns, c.memory, c.cacheDir, c.include)
 			}
 		})
+	}
+}
+
+// TestExcludeLeavesOutTheFilesItMatches: --exclude matches each regular
+// expression against the path of a file relative to the directory gomagi
+// runs in, with slashes, and leaves out
+// the files any of them matches.
+func TestExcludeLeavesOutTheFilesItMatches(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--exclude", `\.pb\.go$`, "./...", "--exclude=^cmd/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := f.options(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		file string
+		want bool
+	}{
+		{"a.go", true},
+		{"api/v1/a.pb.go", false},
+		{"cmd/tool/main.go", false},
+		{"internal/cmd/run.go", true},
+		{"a.pb.go.txt.go", true},
+	}
+	for _, c := range cases {
+		if got := opts.Include(filepath.Join(dir, filepath.FromSlash(c.file)), 1); got != c.want {
+			t.Errorf("include %s = %t, want %t", c.file, got, c.want)
+		}
+	}
+}
+
+func TestExcludeRejectsAnInvalidExpression(t *testing.T) {
+	t.Parallel()
+	_, err := parseRun([]string{"--exclude", "cmd/["})
+	if want := "--exclude has an invalid value: error parsing regexp: missing closing ]: `[`" + seeHelp; err == nil || err.Error() != want {
+		t.Errorf("parseRun error = %v, want %q", err, want)
+	}
+}
+
+// TestExcludeMutatorsTakesKindNames: --exclude-mutators takes the kinds in lower case with
+// dashes, comma separated and repeated.
+func TestExcludeMutatorsTakesKindNames(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--exclude-mutators", "invert-bitwise,invert-bitwise-assignments", "--exclude-mutators=invert-loopctrl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := f.options(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []mutant.Kind{mutant.InvertBitwise, mutant.InvertBitwiseAssignments, mutant.InvertLoopCtrl}; !slices.Equal(opts.Disable, want) {
+		t.Errorf("disable = %v, want %v", opts.Disable, want)
+	}
+}
+
+func TestExcludeMutatorsRejectsAnUnknownKind(t *testing.T) {
+	t.Parallel()
+	_, err := parseRun([]string{"--exclude-mutators", "invert-bitwise,statement-removal"})
+	want := "--exclude-mutators has an unknown kind statement-removal; the kinds are arithmetic-base, conditionals-boundary, conditionals-negation, " +
+		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments" + seeHelp
+	if err == nil || err.Error() != want {
+		t.Errorf("parseRun error = %v, want %q", err, want)
 	}
 }
 

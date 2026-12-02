@@ -38,11 +38,19 @@ type Package struct {
 // errNoPackages is returned when the patterns match no package.
 var errNoPackages = errors.New("no packages matched")
 
+// Filter selects the mutants Packages keeps. A nil field keeps every one.
+type Filter struct {
+	// Lines keeps the sites on the lines it accepts.
+	Lines func(file string, line int) bool
+	// Kinds keeps the mutants of the kinds it accepts; a site left with no
+	// mutant goes.
+	Kinds func(mutant.Kind) bool
+}
+
 // Packages loads the packages that patterns name, resolved from dir, with
 // the given build tags (comma separated, may be empty), and finds their
-// mutants: those on the lines include accepts, every one when include is
-// nil. Cancelling ctx stops the go command it runs.
-func Packages(ctx context.Context, dir string, patterns []string, tags string, include func(file string, line int) bool) ([]Package, error) {
+// mutants: those keep accepts. Cancelling ctx stops the go command it runs.
+func Packages(ctx context.Context, dir string, patterns []string, tags string, keep Filter) ([]Package, error) {
 	cfg := &packages.Config{
 		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles |
 			packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedTypesSizes | packages.NeedModule,
@@ -75,7 +83,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, i
 		if len(p.GoFiles) == 0 {
 			continue
 		}
-		pkg, err := convert(p, include)
+		pkg, err := convert(p, keep)
 		if err != nil {
 			return nil, err
 		}
@@ -87,7 +95,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, i
 	return out, nil
 }
 
-func convert(p *packages.Package, include func(string, int) bool) (Package, error) {
+func convert(p *packages.Package, keep Filter) (Package, error) {
 	sources := make(map[string][]byte, len(p.GoFiles))
 	for _, f := range p.GoFiles {
 		b, err := os.ReadFile(f) // #nosec G304 -- f is a file of a package the user named.
@@ -101,12 +109,9 @@ func convert(p *packages.Package, include func(string, int) bool) (Package, erro
 	if p.Module != nil && p.Module.Dir != "" {
 		moduleDir, modulePath, goVersion = p.Module.Dir, p.Module.Path, p.Module.GoVersion
 	}
-	sites := mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types)
-	if include != nil {
-		// Before the viability checks, which type-check the package once
-		// per mutant they look at.
-		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool { return !include(s.File, s.Line) })
-	}
+	// Before the viability checks, which type-check the package once per
+	// mutant they look at.
+	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types))
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,
@@ -117,4 +122,18 @@ func convert(p *packages.Package, include func(string, int) bool) (Package, erro
 		Sources:    sources,
 		Sites:      sites,
 	}, nil
+}
+
+// apply returns the sites and mutants f keeps.
+func (f Filter) apply(sites []mutant.Site) []mutant.Site {
+	if f.Lines != nil {
+		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool { return !f.Lines(s.File, s.Line) })
+	}
+	if f.Kinds != nil {
+		for i := range sites {
+			sites[i].Mutants = slices.DeleteFunc(sites[i].Mutants, func(m mutant.Mutant) bool { return !f.Kinds(m.Kind) })
+		}
+		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool { return len(s.Mutants) == 0 })
+	}
+	return sites
 }

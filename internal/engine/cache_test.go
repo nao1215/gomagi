@@ -49,7 +49,7 @@ func TestRunReusesAResultUntilSomethingItDependsOnChanges(t *testing.T) {
 		t.Errorf("the result was stored, but the progress says otherwise:\n%s", log[0])
 	}
 	// The key names the gomagi executable that made the result.
-	pkgs, err := load.Packages(context.Background(), dir, []string{"."}, "", nil)
+	pkgs, err := load.Packages(context.Background(), dir, []string{"."}, "", load.Filter{})
 	if err != nil {
 		t.Fatal(err)
 	}
