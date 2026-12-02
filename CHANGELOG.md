@@ -16,6 +16,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A Go file that a mutant writes into the package directory is moved to `gomagi/moved` in the user's cache directory before the next build of the package, and the progress names where. gomagi left such a file in place, as it may be the user's, so every later build of the package failed: on jmrplens/gitlab-mcp-server a test sent to the wrong directory wrote another package's `limits.go`, every separate build after it reported its mutant as not viable, and the module no longer compiled after the run. A new directory's Go files are moved too before it is removed.
 - The progress follows the order the packages start instead of their import paths. The first import path often has few mutants and starts last, which held back every line until the end: on tsouza/cerberus, 50 minutes and 41 finished packages passed without one line of progress.
 - A suite that does not finish without a mutant stops its package at once, with an error that names the tests still running after 9 minutes. Before, gomagi waited 10 minutes and then ran the suite again with every other package held, so on blnkfinance/blnk one hanging test held the whole run for more than 20 minutes and the error named no test.
 

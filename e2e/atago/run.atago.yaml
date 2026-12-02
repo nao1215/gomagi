@@ -432,6 +432,27 @@ scenarios:
             path: litter/gomagi-litter.txt
             exists: false
 
+  - name: a Go file a mutant writes into the package directory is moved out of the module
+    steps:
+      - fixture: {path: straygo/go.mod, from: ../../testdata/straygo/go.mod}
+      - fixture: {path: straygo/straygo.go, from: ../../testdata/straygo/straygo.go}
+      - fixture: {path: straygo/straygo_test.go, from: ../../testdata/straygo/straygo_test.go}
+      # The cache directory, where gomagi moves the file, is the sandbox's.
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --verify 100 .
+          cwd: straygo
+          timeout: 120s
+          sandbox_home: true
+      - assert:
+          exit_code: 0
+          stderr:
+            contains:
+              - "example.com/straygo: verified 4 mutants against separate builds, 0 disagree"
+              - "example.com/straygo: the mutants wrote Go files into the package directory; moved zz_other.go to "
+          file:
+            path: straygo/zz_other.go
+            exists: false
+
   - name: the mutants of a package without tests are not covered
     steps:
       - fixture: {path: notests/go.mod, from: ../../testdata/notests/go.mod}

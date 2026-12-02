@@ -48,7 +48,7 @@ sequenceDiagram
     end
 ```
 
-The rewritten sources reach the compiler through `-overlay`, so nothing in your module is copied. A mutant that loops far more often than its line runs without it stops itself, and files a mutant writes into the package directory are removed or restored after the run. [How it works](https://nao1215.github.io/gomagi/how-it-works/) has the details.
+The rewritten sources reach the compiler through `-overlay`, so nothing in your module is copied. A mutant that loops far more often than its line runs without it stops itself, and files a mutant writes into the package directory are removed, restored or, for Go files, moved out of the module. [How it works](https://nao1215.github.io/gomagi/how-it-works/) has the details.
 
 ## GitHub Actions
 
