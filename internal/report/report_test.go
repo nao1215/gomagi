@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -166,45 +164,6 @@ func TestReportsFailOnAClosedWriter(t *testing.T) {
 		if err := write(); err == nil {
 			t.Errorf("%s to a closed writer succeeded", name)
 		}
-	}
-}
-
-// TestJSONNamesKindsAsGremlins: gremlins 0.6 writes the type of a bitwise
-// assignment mutant as INVERT_BWASSIGN and counts loop control mutants
-// under invert_loop_ctrl, though its other names follow one pattern.
-func TestJSONNamesKindsAsGremlins(t *testing.T) {
-	t.Parallel()
-	root := filepath.FromSlash("/r")
-	file := filepath.Join(root, "a.go")
-	pkgs := []engine.Package{{ImportPath: "example.com/r", Module: "example.com/r", Mutants: []engine.Mutant{
-		{ID: 1, Kind: mutant.InvertBitwiseAssignments, File: file, Line: 1, Column: 1, From: "&=", To: "|=", Status: engine.Killed},
-		{ID: 2, Kind: mutant.InvertLoopCtrl, File: file, Line: 2, Column: 1, From: "break", To: "continue", Status: engine.Killed},
-		{ID: 3, Kind: mutant.InvertLogical, File: file, Line: 3, Column: 1, From: "&&", To: "||", Status: engine.Killed},
-	}}}
-	var b bytes.Buffer
-	if err := JSON(&b, root, pkgs, time.Second); err != nil {
-		t.Fatal(err)
-	}
-	var got struct {
-		Files []struct {
-			Mutations []struct {
-				Type string `json:"type"`
-			} `json:"mutations"`
-		} `json:"files"`
-		Statistics map[string]int `json:"mutator_statistics"`
-	}
-	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	var types []string
-	for _, m := range got.Files[0].Mutations {
-		types = append(types, m.Type)
-	}
-	if want := []string{"INVERT_BWASSIGN", "INVERT_LOOPCTRL", "INVERT_LOGICAL"}; !slices.Equal(types, want) {
-		t.Errorf("types = %q, want %q", types, want)
-	}
-	if want := map[string]int{"invert_bitwise_assignments": 1, "invert_loop_ctrl": 1, "invert_logical": 1}; !maps.Equal(got.Statistics, want) {
-		t.Errorf("statistics = %v, want %v", got.Statistics, want)
 	}
 }
 

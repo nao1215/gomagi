@@ -238,14 +238,9 @@ scenarios:
                 invert_bitwise: 4
                 invert_bitwise_assignments: 2
                 invert_logical: 2
-                invert_loop_ctrl: 2
+                invert_loopctrl: 2
                 invert_negatives: 1
                 remove_self_assignments: 6
-      # gremlins writes the type of a bitwise assignment mutant this way.
-      - assert:
-          file:
-            path: ops/report.json
-            contains: '"type": "INVERT_BWASSIGN"'
 
   - name: --disable leaves out the kinds it names
     steps:

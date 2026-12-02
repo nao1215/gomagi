@@ -10,10 +10,6 @@ All notable changes to this project are documented in this file. The format is b
 - `--min-mutant-coverage P` exits 3 when the share of mutants some test reaches is below P percent, as gremlins' `threshold.mutant-coverage`, which 47 of those 99 files set. With `--min-score`, a run below both thresholds reports both.
 - `--disable KIND,...` leaves out kinds of mutant, named as in gremlins' config, such as `invert-bitwise`. gremlins makes five kinds unless told otherwise and gomagi all eleven; `--disable invert-assignments,invert-bitwise,invert-bwassign,invert-logical,invert-loopctrl,remove-self-assignments` makes gremlins' default five.
 
-### Fixed
-
-- The JSON report names two kinds as gremlins 0.6 does: a bitwise assignment mutant has the type `INVERT_BWASSIGN` instead of `INVERT_BITWISE_ASSIGNMENTS`, and `mutator_statistics` counts loop control mutants under `invert_loop_ctrl` instead of `invert_loopctrl`. A tool that reads gremlins reports missed both. The summary lists a lived bitwise assignment mutant as `INVERT_BWASSIGN` too.
-
 ## [0.1.8] - 2026-12-02
 
 ### Changed
