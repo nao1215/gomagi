@@ -470,7 +470,8 @@ func writeReport(path, root string, pkgs []engine.Package, elapsed time.Duration
 	if strings.EqualFold(filepath.Ext(path), ".html") {
 		err = report.HTML(file, root, pkgs, elapsed, os.ReadFile)
 	} else {
-		err = report.JSON(file, root, pkgs, elapsed)
+		info, ok := debug.ReadBuildInfo()
+		err = report.JSON(file, root, version(Version, info, ok), pkgs, os.ReadFile)
 	}
 	if err != nil {
 		return errors.Join(err, file.Close())

@@ -8,7 +8,7 @@ Each package owns one job, and dependencies point downward in this list. `.go-ar
 
 - `cmd/gomagi` parses nothing itself; it calls `internal/cli`.
 - `internal/cli` owns flags, exit codes and diagnostics.
-- `internal/report` owns the text summary and the JSON report, which keeps the gremlins field names.
+- `internal/report` owns the text summary, the HTML report and the JSON report in the mutation-testing-report-schema of Stryker.
 - `internal/engine` orchestrates one run: build, coverage, mutation, verification.
 - `internal/load` loads packages with types; `internal/mutant` finds sites and mutants; `internal/schemata` rewrites sources so one binary holds every mutant.
 - `internal/gotool` runs the go command and test binaries; `internal/coverage` reads coverage profiles; `internal/diff` reads which lines changed since a git revision.

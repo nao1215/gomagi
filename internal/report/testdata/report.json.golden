@@ -1,72 +1,95 @@
 {
-  "go_module": "example.com/calc",
-  "mutants_total": 3,
-  "mutator_statistics": {
-    "arithmetic_base": 1,
-    "conditionals_boundary": 1,
-    "conditionals_negation": 1,
-    "increment_decrement": 1
+  "schemaVersion": "2",
+  "thresholds": {
+    "high": 80,
+    "low": 60
   },
-  "files": [
-    {
-      "file_name": "calc/calc.go",
-      "mutations": [
+  "files": {
+    "calc/calc.go": {
+      "language": "go",
+      "source": "package calc\n",
+      "mutants": [
         {
-          "type": "CONDITIONALS_BOUNDARY",
-          "status": "LIVED",
-          "line": 3,
-          "column": 7,
-          "from": "\u003c",
-          "to": "\u003c="
+          "id": "1",
+          "mutatorName": "CONDITIONALS_BOUNDARY",
+          "replacement": "\u003c=",
+          "location": {
+            "start": {
+              "line": 3,
+              "column": 7
+            },
+            "end": {
+              "line": 3,
+              "column": 8
+            }
+          },
+          "status": "Survived"
         },
         {
-          "type": "CONDITIONALS_NEGATION",
-          "status": "KILLED",
-          "line": 3,
-          "column": 7,
-          "from": "\u003c",
-          "to": "\u003e=",
-          "killed_by": [
+          "id": "2",
+          "mutatorName": "CONDITIONALS_NEGATION",
+          "replacement": "\u003e=",
+          "location": {
+            "start": {
+              "line": 3,
+              "column": 7
+            },
+            "end": {
+              "line": 3,
+              "column": 8
+            }
+          },
+          "status": "Killed",
+          "killedBy": [
             "TestClamp"
           ]
         },
         {
-          "type": "ARITHMETIC_BASE",
-          "status": "NOT COVERED",
-          "line": 9,
-          "column": 3,
-          "from": "+",
-          "to": "-"
+          "id": "3",
+          "mutatorName": "ARITHMETIC_BASE",
+          "replacement": "-",
+          "location": {
+            "start": {
+              "line": 9,
+              "column": 3
+            },
+            "end": {
+              "line": 9,
+              "column": 4
+            }
+          },
+          "status": "NoCoverage"
         },
         {
-          "type": "INCREMENT_DECREMENT",
-          "status": "KILLED",
-          "line": 12,
-          "column": 2,
-          "from": "--",
-          "to": "++",
-          "out_of_memory": true
+          "id": "4",
+          "mutatorName": "INCREMENT_DECREMENT",
+          "replacement": "++",
+          "location": {
+            "start": {
+              "line": 12,
+              "column": 2
+            },
+            "end": {
+              "line": 12,
+              "column": 4
+            }
+          },
+          "status": "Killed",
+          "statusReason": "the tests used more memory than the limit"
         }
       ]
     }
-  ],
-  "test_efficacy": 66.66666666666667,
-  "mutations_coverage": 75,
-  "elapsed_time": 1.5,
-  "packages": [
-    {
-      "import_path": "example.com/calc",
-      "tests": 3,
-      "build_seconds": 1,
-      "coverage_seconds": 0,
-      "mutation_seconds": 0,
-      "builds": 3,
-      "test_runs": 11
+  },
+  "framework": {
+    "name": "gomagi",
+    "version": "v1.2.3",
+    "branding": {
+      "homepageUrl": "https://github.com/nao1215/gomagi"
     }
-  ],
-  "mutants_killed": 2,
-  "mutants_lived": 1,
-  "mutants_not_covered": 1,
-  "mutants_timed_out": 0,
-  "mutants_not_viable": 0
+  },
+  "performance": {
+    "setup": 1000,
+    "initialRun": 0,
+    "mutation": 0
+  }
 }

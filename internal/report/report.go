@@ -1,6 +1,5 @@
-// Package report writes mutation results as a human summary or as JSON. The
-// JSON keeps the field names of the gremlins report, so scripts written for
-// gremlins read it unchanged, and adds what gomagi knows beyond them.
+// Package report writes mutation results as a human summary, as HTML or as
+// JSON in the mutation-testing-report-schema of Stryker.
 package report
 
 import (
@@ -13,30 +12,24 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/nao1215/gomagi/internal/engine"
 )
 
 // Totals counts mutants by outcome.
 type Totals struct {
-	Killed     int `json:"mutants_killed"`
-	Lived      int `json:"mutants_lived"`
-	NotCovered int `json:"mutants_not_covered"`
-	TimedOut   int `json:"mutants_timed_out"`
-	NotViable  int `json:"mutants_not_viable"`
+	Killed     int
+	Lived      int
+	NotCovered int
+	TimedOut   int
+	NotViable  int
 	// Total counts every mutant, whatever its outcome.
-	Total int `json:"-"`
-}
-
-// executed counts the mutants gremlins reports as mutants_total: those that
-// compiled and ran to a verdict, plus those that did not compile.
-func (t Totals) executed() int {
-	return t.Killed + t.Lived + t.NotViable
+	Total int
 }
 
 // Score is the mutation score: killed / (killed + lived) in percent. A
-// mutant no test reaches does not count; Coverage reports those. The JSON
-// report names it test_efficacy, as gremlins does.
+// mutant no test reaches does not count; Coverage reports those.
 func (t Totals) Score() float64 {
 	if t.Killed+t.Lived == 0 {
 		return 0
@@ -124,90 +117,152 @@ const (
 	yellow  = "\x1b[33m"
 )
 
+// schemaVersion is the version of the mutation-testing-report-schema of
+// Stryker that the JSON report follows.
+const schemaVersion = "2"
+
+// statusNames maps each outcome to its name in that schema.
+var statusNames = map[engine.Status]string{
+	engine.Killed:     "Killed",
+	engine.Lived:      "Survived",
+	engine.NotCovered: "NoCoverage",
+	engine.TimedOut:   "Timeout",
+	engine.NotViable:  "CompileError",
+}
+
 type jsonReport struct {
-	GoModule     string         `json:"go_module"`
-	MutantsTotal int            `json:"mutants_total"`
-	Statistics   map[string]int `json:"mutator_statistics"`
-	Files        []jsonFile     `json:"files"`
-	TestEfficacy float64        `json:"test_efficacy"`
-	Coverage     float64        `json:"mutations_coverage"`
-	ElapsedTime  float64        `json:"elapsed_time"`
-	Packages     []jsonPackage  `json:"packages"`
-	Totals
+	SchemaVersion string               `json:"schemaVersion"`
+	Thresholds    jsonThresholds       `json:"thresholds"`
+	Files         map[string]*jsonFile `json:"files"`
+	Framework     jsonFramework        `json:"framework"`
+	Performance   jsonPerformance      `json:"performance"`
+}
+
+type jsonThresholds struct {
+	High int `json:"high"`
+	Low  int `json:"low"`
 }
 
 type jsonFile struct {
-	Name      string         `json:"file_name"`
-	Mutations []jsonMutation `json:"mutations"`
+	Language string         `json:"language"`
+	Source   string         `json:"source"`
+	Mutants  []jsonMutation `json:"mutants"`
 }
 
 type jsonMutation struct {
-	Type        string   `json:"type"`
-	Status      string   `json:"status"`
-	Line        int      `json:"line"`
-	Column      int      `json:"column"`
-	From        string   `json:"from"`
-	To          string   `json:"to"`
-	KilledBy    []string `json:"killed_by,omitempty"`
-	Rebuilt     bool     `json:"rebuilt,omitempty"`
-	SuiteOnly   bool     `json:"suite_only,omitempty"`
-	OutOfMemory bool     `json:"out_of_memory,omitempty"`
+	ID           string       `json:"id"`
+	MutatorName  string       `json:"mutatorName"`
+	Replacement  string       `json:"replacement"`
+	Location     jsonLocation `json:"location"`
+	Status       string       `json:"status"`
+	StatusReason string       `json:"statusReason,omitempty"`
+	KilledBy     []string     `json:"killedBy,omitempty"`
+	// Rebuilt and SuiteOnly are gomagi's own: the mutant was compiled on
+	// its own, and only the whole suite, not the tests that reach it,
+	// killed it.
+	Rebuilt   bool `json:"rebuilt,omitempty"`
+	SuiteOnly bool `json:"suiteOnly,omitempty"`
 }
 
-type jsonPackage struct {
-	ImportPath string  `json:"import_path"`
-	Tests      int     `json:"tests"`
-	Build      float64 `json:"build_seconds"`
-	Coverage   float64 `json:"coverage_seconds"`
-	Mutation   float64 `json:"mutation_seconds"`
-	Builds     int     `json:"builds"`
-	Runs       int     `json:"test_runs"`
+type jsonLocation struct {
+	Start jsonPosition `json:"start"`
+	End   jsonPosition `json:"end"`
 }
 
-// JSON writes the results in the gremlins report layout plus gomagi's fields.
-func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration) error {
-	t := Count(pkgs)
-	// Files and Packages are empty lists rather than null when nothing
-	// was mutated, as the gremlins layout readers expect.
+type jsonPosition struct {
+	Line   int `json:"line"`
+	Column int `json:"column"`
+}
+
+type jsonFramework struct {
+	Name     string       `json:"name"`
+	Version  string       `json:"version"`
+	Branding jsonBranding `json:"branding"`
+}
+
+type jsonBranding struct {
+	HomepageURL string `json:"homepageUrl"`
+}
+
+// jsonPerformance holds milliseconds summed over the packages, which run
+// side by side, so the sum can exceed the run's elapsed time.
+type jsonPerformance struct {
+	Setup      int64 `json:"setup"`
+	InitialRun int64 `json:"initialRun"`
+	Mutation   int64 `json:"mutation"`
+}
+
+// JSON writes the results in the mutation-testing-report-schema of Stryker,
+// which the mutation-testing-elements viewer and dashboard read. Each file
+// holds its source, which read returns for the absolute path. The mutant
+// ids number the mutants in the order of their files, lines and columns.
+func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(string) ([]byte, error)) error {
 	r := jsonReport{
-		Files: []jsonFile{}, Packages: []jsonPackage{},
-		MutantsTotal: t.executed(), Statistics: map[string]int{},
-		TestEfficacy: t.Score(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
+		SchemaVersion: schemaVersion,
+		Thresholds:    jsonThresholds{High: 80, Low: 60},
+		Files:         map[string]*jsonFile{},
+		Framework:     jsonFramework{Name: "gomagi", Version: version, Branding: jsonBranding{HomepageURL: "https://github.com/nao1215/gomagi"}},
 	}
-	files := map[string]*jsonFile{}
+	var mutants []engine.Mutant
 	for _, p := range pkgs {
-		if r.GoModule == "" {
-			r.GoModule = p.Module
+		r.Performance.Setup += p.Build.Milliseconds()
+		r.Performance.InitialRun += p.Coverage.Milliseconds()
+		r.Performance.Mutation += p.Mutation.Milliseconds()
+		mutants = append(mutants, p.Mutants...)
+	}
+	sort.SliceStable(mutants, func(i, j int) bool {
+		a, b := mutants[i], mutants[j]
+		if a.File != b.File {
+			return a.File < b.File
 		}
-		r.Packages = append(r.Packages, jsonPackage{
-			ImportPath: p.ImportPath, Tests: p.Tests,
-			Build: p.Build.Seconds(), Coverage: p.Coverage.Seconds(), Mutation: p.Mutation.Seconds(),
-			Builds: p.Builds, Runs: p.Runs,
-		})
-		for _, m := range p.Mutants {
-			name := rel(root, m.File)
-			f, ok := files[name]
-			if !ok {
-				f = &jsonFile{Name: name}
-				files[name] = f
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.Column < b.Column
+	})
+	for i, m := range mutants {
+		name := rel(root, m.File)
+		f, ok := r.Files[name]
+		if !ok {
+			src, err := read(m.File)
+			if err != nil {
+				return fmt.Errorf("read %s for the report: %w", m.File, err)
 			}
-			r.Statistics[strings.ToLower(string(m.Kind))]++
-			f.Mutations = append(f.Mutations, jsonMutation{
-				Type: string(m.Kind), Status: string(m.Status), Line: m.Line, Column: m.Column,
-				From: m.From, To: m.To, KilledBy: m.KilledBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly, OutOfMemory: m.OutOfMemory,
-			})
+			f = &jsonFile{Language: "go", Source: string(src)}
+			r.Files[name] = f
 		}
+		start, end := charColumn(f.Source, m.Line, m.Column), charColumn(f.Source, m.Line, m.Column+len(m.From))
+		jm := jsonMutation{
+			ID: strconv.Itoa(i + 1), MutatorName: string(m.Kind), Replacement: m.To, Status: statusNames[m.Status],
+			Location: jsonLocation{
+				Start: jsonPosition{Line: m.Line, Column: start},
+				End:   jsonPosition{Line: m.Line, Column: end},
+			},
+			KilledBy: m.KilledBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly,
+		}
+		if m.OutOfMemory {
+			jm.StatusReason = "the tests used more memory than the limit"
+		}
+		f.Mutants = append(f.Mutants, jm)
 	}
-	for _, f := range files {
-		r.Files = append(r.Files, *f)
-	}
-	sort.Slice(r.Files, func(i, j int) bool { return r.Files[i].Name < r.Files[j].Name })
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(r); err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// charColumn converts the 1-based byte column col of line in src, as the
+// go command counts, to the 1-based column in UTF-16 code units that the
+// schema's JavaScript viewer counts. A line or column src does not hold is
+// returned unchanged.
+func charColumn(src string, line, col int) int {
+	lines := strings.SplitN(src, "\n", line+1)
+	if line < 1 || line > len(lines) || col < 1 || col-1 > len(lines[line-1]) {
+		return col
+	}
+	return len(utf16.Encode([]rune(lines[line-1][:col-1]))) + 1
 }
 
 func rel(root, path string) string {

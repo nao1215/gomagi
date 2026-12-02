@@ -79,5 +79,5 @@ jobs:
       # mutants, and one survivor moves their score by tens of points.
       - name: Fail below 92% over all shards
         run: |
-          jq -s '(map(.mutants_killed) | add) as $k | (map(.mutants_lived) | add) as $l | {killed: $k, lived: $l, score: (100 * $k / ($k + $l))}' mutation-report-*/mutation.json | tee score.json
+          jq -s '[.[].files[].mutants[].status] | (map(select(. == "Killed")) | length) as $k | (map(select(. == "Survived")) | length) as $l | {killed: $k, lived: $l, score: (100 * $k / ($k + $l))}' mutation-report-*/mutation.json | tee score.json
           jq -e '.score >= 92' score.json > /dev/null

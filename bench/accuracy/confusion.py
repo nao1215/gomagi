@@ -4,7 +4,7 @@ serial ones and prints a Markdown table per module.
 
 Usage: bench/accuracy/confusion.py WORKDIR
 
-A mutant counts as detected when it is KILLED or TIMED OUT. The two serial
+A mutant counts as detected when it is Killed or Timeout. The two serial
 runs are the reference: a mutant they agree on has a reference verdict, and
 the mutants they disagree on are noise, left out of the comparison and
 counted on their own. A false kill is a parallel run detecting a mutant the
@@ -15,16 +15,17 @@ import json
 import pathlib
 import sys
 
-DETECTED = {"KILLED", "TIMED OUT"}
-JUDGED = DETECTED | {"LIVED"}
+DETECTED = {"Killed", "Timeout"}
+JUDGED = DETECTED | {"Survived"}
 
 
 def verdicts(report):
     out = {}
-    for f in json.loads(report.read_text())["files"]:
-        for m in f["mutations"]:
-            key = (f["file_name"], m["line"], m["column"], m["type"], m.get("from"), m.get("to"))
-            out[key] = (m["status"], tuple(m.get("killed_by") or ()))
+    for name, f in json.loads(report.read_text())["files"].items():
+        for m in f["mutants"]:
+            start = m["location"]["start"]
+            key = (name, start["line"], start["column"], m["mutatorName"], m.get("replacement"))
+            out[key] = (m["status"], tuple(m.get("killedBy") or ()))
     return out
 
 

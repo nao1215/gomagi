@@ -33,6 +33,14 @@ counts() { # tool report -> mutants killed lived timedout notcovered
 	mutesting-*)
 		jq -r '"\(.totalMutantsCount) \(.killedCount) \(.escapedCount) 0 \(.notCoveredCount)"' "$2"
 		;;
+	gomagi*)
+		jq -r '[.files[].mutants[].status] as $s
+			| [($s | length),
+			   ($s | map(select(. == "Killed")) | length),
+			   ($s | map(select(. == "Survived")) | length),
+			   ($s | map(select(. == "Timeout")) | length),
+			   ($s | map(select(. == "NoCoverage")) | length)] | map(tostring) | join(" ")' "$2"
+		;;
 	*)
 		jq -r '[.files[].mutations[].status] as $s
 			| [($s | length),
@@ -82,9 +90,9 @@ for target in imaging jose sqly; do
 	[ -f "$runs/$target-gomagi.json" ] || continue
 	# The target's line in compare.sh: name, repository, commit, package.
 	read -r _ repo commit dir _ <<<"$(grep -o "\"$target https[^\"]*\"" "$(dirname "$0")/compare.sh" | tr -d '"')"
-	package=$(jq -r '.packages[0].import_path' "$runs/$target-gomagi.json")
 	sub=${dir#.}
 	sub=${sub#/}
+	package=${repo#https://}${sub:+/$sub}
 	echo "[$package]($repo/tree/$commit${sub:+/$sub}) at ${commit:0:7}"
 	echo
 	echo "| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |"
