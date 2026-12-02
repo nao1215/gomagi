@@ -79,24 +79,49 @@ func TestExecuteReportsABinaryThatCannotStart(t *testing.T) {
 	}
 }
 
-// TestExecuteStopsRapidFromShrinkingAFailure: a failing rapid property
-// spends up to thirty seconds making its input smaller, which changes
-// nothing gomagi reports; imaging's kills took twice as long for it.
-func TestExecuteStopsRapidFromShrinkingAFailure(t *testing.T) {
+// TestExecuteSetsUpRapidForMutationTesting: a failing rapid property spends
+// up to thirty seconds making its input smaller, which changes nothing gomagi
+// reports. Its random inputs differ between runs, so a mutant that one
+// input in three reveals was killed in some runs of sqly's
+// TestShellWriteBackStateMachine and lived in others; a fixed seed gives
+// every run the same inputs unless the environment chose a seed, and no
+// fail file under testdata replays one mutant's input in another's run.
+func TestExecuteSetsUpRapidForMutationTesting(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
-	t.Setenv("RAPID_SHRINKTIME", "30s")
+	cases := []struct {
+		name string
+		seed string // RAPID_SEED in gomagi's environment, "" for unset
+		want string
+	}{
+		{"an unset seed is fixed", "", "shrink=0s seed=1 nofailfile=true"},
+		{"a seed the environment chose stays", "42", "shrink=0s seed=42 nofailfile=true"},
+	}
 	bin := filepath.Join(t.TempDir(), "p.test")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"shrink $RAPID_SHRINKTIME\"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"shrink=$RAPID_SHRINKTIME seed=$RAPID_SEED nofailfile=$RAPID_NOFAILFILE\"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
 		t.Fatal(err)
 	}
-	res, err := Execute(context.Background(), Run{Bin: bin, Dir: t.TempDir(), Timeout: 10 * time.Second, TempRoot: t.TempDir()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := strings.TrimSpace(string(res.Output)); got != "shrink 0s" {
-		t.Errorf("the test binary saw %q, want %q", got, "shrink 0s")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("RAPID_SHRINKTIME", "30s")
+			t.Setenv("RAPID_NOFAILFILE", "false")
+			if c.seed == "" {
+				t.Setenv("RAPID_SEED", "")
+				if err := os.Unsetenv("RAPID_SEED"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				t.Setenv("RAPID_SEED", c.seed)
+			}
+			res, err := Execute(context.Background(), Run{Bin: bin, Dir: t.TempDir(), Timeout: 10 * time.Second, TempRoot: t.TempDir()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.TrimSpace(string(res.Output)); got != c.want {
+				t.Errorf("the test binary saw %q, want %q", got, c.want)
+			}
+		})
 	}
 }
 
