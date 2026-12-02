@@ -28,6 +28,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
 | `--cache` | reuse the result of a package whose code, tests, go.mod and flags have not changed since a run with --cache, kept in the user cache directory |
 | `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent; a run with no killed or lived mutant passes unless some are not covered |
+| `--min-mutant-coverage P` | exit 3 when the share of mutants some test reaches, killed, lived or timed out, is below P percent, as gremlins' threshold.mutant-coverage |
 | `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096) |
 | `--version` | print the version |
 | `--help` | print this help |

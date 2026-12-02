@@ -75,13 +75,15 @@ tests whose coverage reaches it.
                             not changed since a run with --cache, kept in the user cache directory
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent;
                             a run with no killed or lived mutant passes unless some are not covered
+  --min-mutant-coverage P   exit 3 when the share of mutants some test reaches, killed, lived or timed
+                            out, is below P percent, as gremlins' threshold.mutant-coverage
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
   --version                 print the version
   --help                    print this help
 
 Flags may come before, between or after the packages; -- ends the flags.
-Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --min-score.
+Exit status: 0 done, 1 failed, 2 invalid usage, 3 below --min-score or --min-mutant-coverage.
 `
 
 // Run executes the command line args and returns the exit code.
@@ -106,6 +108,7 @@ type runFlags struct {
 	tags         string
 	output       string
 	minScore     float64
+	minCoverage  float64
 	memory       uint64
 	verify       int
 	coveringOnly bool
@@ -135,6 +138,7 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.StringVar(&f.tags, "tags", "", "")
 	fs.StringVar(&f.output, "output", "", "")
 	fs.Float64Var(&f.minScore, "min-score", 0, "")
+	fs.Float64Var(&f.minCoverage, "min-mutant-coverage", 0, "")
 	fs.BoolVar(&f.coveringOnly, "covering-only", false, "")
 	fs.StringVar(&f.diff, "diff", "", "")
 	fs.BoolVar(&f.matrix, "matrix", false, "")
@@ -261,11 +265,23 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return f.judge(stderr, report.Count(pkgs))
 }
 
-// judge applies --min-score. A run in which no mutant was killed or lived
-// has no score to judge: it fails when no test covers its mutants, such as
-// --diff on new code without tests, and passes otherwise, such as --diff on
-// a change that touches no Go code.
+// judge applies --min-score and --min-mutant-coverage, reporting every
+// threshold the run falls below.
 func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
+	code := f.judgeScore(stderr, t)
+	if f.minCoverage > 0 && t.Killed+t.Lived+t.TimedOut+t.NotCovered > 0 {
+		if coverage := t.Coverage(); coverage < f.minCoverage {
+			code = diagnose(stderr, ExitThreshold, fmt.Sprintf("mutant coverage %.2f%% is below --min-mutant-coverage %.2f%%", coverage, f.minCoverage))
+		}
+	}
+	return code
+}
+
+// judgeScore applies --min-score. A run in which no mutant was killed or
+// lived has no score to judge: it fails when no test covers its mutants,
+// such as --diff on new code without tests, and passes otherwise, such as
+// --diff on a change that touches no Go code.
+func (f *runFlags) judgeScore(stderr io.Writer, t report.Totals) int {
 	if f.minScore <= 0 {
 		return ExitOK
 	}
@@ -281,13 +297,19 @@ func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 	return ExitOK
 }
 
-// check validates the flags whose values have a range: --min-score, a
-// percentage, --memory-limit, which must fit in bytes, and --shard, a K/N
+// check validates the flags whose values have a range: --min-score and
+// --min-mutant-coverage, percentages, --memory-limit, which must fit in bytes, and --shard, a K/N
 // pair, which it returns.
 func (f *runFlags) check() (engine.Shard, error) {
 	// NaN compares false with every score, which would turn the gate off.
-	if math.IsNaN(f.minScore) || f.minScore < 0 || f.minScore > 100 {
-		return engine.Shard{}, fmt.Errorf("--min-score must be a percentage from 0 to 100, not %v", f.minScore)
+	for _, p := range []struct {
+		flag  string
+		value float64
+	}{{"--min-score", f.minScore}, {"--min-mutant-coverage", f.minCoverage}} {
+		// NaN compares false with every percentage, which would turn the gate off.
+		if math.IsNaN(p.value) || p.value < 0 || p.value > 100 {
+			return engine.Shard{}, fmt.Errorf("%s must be a percentage from 0 to 100, not %v", p.flag, p.value)
+		}
 	}
 	if f.memory > maxMemoryMiB {
 		return engine.Shard{}, fmt.Errorf("--memory-limit must be at most %d MiB", uint64(maxMemoryMiB))

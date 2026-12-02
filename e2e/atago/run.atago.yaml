@@ -139,6 +139,22 @@ scenarios:
             contains: "Killed: 22, Lived: 2, Not covered: 2"
             not_contains: calc_gen.go
 
+  - name: --min-mutant-coverage fails a run whose tests reach too few mutants
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --min-mutant-coverage 95 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 3
+          stdout:
+            contains: "Mutant coverage: 92.59%"
+          stderr:
+            contains: "gomagi: mutant coverage 92.59% is below --min-mutant-coverage 95.00%"
+
   - name: an --exclude that is not a regular expression is a usage error
     steps:
       - run:

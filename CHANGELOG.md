@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - `--exclude REGEXP` leaves out the files whose path relative to the directory gomagi runs in, with slashes, the regular expression matches, such as generated code or `cmd/`. It may repeat, and it matches the paths as gremlins' `exclude-files` does, which 46 of 99 `.gremlins.yaml` files on GitHub set.
+- `--min-mutant-coverage P` exits 3 when the share of mutants some test reaches is below P percent, as gremlins' `threshold.mutant-coverage`, which 47 of those 99 files set. With `--min-score`, a run below both thresholds reports both.
 
 ## [0.1.8] - 2026-12-02
 

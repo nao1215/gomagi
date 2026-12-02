@@ -46,6 +46,7 @@ func TestRunCommands(t *testing.T) {
 		{"--shard without a count", []string{"run", "--shard", "2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"2\"\n"},
 		{"--min-score that is not a number", []string{"run", "--min-score", "NaN"}, ExitUsage, "", "gomagi: --min-score must be a percentage from 0 to 100, not NaN\n"},
 		{"--min-score above 100", []string{"run", "--min-score", "101"}, ExitUsage, "", "gomagi: --min-score must be a percentage from 0 to 100, not 101\n"},
+		{"--min-mutant-coverage below 0", []string{"run", "--min-mutant-coverage", "-1"}, ExitUsage, "", "gomagi: --min-mutant-coverage must be a percentage from 0 to 100, not -1\n"},
 		{"--memory-limit past what bytes can hold", []string{"run", "--memory-limit", "17592186044416"}, ExitUsage, "", "gomagi: --memory-limit must be at most 17592186044415 MiB\n"},
 		{"--shard counted from 0", []string{"run", "--shard=0/4"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"0/4\"\n"},
 		{"a flag after a package", []string{"run", ".", "--shard=9/2"}, ExitUsage, "", "gomagi: --shard must be K/N with K from 1 to N, not \"9/2\"\n"},
@@ -187,6 +188,35 @@ func TestRunDefaultsToEveryPackage(t *testing.T) {
 	}
 }
 
+func TestJudgeMutantCoverage(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		minScore float64
+		minCover float64
+		totals   report.Totals
+		code     int
+		stderr   string
+	}{
+		{"no threshold", 0, 0, report.Totals{NotCovered: 5}, ExitOK, ""},
+		{"at the threshold", 0, 75, report.Totals{Killed: 2, Lived: 1, NotCovered: 1}, ExitOK, ""},
+		{"timed out mutants are covered", 0, 75, report.Totals{Killed: 1, TimedOut: 2, NotCovered: 1}, ExitOK, ""},
+		{"below the threshold", 0, 76, report.Totals{Killed: 2, Lived: 1, NotCovered: 1}, ExitThreshold, "mutant coverage 75.00% is below --min-mutant-coverage 76.00%"},
+		{"no mutant at all", 0, 80, report.Totals{NotViable: 1}, ExitOK, ""},
+		{"both thresholds fail", 90, 90, report.Totals{Killed: 1, Lived: 1, NotCovered: 2}, ExitThreshold, "mutation score 50.00% is below --min-score 90.00%\ngomagi: mutant coverage 50.00% is below --min-mutant-coverage 90.00%"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var stderr bytes.Buffer
+			f := &runFlags{minScore: c.minScore, minCoverage: c.minCover}
+			if code := f.judge(&stderr, c.totals); code != c.code || !strings.Contains(stderr.String(), c.stderr) {
+				t.Errorf("judge = %d, %q; want %d with %q", code, stderr.String(), c.code, c.stderr)
+			}
+		})
+	}
+}
+
 func TestJudge(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -252,6 +282,7 @@ func TestCheckAcceptsTheLimits(t *testing.T) {
 		want  engine.Shard
 	}{
 		{"--min-score 100", runFlags{minScore: 100}, engine.Shard{}},
+		{"--min-mutant-coverage 100", runFlags{minCoverage: 100}, engine.Shard{}},
 		{"the largest --memory-limit", runFlags{memory: maxMemoryMiB}, engine.Shard{}},
 		{"the first shard", runFlags{shard: "1/2"}, engine.Shard{Index: 1, Count: 2}},
 		{"the last shard", runFlags{shard: "2/2"}, engine.Shard{Index: 2, Count: 2}},
