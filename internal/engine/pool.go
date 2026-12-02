@@ -91,9 +91,11 @@ func (p *pool) handOut() {
 }
 
 // sequence passes the observer calls of packages that run at the same time
-// on in the order of the packages: the calls of the first unfinished package
-// go straight through, and those of a later package wait until every package
-// before it has finished.
+// on in the order the packages start: the calls of the first unfinished
+// package go straight through, and those of a later package wait until every
+// package before it has finished. Following the order of the import paths
+// instead held every line back until the end of a run whose first package,
+// having few mutants, started last.
 type sequence struct {
 	mu     sync.Mutex
 	obs    Observer

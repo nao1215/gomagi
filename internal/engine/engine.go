@@ -275,7 +275,7 @@ func (r *runner) all(ctx context.Context, pkgs []load.Package, sites [][]mutant.
 			defer func() { <-inFlight }()
 			done[i], errs[i] = r.pkg(ctx, &pkgs[i], sites[i], i, rank)
 			finished[i] = true
-			r.seq.finish(i)
+			r.seq.finish(rank)
 		})
 	}
 	wg.Wait()
@@ -339,17 +339,17 @@ func newRunner(o Options, tmp string, packages int) *runner {
 // note sends one line about u's package to the observer.
 func (r *runner) note(u *unit, format string, args ...any) {
 	line := fmt.Sprintf(format, args...)
-	r.seq.call(u.index, func(o Observer) { o.Note(line) })
+	r.seq.call(u.rank, func(o Observer) { o.Note(line) })
 }
 
 // started tells the observer that a package's mutants start to run.
 func (r *runner) started(u *unit, st Start) {
-	r.seq.call(u.index, func(o Observer) { o.Started(st) })
+	r.seq.call(u.rank, func(o Observer) { o.Started(st) })
 }
 
 // finished sends a mutant that ran to the observer.
 func (r *runner) finished(u *unit, m Mutant) {
-	r.seq.call(u.index, func(o Observer) { o.Finished(u.pkg.ImportPath, m) })
+	r.seq.call(u.rank, func(o Observer) { o.Finished(u.pkg.ImportPath, m) })
 }
 
 // startOrder returns the indexes of the packages in the order they start:
