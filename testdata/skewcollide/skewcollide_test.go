@@ -15,7 +15,10 @@ func TestServe(t *testing.T) {
 			_ = os.Remove("lock")
 		})
 	}
-	time.Sleep(100 * time.Millisecond)
+	// Long enough that the two copies of the suite, started 50 ms apart,
+	// overlap here however slowly a busy runner starts them; with 100 ms
+	// a loaded macOS runner missed the collision.
+	time.Sleep(250 * time.Millisecond)
 	if _, err := os.Stat("lock"); err != nil {
 		t.Fatalf("the server is gone: %v", err)
 	}

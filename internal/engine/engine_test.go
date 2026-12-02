@@ -518,6 +518,7 @@ func TestRunShardsSplitTheMutants(t *testing.T) {
 	var wg sync.WaitGroup
 	for i, shard := range shards {
 		wg.Go(func() {
+			defer slot()()
 			pkgs[i], errs[i] = Run(context.Background(), Options{Dir: copyFixture(t, "calc"), Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: shard})
 		})
 	}

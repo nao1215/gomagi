@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -33,10 +34,23 @@ func copyFixture(t *testing.T, fixture string) string {
 	return dir
 }
 
+// runs bounds the runs of the engine that the tests of this package make at
+// once, as go test bounds parallel tests by GOMAXPROCS: a metamorphic test
+// starts six, and with every one of them at once a four-core runner was so
+// loaded that the tests that see collisions by timing missed them.
+var runs = make(chan struct{}, runtime.GOMAXPROCS(0))
+
+// slot waits for a free run of the engine and returns its release.
+func slot() func() {
+	runs <- struct{}{}
+	return func() { <-runs }
+}
+
 // run runs gomagi on a copy of fixture with o and returns each mutant's
 // status by its place and change.
 func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	t.Helper()
+	defer slot()()
 	dir := copyFixture(t, fixture)
 	o.Dir, o.Patterns, o.MemoryLimit = dir, []string{"."}, 1<<30
 	if o.Workers == 0 {
