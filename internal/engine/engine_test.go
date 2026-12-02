@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2190,5 +2191,36 @@ func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
 				t.Errorf("again %v, lost %t; want %v, %t", u.again, u.inputsLost, c.again, c.lost)
 			}
 		})
+	}
+}
+
+// TestJobsListsTheResultsTakenFromTheCache: a mutant whose separate build
+// did not compile is reported as it finishes in a fresh run, so one taken
+// from the cache is reported too, while a mutant found not viable when the
+// package loaded is reported in neither.
+func TestJobsListsTheResultsTakenFromTheCache(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		sites: []mutant.Site{
+			{File: "/m/a.go", Line: 3, Op: token.ADD, Mutants: []mutant.Mutant{{ID: 1, Kind: mutant.ArithmeticBase, From: token.ADD, To: token.SUB, NotViable: true}}},
+			{File: "/m/a.go", Line: 4, Op: token.ADD, Fallback: true, Mutants: []mutant.Mutant{{ID: 2, Kind: mutant.ArithmeticBase, From: token.ADD, To: token.SUB}}},
+			{File: "/m/a.go", Line: 5, Op: token.ADD, Mutants: []mutant.Mutant{{ID: 3, Kind: mutant.ArithmeticBase, From: token.ADD, To: token.SUB}}},
+		},
+		covering: [][]int{{0}, {0}, {0}},
+		reach:    []bool{false, false, false},
+		reuse: map[int]Mutant{
+			1: {ID: 1, Status: NotViable},
+			2: {ID: 2, Status: NotViable, Rebuilt: true},
+		},
+	}
+	jobs, results, reused := jobs(u)
+	if len(jobs) != 1 || jobs[0].m.ID != 3 {
+		t.Errorf("jobs %v, want mutant 3 only", jobs)
+	}
+	if len(results) != 2 {
+		t.Errorf("%d results, want 2", len(results))
+	}
+	if len(reused) != 1 || reused[0].ID != 2 {
+		t.Errorf("reused %v, want mutant 2 only", reused)
 	}
 }
