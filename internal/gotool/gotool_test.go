@@ -584,3 +584,22 @@ func TestLocalDepsFollowsTheBuildTags(t *testing.T) {
 		}
 	}
 }
+
+// TestExecuteStartsTheClockWithTheProcess: the time limit bounds what the
+// test process does, not gomagi's preparation of it. On a loaded Windows
+// runner that preparation outlasted a two-second limit, and the run ended
+// as an error that stopped gomagi before the process started.
+func TestExecuteStartsTheClockWithTheProcess(t *testing.T) {
+	t.Parallel()
+	bin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("no go command")
+	}
+	res, err := Execute(context.Background(), Run{Bin: bin, Args: []string{"version"}, Dir: t.TempDir(), Timeout: time.Nanosecond, TempRoot: t.TempDir()})
+	if err != nil {
+		t.Fatalf("a run whose limit passed before its process started: %v", err)
+	}
+	if !res.TimedOut && !res.Passed {
+		t.Errorf("the run neither timed out nor passed: %+v", res)
+	}
+}

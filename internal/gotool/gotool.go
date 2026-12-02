@@ -339,7 +339,10 @@ const maxOutput = 1 << 20
 // Execute runs r and reports how it ended. A non-zero exit is a failure, not
 // an error; an error means the binary could not be started.
 func Execute(ctx context.Context, r Run) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	// The time limit starts with the process: it bounds what the tests do,
+	// and on a loaded Windows runner the preparation alone outlasted a
+	// two-second limit.
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	args := r.Args
 	if r.TestLog != "" {
@@ -370,6 +373,8 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
+	limit := time.AfterFunc(r.Timeout, cancel)
+	defer limit.Stop()
 	if err := g.started(); err != nil {
 		return Result{}, errors.Join(err, g.kill(), cmd.Wait())
 	}
