@@ -61,6 +61,10 @@ jobs:
           - {os: windows-latest, module: go-chi/chi}
           - {os: windows-latest, module: tidwall/gjson}
           - {os: windows-latest, module: sergi/go-diff}
+          # Its TestPatternMatch checks each pattern against filepath.Match,
+          # which treats a backslash as a path separator on Windows, so the
+          # suite fails there without gomagi.
+          - {os: windows-latest, module: gobwas/glob}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
