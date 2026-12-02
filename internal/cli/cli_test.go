@@ -304,6 +304,49 @@ func TestOptions(t *testing.T) {
 	}
 }
 
+// TestExcludeLeavesOutTheFilesItMatches: --exclude matches each regular
+// expression against the path of a file relative to the directory gomagi
+// runs in, with slashes, as gremlins' exclude-files does, and leaves out
+// the files any of them matches.
+func TestExcludeLeavesOutTheFilesItMatches(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--exclude", `\.pb\.go$`, "./...", "--exclude=^cmd/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := f.options(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		file string
+		want bool
+	}{
+		{"a.go", true},
+		{"api/v1/a.pb.go", false},
+		{"cmd/tool/main.go", false},
+		{"internal/cmd/run.go", true},
+		{"a.pb.go.txt.go", true},
+	}
+	for _, c := range cases {
+		if got := opts.Include(filepath.Join(dir, filepath.FromSlash(c.file)), 1); got != c.want {
+			t.Errorf("include %s = %t, want %t", c.file, got, c.want)
+		}
+	}
+}
+
+func TestExcludeRejectsAnInvalidExpression(t *testing.T) {
+	t.Parallel()
+	_, err := parseRun([]string{"--exclude", "cmd/["})
+	if want := "--exclude has an invalid value: error parsing regexp: missing closing ]: `[`" + seeHelp; err == nil || err.Error() != want {
+		t.Errorf("parseRun error = %v, want %q", err, want)
+	}
+}
+
 // TestWriteReportToAFullDevice writes each format through a link to
 // /dev/full, where every write fails.
 func TestWriteReportToAFullDevice(t *testing.T) {

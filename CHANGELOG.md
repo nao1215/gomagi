@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `--exclude REGEXP` leaves out the files whose path relative to the directory gomagi runs in, with slashes, the regular expression matches, such as generated code or `cmd/`. It may repeat, and it matches the paths as gremlins' `exclude-files` does, which 46 of 99 `.gremlins.yaml` files on GitHub set.
+
 ## [0.1.8] - 2026-12-02
 
 ### Changed

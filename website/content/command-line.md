@@ -20,6 +20,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--workers N` | test binaries run at the same time (default: half the CPUs); on Linux, ones whose tests mostly wait count as a part of one, up to 8 per worker |
 | `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
 | `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
+| `--exclude REGEXP` | leave out the files whose path relative to this directory, with slashes, the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat |
 | `--tags TAG,...` | build tags |
 | `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |

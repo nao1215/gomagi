@@ -114,6 +114,43 @@ scenarios:
           stderr:
             contains: "example.com/calc: 1 mutants (0 rebuilt one at a time), 9 tests"
 
+  - name: --exclude leaves out the files it matches
+    steps:
+      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      # A generated file whose mutants no test reaches.
+      - fixture:
+          file: calc/calc_gen.go
+          content: |
+            package calc
+
+            // Generated returns v plus one.
+            func Generated(v int) int {
+            	return v + 1
+            }
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --exclude _gen\.go$ .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 22, Lived: 2, Not covered: 2"
+            not_contains: calc_gen.go
+
+  - name: an --exclude that is not a regular expression is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --exclude cmd/[ .
+      - assert:
+          exit_code: 2
+          stdout:
+            empty: true
+          stderr:
+            equals: |
+              gomagi: --exclude has an invalid value: error parsing regexp: missing closing ]: `[`; see gomagi --help
+
   - name: --min-score passes a change that leaves no mutant to score
     steps:
       - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}

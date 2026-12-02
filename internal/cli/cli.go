@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -62,6 +63,8 @@ tests whose coverage reaches it.
                             whole suite; faster, but misses kills by tests whose coverage is not
                             recorded, such as tests that run a built binary
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
+  --exclude REGEXP          leave out the files whose path relative to this directory, with slashes,
+                            the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
@@ -110,6 +113,7 @@ type runFlags struct {
 	matrix       bool
 	shard        string
 	cache        bool
+	exclude      []*regexp.Regexp
 	patterns     []string
 }
 
@@ -138,11 +142,26 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.Uint64Var(&f.memory, "memory-limit", 4096, "")
 	fs.StringVar(&f.shard, "shard", "", "")
 	fs.BoolVar(&f.cache, "cache", false, "")
+	// The flag package hides why a value is invalid, which for a regular
+	// expression the user needs to know.
+	var invalid error
+	fs.Func("exclude", "", func(expr string) error {
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			invalid = usageError("--exclude has an invalid value: " + err.Error() + seeHelp)
+			return err
+		}
+		f.exclude = append(f.exclude, re)
+		return nil
+	})
 	if err := singleDash(fs, args); err != nil {
 		return nil, err
 	}
 	for {
 		if err := fs.Parse(args); err != nil {
+			if invalid != nil {
+				return nil, invalid
+			}
 			return nil, flagError(err)
 		}
 		rest := fs.Args()
@@ -312,6 +331,9 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		}
 		opts.Include = changed.Contains
 	}
+	if len(f.exclude) > 0 {
+		opts.Include = f.leaveOut(dir, opts.Include)
+	}
 	if f.cache {
 		base, err := os.UserCacheDir()
 		if err != nil {
@@ -320,6 +342,26 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		opts.CacheDir = filepath.Join(base, "gomagi")
 	}
 	return opts, nil
+}
+
+// leaveOut returns include without the files that an --exclude expression
+// matches. As gremlins' exclude-files, an expression is matched against the
+// path of the file relative to dir, the directory gomagi runs in, with
+// slashes. A nil include accepts every line.
+func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool) func(file string, line int) bool {
+	return func(file string, line int) bool {
+		rel, err := filepath.Rel(dir, file)
+		if err != nil {
+			rel = file
+		}
+		rel = filepath.ToSlash(rel)
+		for _, re := range f.exclude {
+			if re.MatchString(rel) {
+				return false
+			}
+		}
+		return include == nil || include(file, line)
+	}
 }
 
 // report writes the summary to stdout and, with --output, the JSON report.
