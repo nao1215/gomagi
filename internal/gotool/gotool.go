@@ -417,19 +417,36 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 // inherited returns the environment of gomagi without the variables that
 // would change what a test binary does behind gomagi's back: GOCOVERDIR
 // makes a cover-instrumented binary write coverage data, and an inherited
-// GOMAGI_ACTIVE would select a mutant. It sets RAPID_SHRINKTIME to zero: a
-// failing pgregory.net/rapid property spends up to thirty seconds making
-// its input smaller, which changes neither that it failed nor which test
-// failed, and a binary without rapid ignores the variable.
+// GOMAGI_ACTIVE would select a mutant.
+//
+// It also sets up pgregory.net/rapid, which a binary without rapid ignores.
+// RAPID_SHRINKTIME is zero: a failing property spends up to thirty seconds
+// making its input smaller, which changes neither that it failed nor which
+// test failed. RAPID_SEED is fixed unless the environment sets it, so every
+// run of a property draws the inputs it drew while its coverage was
+// measured, and a mutant that one input in three reveals gets the same
+// verdict on every run instead of whichever its draws gave. RAPID_NOFAILFILE
+// keeps a failing run from writing a fail file under testdata, which every
+// later run of the property replays first, those of other mutants
+// included; with the seed fixed, a repeat reproduces the failure without it.
 func inherited() []string {
 	var env []string
+	seeded := false
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "GOCOVERDIR=") || strings.HasPrefix(kv, "GOMAGI_ACTIVE=") || strings.HasPrefix(kv, "RAPID_SHRINKTIME=") {
+		switch {
+		case strings.HasPrefix(kv, "GOCOVERDIR="), strings.HasPrefix(kv, "GOMAGI_ACTIVE="),
+			strings.HasPrefix(kv, "RAPID_SHRINKTIME="), strings.HasPrefix(kv, "RAPID_NOFAILFILE="):
 			continue
+		case strings.HasPrefix(kv, "RAPID_SEED="):
+			seeded = true
 		}
 		env = append(env, kv)
 	}
-	return append(env, "RAPID_SHRINKTIME=0s")
+	env = append(env, "RAPID_SHRINKTIME=0s", "RAPID_NOFAILFILE=true")
+	if !seeded {
+		env = append(env, "RAPID_SEED=1")
+	}
+	return env
 }
 
 // waitWatched waits for the group's process while watching its memory. It

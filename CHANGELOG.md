@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A mutant that a pgregory.net/rapid property reveals with only some of its random inputs no longer gets a different verdict from run to run: test binaries run with `RAPID_SEED=1` unless the environment sets a seed, and with `RAPID_NOFAILFILE=true`, so no fail file under testdata replays one mutant's failing input in another mutant's run. In sqly/shell, shell/import.go:513 was killed in five runs of six and now lives in every run; on imaging the killed count stayed within 1356 to 1358 and the mutants that changed between killed and lived no longer do.
+
 ## [0.1.6] - 2026-12-02
 
 ### Changed
