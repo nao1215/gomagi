@@ -62,7 +62,7 @@ A package that cannot be mutated is reported after the others finish; its failur
 
 On a terminal gomagi writes a row per package, named within its module, with one mark per mutant as it finishes: `.` killed, `L` lived, `T` timed out, `x` not viable. Killed marks are green, lived marks red and timed-out marks yellow, and the summary colors the same counts, unless `NO_COLOR` is set. The width follows `COLUMNS`, or 80. Written to a pipe or a file, as in CI, the progress is one line per package and per note. Packages appear in the order they start, the one with the most mutants first, so the first is reported while it runs.
 
-Notes include tests that fail when run alone, packages whose tests collide with each other, and files the mutants wrote into the package directory that gomagi removed or restored. [How it works](../how-it-works/) explains each of them.
+Notes include tests that fail when run alone, packages whose tests collide with each other, and files the mutants wrote into the package directory that gomagi removed, restored or moved, with where it moved them. [How it works](../how-it-works/) explains each of them.
 
 ## Reports
 

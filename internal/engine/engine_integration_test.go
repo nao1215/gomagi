@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -200,5 +201,34 @@ func TestRunKeepsCollidingRunsAloneAcrossPackages(t *testing.T) {
 		if got[m] != Lived {
 			t.Errorf("%s is %s, want %s (all: %v)", m, got[m], Lived, got)
 		}
+	}
+}
+
+// TestRunMovesAGoFileAMutantWritesBeforeTheNextBuild: a mutant of straygo
+// makes its test write another package's Go file into the package
+// directory. Left there, it broke every separate build after it, so all the
+// verified mutants disagreed as not viable, and the module stayed broken.
+func TestRunMovesAGoFileAMutantWritesBeforeTheNextBuild(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "straygo")
+	moved := t.TempDir()
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, Verify: 100, MoveDir: moved, Observer: &progress})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(progress.lines, "\n"))
+	}
+	for _, m := range pkgs[0].Mutants {
+		if m.Status == NotViable {
+			t.Errorf("%s:%d %s -> %s is not viable", filepath.Base(m.File), m.Line, m.From, m.To)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "zz_other.go")); !os.IsNotExist(err) {
+		t.Errorf("zz_other.go is left in the package directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(moved, "example.com", "straygo", "zz_other.go")); err != nil {
+		t.Errorf("zz_other.go was not moved: %v", err)
+	}
+	if !strings.Contains(strings.Join(progress.lines, "\n"), "moved zz_other.go to "+filepath.Join(moved, "example.com", "straygo")) {
+		t.Errorf("no note names the moved file:\n%s", strings.Join(progress.lines, "\n"))
 	}
 }

@@ -123,6 +123,11 @@ type Options struct {
 	// everything that can change them; a package whose hash is stored is
 	// reported from there without building or running anything.
 	CacheDir string
+	// MoveDir is where Go files that mutants write into a package directory
+	// are moved, under the import path of the package; empty means a
+	// directory named after the time of the run in the user's cache
+	// directory, or in the temporary directory without one.
+	MoveDir string
 	// Shard, when Count is set, keeps every Count-th mutant starting at the
 	// Index-th, so Count runs with Index 1 to Count share the work.
 	Shard Shard
@@ -307,6 +312,8 @@ func collect(ctx context.Context, pkgs []load.Package, done []Package, errs []er
 type runner struct {
 	opts Options
 	tmp  string
+	// moveDir is where Go files that mutants write go, by import path.
+	moveDir string
 	// seen counts the mutants passed to the shard so far, across packages.
 	seen int
 	// self identifies the gomagi executable in cache keys.
@@ -333,7 +340,21 @@ func newRunner(o Options, tmp string, packages int) *runner {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages)}
+	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir)}
+}
+
+// moveDir returns dir, or when it is empty a directory for this run in the
+// user's cache directory, or in the temporary directory without one. It is
+// created only when a file is moved there.
+func moveDir(dir string) string {
+	if dir != "" {
+		return dir
+	}
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "gomagi", "moved", time.Now().Format("20060102-150405")+"-"+strconv.Itoa(os.Getpid()))
 }
 
 // note sends one line about u's package to the observer.
@@ -392,6 +413,9 @@ type unit struct {
 	// original maps each rewritten copy back to the source path it replaces,
 	// because the compiler names the copy in its errors.
 	original map[string]string
+	// guard, once the mutants run, undoes what they write into the package
+	// directory.
+	guard    *guard
 	work     string
 	bin      string
 	coverBin string
@@ -579,10 +603,11 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	if err := os.MkdirAll(backup, 0o750); err != nil {
 		return res, fmt.Errorf("create backup directory: %w", err)
 	}
-	g, err := snapshot(p.Dir, backup)
+	g, err := snapshot(p.Dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(p.ImportPath)))
 	if err != nil {
 		return res, err
 	}
+	u.guard = g
 	mutants, err := r.mutate(ctx, u)
 	res.Mutants = mutants
 	res.Mutation = time.Since(start)
@@ -601,6 +626,10 @@ func (r *runner) reportUndone(u *unit, d undone) {
 	}
 	if len(d.Kept) > 0 {
 		r.note(u, "%s: the mutants changed %s; gomagi left them as they are", u.pkg.ImportPath, strings.Join(d.Kept, ", "))
+	}
+	if len(d.Moved) > 0 {
+		r.note(u, "%s: the mutants wrote Go files into the package directory; moved %s to %s",
+			u.pkg.ImportPath, listOrNone(d.Moved), u.guard.moveTo)
 	}
 }
 
@@ -2087,13 +2116,19 @@ func stopped(res gotool.Result) bool {
 	return res.TimedOut || res.OutOfMemory || res.ExitCode == schemata.ExitEndless || res.ExitCode == schemata.ExitMemory
 }
 
-// build compiles one test binary of u and counts it.
+// build compiles one test binary of u and counts it. Once mutants run, it
+// first moves the Go files they wrote into the package directory.
 func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 	if err := u.pool.acquire(ctx, u.rank, share); err != nil {
 		return err
 	}
 	defer u.pool.release(share)
 	u.builds.Add(1)
+	if u.guard != nil {
+		if err := u.guard.evict(); err != nil {
+			return err
+		}
+	}
 	return gotool.BuildTest(ctx, o)
 }
 

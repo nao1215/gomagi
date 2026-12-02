@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/gotool"
@@ -21,6 +22,10 @@ import (
 // a package directory before its mutants run and puts them back afterwards.
 // It covers the package directory and its non-package subdirectories, such
 // as testdata, not other packages, nested modules or .git.
+//
+// A new Go file is moved out of the module rather than removed, as it may be
+// the user's own. One in the package directory itself would break every
+// later build of the package, so evict moves it before each build.
 
 // Copies are kept for files up to backupFileLimit bytes, up to
 // backupTotalLimit bytes per package; a larger file that changes can only be
@@ -44,21 +49,28 @@ type entry struct {
 type guard struct {
 	root    string
 	entries map[string]entry
+	// moveTo is where new Go files go, at their path within root.
+	moveTo string
+	// mu guards moved, which evict and undo append to.
+	mu    sync.Mutex
+	moved []string
 }
 
 // undone lists, by slash-separated path within the package directory, what
 // undo removed, what it restored and what changed but was left as it is: a
 // Go source file, which the user may be editing, or a file too large to copy.
+// Moved lists the new Go files it moved to the guard's moveTo.
 type undone struct {
 	Removed  []string
 	Restored []string
 	Kept     []string
+	Moved    []string
 }
 
 // snapshot records the files under root and copies the small ones into
-// backup, a directory of gomagi's own.
-func snapshot(root, backup string) (*guard, error) {
-	g := &guard{root: root, entries: map[string]entry{}}
+// backup, a directory of gomagi's own. New Go files will go to moveTo.
+func snapshot(root, backup, moveTo string) (*guard, error) {
+	g := &guard{root: root, entries: map[string]entry{}, moveTo: moveTo}
 	var total int64
 	err := walkPackage(g.root, func(rel string, d fs.DirEntry) error {
 		info, err := d.Info()
@@ -118,9 +130,10 @@ func (g *guard) undo() (undone, error) {
 	errs = append(errs, err)
 	for _, rel := range added {
 		if gotool.IsSource(rel) {
-			u.Kept = append(u.Kept, rel)
+			errs = append(errs, g.move(rel))
 			continue
 		}
+		errs = append(errs, g.moveSources(rel))
 		errs = append(errs, os.RemoveAll(filepath.Join(g.root, filepath.FromSlash(rel))))
 		u.Removed = append(u.Removed, rel)
 	}
@@ -137,10 +150,85 @@ func (g *guard) undo() (undone, error) {
 	slices.Sort(u.Removed)
 	slices.Sort(u.Restored)
 	slices.Sort(u.Kept)
+	u.Moved = slices.Compact(slices.Sorted(slices.Values(g.moved)))
 	if err := errors.Join(errs...); err != nil {
 		return u, fmt.Errorf("undo what the mutants wrote in %s: %w", g.root, err)
 	}
 	return u, nil
+}
+
+// evict moves the Go files that appeared in the package directory itself
+// since the snapshot, which a build of the package would compile.
+func (g *guard) evict() error {
+	files, err := os.ReadDir(g.root)
+	if err != nil {
+		return fmt.Errorf("list %s: %w", g.root, err)
+	}
+	var errs []error
+	for _, f := range files {
+		if _, known := g.entries[f.Name()]; !known && !f.IsDir() && gotool.IsSource(f.Name()) {
+			errs = append(errs, g.move(f.Name()))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// moveSources moves the Go files under rel, a new directory, before it is
+// removed.
+func (g *guard) moveSources(rel string) error {
+	var sources []string
+	err := filepath.WalkDir(filepath.Join(g.root, filepath.FromSlash(rel)), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() && gotool.IsSource(path) {
+			r, err := filepath.Rel(g.root, path)
+			if err != nil {
+				return err
+			}
+			sources = append(sources, filepath.ToSlash(r))
+		}
+		return nil
+	})
+	errs := []error{err}
+	for _, src := range sources {
+		errs = append(errs, g.move(src))
+	}
+	return errors.Join(errs...)
+}
+
+// move moves rel to the same path under moveTo, copying it when a rename
+// cannot cross to there, and records it. When a file of that name was moved
+// before, the new one gets a numbered suffix.
+func (g *guard) move(rel string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	src := filepath.Join(g.root, filepath.FromSlash(rel))
+	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
+		// Another build moved it first.
+		return nil
+	}
+	dst := filepath.Join(g.moveTo, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		return fmt.Errorf("move %s: %w", rel, err)
+	}
+	// A file of the same name moved earlier stays: it may be the user's.
+	for n := 1; ; n++ {
+		if _, err := os.Lstat(dst); errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		dst = filepath.Join(g.moveTo, filepath.FromSlash(rel)) + "." + strconv.Itoa(n)
+	}
+	if err := os.Rename(src, dst); err != nil {
+		if err := copyFile(src, dst, 0o600); err != nil {
+			return fmt.Errorf("move %s: %w", rel, err)
+		}
+		if err := os.Remove(src); err != nil {
+			return fmt.Errorf("move %s: %w", rel, err)
+		}
+	}
+	g.moved = append(g.moved, rel)
+	return nil
 }
 
 // put writes the saved copy of rel back, or the link it was, or records it
