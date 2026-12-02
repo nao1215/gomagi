@@ -2,6 +2,7 @@ package mutant
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -551,11 +552,11 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		s.Fallback, s.Constant = true, true
 		return
 	}
-	t := f.info.TypeOf(operand)
+	t, ok := f.finalType(s, n, operand, stack)
 	// A constant shift or bitwise operation may take a float type from its
 	// context, as 1 << 10 does in a map[string]float64; only integers have
 	// a helper for it.
-	if untyped(t) || (s.Shape == ShapeBitwise && !integer(t)) {
+	if !ok || untyped(t) || (s.Shape == ShapeBitwise && !integer(t)) {
 		s.Fallback = true
 		return
 	}
@@ -573,6 +574,129 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 	}
 	s.TypeArg = name
 	s.CheckEach = true
+}
+
+// finalType returns the type the helper of the constant site s at n
+// computes in, from operand or, for an operand nested in a larger constant
+// expression, from that expression. It reports false when an operand does
+// not fit that type: the helper takes the operands in it, and 1<<31 + 1<<31
+// does not fit a uint32 that (1<<31 + 1<<31) >> 1 does.
+func (f *finder) finalType(s *Site, n, operand ast.Expr, stack []ast.Node) (types.Type, bool) {
+	t := f.info.TypeOf(operand)
+	if s.Shape == ShapeOrdered {
+		return t, true
+	}
+	if untyped(t) {
+		return f.nestedType(n, stack), true
+	}
+	return t, !integer(t) || holds(n, t, f.info, false)
+}
+
+// nestedType returns the integer type that the constant n, an operand
+// inside a larger constant expression, takes from that expression's context,
+// or n's own untyped type when there is none. go/types records the final
+// type only on the outermost node of a constant expression. Once n is a
+// helper call, the expression around it is computed at run time in that
+// type rather than exactly, so every value the expression holds, from the
+// leaves up, must fit the type, and an int or uint must fit in 32 bits, as
+// on 32-bit platforms; with one that does not, the result would wrap where
+// the compiler's did not.
+func (f *finder) nestedType(n ast.Expr, stack []ast.Node) types.Type {
+	own := f.info.TypeOf(n)
+	child := ast.Node(n)
+	for _, parent := range slices.Backward(stack) {
+		e, ok := parent.(ast.Expr)
+		if !ok {
+			return own
+		}
+		if !passesType(e, child) {
+			return own
+		}
+		tv, ok := f.info.Types[e]
+		if !ok || tv.Value == nil {
+			return own
+		}
+		if !untyped(tv.Type) {
+			if !integer(tv.Type) || !holds(e, tv.Type, f.info, true) {
+				return own
+			}
+			return tv.Type
+		}
+		child = e
+	}
+	return own
+}
+
+// passesType reports whether parent hands the type it takes from its
+// context down to its operand child, as arithmetic and bitwise operators do
+// and a comparison or a shift count does not.
+func passesType(parent ast.Expr, child ast.Node) bool {
+	switch p := parent.(type) {
+	case *ast.ParenExpr:
+		return true
+	case *ast.UnaryExpr:
+		return p.Op == token.SUB || p.Op == token.ADD || p.Op == token.XOR
+	case *ast.BinaryExpr:
+		return !isComparison(p.Op) && (!shift(p.Op) || child == p.X)
+	}
+	return false
+}
+
+// holds reports whether the integer values of the constant expression root
+// and of its operands, but a shift count, fit the integer type t; deep, at
+// every level of root, with int, uint and uintptr taken as 32 bits wide.
+func holds(root ast.Expr, t types.Type, info *types.Info, deep bool) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	if !ok {
+		return false
+	}
+	lo, hi := intRange(b, deep)
+	fits := func(e ast.Expr) bool {
+		v := info.Types[e].Value
+		if v == nil {
+			return true
+		}
+		v = constant.ToInt(v)
+		return v.Kind() == constant.Int && !constant.Compare(v, token.LSS, lo) && !constant.Compare(v, token.GTR, hi)
+	}
+	var visit func(e ast.Expr, depth int) bool
+	visit = func(e ast.Expr, depth int) bool {
+		if !fits(e) {
+			return false
+		}
+		if !deep && depth == 1 {
+			return true
+		}
+		switch x := e.(type) {
+		case *ast.ParenExpr:
+			return visit(x.X, depth)
+		case *ast.UnaryExpr:
+			return visit(x.X, depth+1)
+		case *ast.BinaryExpr:
+			return visit(x.X, depth+1) && (shift(x.Op) || visit(x.Y, depth+1))
+		}
+		return true
+	}
+	return visit(root, 0)
+}
+
+// intRange returns the least and the greatest value of the integer type b,
+// taking int, uint and uintptr as 32 bits wide when narrow is set and as 64
+// otherwise.
+func intRange(b *types.Basic, narrow bool) (lo, hi constant.Value) {
+	bits := map[types.BasicKind]uint{types.Int8: 8, types.Uint8: 8, types.Int16: 16, types.Uint16: 16, types.Int32: 32, types.Uint32: 32, types.Int64: 64, types.Uint64: 64}[b.Kind()]
+	if bits == 0 {
+		bits = 64
+		if narrow {
+			bits = 32
+		}
+	}
+	one := constant.MakeInt64(1)
+	if b.Info()&types.IsUnsigned != 0 {
+		return constant.MakeInt64(0), constant.BinaryOp(constant.Shift(one, token.SHL, bits), token.SUB, one)
+	}
+	half := constant.Shift(one, token.SHL, bits-1)
+	return constant.UnaryOp(token.SUB, half, 0), constant.BinaryOp(half, token.SUB, one)
 }
 
 // typeName spells t as it must appear in this file, or reports false when the
@@ -920,4 +1044,9 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 // binary reports whether sites of shape are binary expressions.
 func binary(shape Shape) bool {
 	return slices.Contains([]Shape{ShapeOrdered, ShapeEquality, ShapeArithmetic, ShapeLogical, ShapeBitwise}, shape)
+}
+
+// isComparison reports whether op compares its operands.
+func isComparison(op token.Token) bool {
+	return slices.Contains([]token.Token{token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ}, op)
 }

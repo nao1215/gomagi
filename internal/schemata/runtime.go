@@ -29,10 +29,6 @@ const (
 	ExitMemory = 98
 )
 
-// memoryCheckEvery is how many runs of the active mutant pass between two
-// reads of the runtime's memory statistics.
-const memoryCheckEvery = 4096
-
 // WithRuntime returns src, a rewritten file of the package, with the
 // helpers added: their imports on the line of the package clause, after a
 // semicolon, and their declarations after the last line. Every line of src
@@ -52,7 +48,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 	if !bytes.HasSuffix(src, []byte("\n")) {
 		b.WriteByte('\n')
 	}
-	fmt.Fprintf(&b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, memoryCheckEvery, ExitMemory)
+	fmt.Fprintf(&b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory)
 	for _, h := range binaryHelpers {
 		fmt.Fprintf(&b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
 	}
@@ -60,7 +56,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 		fmt.Fprintf(&b, "\nfunc %s[T, U _gomagiInteger](id int, x T, y U) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.mutant, h.original)
 	}
 	for _, h := range orderedHelpers {
-		fmt.Fprintf(&b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch {\n\tcase _gomagiOn(b):\n\t\treturn x %s y\n\tcase _gomagiOn(n):\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
+		fmt.Fprintf(&b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch _gomagiPick(b, n) {\n\tcase 1:\n\t\treturn x %s y\n\tcase 2:\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
 	}
 	// %= has only the removal mutant: x %= y with % swapped for * would
 	// be another operator's mutant.
@@ -75,7 +71,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 		if h.shift {
 			operand = "U"
 		}
-		fmt.Fprintf(&b, "\nfunc %s[%s](inv, rem int, p *T, y %s) {\n\tswitch {\n\tcase _gomagiOn(inv):\n\t\t*p %s y\n\tcase _gomagiOn(rem):\n\t\t*p = %s\n\tdefault:\n\t\t*p %s y\n\t}\n}\n", h.name, params, operand, h.mutant, set, h.original)
+		fmt.Fprintf(&b, "\nfunc %s[%s](inv, rem int, p *T, y %s) {\n\tswitch _gomagiPick(inv, rem) {\n\tcase 1:\n\t\t*p %s y\n\tcase 2:\n\t\t*p = %s\n\tdefault:\n\t\t*p %s y\n\t}\n}\n", h.name, params, operand, h.mutant, set, h.original)
 	}
 	return []byte(b.String()), nil
 }
@@ -87,6 +83,7 @@ var runtimeImports = []string{
 	`_gomagiOS "os"`,
 	`_gomagiMetrics "runtime/metrics"`,
 	`_gomagiStrconv "strconv"`,
+	`_gomagiRuntime "runtime"`,
 	`_gomagiAtomic "sync/atomic"`,
 }
 
@@ -95,10 +92,19 @@ var runtimeImports = []string{
 const runtimeCore = `
 var (
 	_gomagiActive = int(_gomagiEnv(%[1]q))
-	_gomagiLimit  = _gomagiEnv(%[2]q)
+	_gomagiLimit  = _gomagiNoLimit(_gomagiEnv(%[2]q))
 	_gomagiMemory = _gomagiEnv(%[3]q)
 	_gomagiHits   _gomagiAtomic.Int64
 )
+
+// _gomagiNoLimit returns n, or with n zero the greatest count, which the
+// guard then never passes.
+func _gomagiNoLimit(n int64) int64 {
+	if n == 0 {
+		return 1<<63 - 1
+	}
+	return n
+}
 
 func _gomagiEnv(name string) int64 {
 	n, err := _gomagiStrconv.ParseInt(_gomagiOS.Getenv(name), 10, 64)
@@ -108,21 +114,72 @@ func _gomagiEnv(name string) int64 {
 	return n
 }
 
-// _gomagiOn reports whether mutant id is active, and counts the run.
+// _gomagiOn reports whether mutant id is active, and counts the run. It
+// calls nothing, so the compiler inlines it into every helper and the
+// helpers into the package: a call per operator made byte scans many times
+// slower with no mutant active. Past the run count it panics, which costs
+// the inliner next to nothing, and the panic stops the process once it is
+// printed.
 func _gomagiOn(id int) bool {
-	// Every site checks its mutants on every run, so the common case, a
-	// mutant that is not active, costs one comparison.
-	if id == 0 || id != _gomagiActive {
+	if id != _gomagiActive || id == 0 {
 		return false
 	}
-	n := _gomagiHits.Add(1)
-	if _gomagiLimit > 0 && n > _gomagiLimit {
-		_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
-	}
-	if _gomagiMemory > 0 && n%%%[5]d == 0 && _gomagiHeld() > _gomagiMemory {
-		_gomagiStop(%[6]d, "gomagi: the mutant holds more than "+_gomagiStrconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
+	if _gomagiHits.Add(1) > _gomagiLimit {
+		panic(_gomagiEndless{})
 	}
 	return true
+}
+
+// _gomagiPick returns 1 when mutant a is active, 2 when b is, and 0
+// otherwise, counting the run as _gomagiOn does. It lets a helper with two
+// mutants check both within the inlining budget.
+func _gomagiPick(a, b int) int {
+	active := _gomagiActive
+	if active == 0 || (active != a && active != b) {
+		return 0
+	}
+	if _gomagiHits.Add(1) > _gomagiLimit {
+		panic(_gomagiEndless{})
+	}
+	if active == a {
+		return 1
+	}
+	return 2
+}
+
+// _gomagiEndless is the panic of a mutant past its run count. The Go
+// runtime asks a panic that ends the process for its message after the
+// deferred calls ran, and so does code that recovers it and prints it;
+// either way the process ends then with the exit code of an endless loop.
+type _gomagiEndless struct{}
+
+func (_gomagiEndless) Error() string {
+	_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
+	return ""
+}
+
+// The memory is checked after every garbage collection, which a growing
+// heap cannot avoid, by an object whose finalizer arms the next one. Unlike
+// a timer, which keeps Go from reporting a deadlock, or a goroutine of its
+// own, which a test that looks for leaked goroutines would find, it leaves
+// the process as it was.
+func init() {
+	if _gomagiActive != 0 && _gomagiMemory > 0 {
+		_gomagiArm()
+	}
+}
+
+type _gomagiCycle struct{ _ *int }
+
+func _gomagiArm() {
+	_gomagiRuntime.SetFinalizer(&_gomagiCycle{}, _gomagiAfterGC)
+}
+
+func _gomagiAfterGC(*_gomagiCycle) {
+	if _gomagiHeld() > _gomagiMemory {
+		_gomagiStop(%[5]d, "gomagi: the mutant holds more than "+_gomagiStrconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
+	}
+	_gomagiArm()
 }
 
 // _gomagiHeld returns the memory the Go runtime holds and has not returned
@@ -172,18 +229,22 @@ func _gomagiNeg[T _gomagiNumber](id int, x T) T {
 	return -x
 }
 
+// _gomagiLand is x && y(), or x || y() with id active: either returns x
+// when x alone decides, which && does for false and || for true. One call
+// of y keeps it within the inlining budget.
 func _gomagiLand(id int, x bool, y func() bool) bool {
-	if _gomagiOn(id) {
-		return x || y()
+	if x == _gomagiOn(id) {
+		return x
 	}
-	return x && y()
+	return y()
 }
 
+// _gomagiLor is x || y(), or x && y() with id active, in the same way.
 func _gomagiLor(id int, x bool, y func() bool) bool {
-	if _gomagiOn(id) {
-		return x && y()
+	if x != _gomagiOn(id) {
+		return x
 	}
-	return x || y()
+	return y()
 }
 
 func _gomagiStrAddAssign[T ~string](rem int, p *T, y T) {

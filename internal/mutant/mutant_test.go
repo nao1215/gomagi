@@ -7,6 +7,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -196,6 +197,66 @@ func TestFindMovesASiteWhoseTypeNameIsHidden(t *testing.T) {
 			}
 			if len(got) != 1 || got[0] != c.fallback {
 				t.Errorf("the constant site falls back %v, want one that falls back %v\n%s", got, c.fallback, src)
+			}
+		})
+	}
+}
+
+// TestFindNamesTheTypeOfANestedConstant: go/types records the type a
+// constant expression takes from its context only on its outermost node, so
+// b<<32 in case a | b<<32 stays untyped there. rivo/uniseg's state tables
+// compiled 358 such mutants one at a time.
+func TestFindNamesTheTypeOfANestedConstant(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		// want maps each operator of the generated sites to its type
+		// argument, or to "fallback" for one compiled on its own.
+		want map[token.Token]string
+	}{
+		{
+			"a shift inside a typed case value takes the type of the switch",
+			"package p\nconst a, b = 1, 2\nfunc f(x uint64) bool {\n\tswitch x {\n\tcase a | b<<32:\n\t\treturn true\n\t}\n\treturn false\n}",
+			map[token.Token]string{token.OR: "uint64", token.SHL: "uint64"},
+		},
+		{
+			"parentheses and a unary minus pass the type through",
+			"package p\nfunc f() int16 { return 3 * -(1 << 4) }",
+			map[token.Token]string{token.MUL: "int16", token.SUB: "int16", token.SHL: "int16"},
+		},
+		{
+			"a value the type cannot hold midway keeps the whole expression constant",
+			"package p\nfunc f() uint32 { return (1<<31 + 1<<31) >> 1 }",
+			map[token.Token]string{token.SHR: "fallback", token.ADD: "fallback", token.SHL: "fallback"},
+		},
+		{
+			"an int must fit in 32 bits, as it does on 32-bit platforms",
+			"package p\nfunc f() int { return 1<<40 | 1 }",
+			map[token.Token]string{token.OR: "int", token.SHL: "fallback"},
+		},
+		{
+			"a float context stays constant",
+			"package p\nfunc f() float64 { return 1<<10 | 1<<11 }",
+			map[token.Token]string{token.OR: "fallback", token.SHL: "fallback"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := map[token.Token]string{}
+			for _, s := range find(t, c.src) {
+				v := s.TypeArg
+				if s.Fallback {
+					v = "fallback"
+				}
+				if prev, seen := got[s.Op]; seen && prev != v {
+					t.Errorf("two %s sites differ: %q and %q", s.Op, prev, v)
+				}
+				got[s.Op] = v
+			}
+			if !maps.Equal(got, c.want) {
+				t.Errorf("got %v, want %v\n%s", got, c.want, c.src)
 			}
 		})
 	}

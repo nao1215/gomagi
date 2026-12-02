@@ -19,7 +19,7 @@ func TestRuntimeCompilesBesideTheNamesItImports(t *testing.T) {
 
 func cmp(a, b []byte) error { return nil }
 
-var os, metrics, strconv, atomic int
+var os, metrics, strconv, runtime, atomic int
 `
 	if err := checkWithRuntime(t, src); err != nil {
 		t.Errorf("the runtime does not type-check beside the package: %v", err)
@@ -105,7 +105,7 @@ func TestWithRuntimeKeepsEveryLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"\n\nvar _ = os.Args\n"
+	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiRuntime \"runtime\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"\n\nvar _ = os.Args\n"
 	if !strings.HasPrefix(string(got), wantStart) {
 		t.Errorf("WithRuntime starts with\n%s\nwant\n%s", got[:min(len(got), len(wantStart))], wantStart)
 	}
