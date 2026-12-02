@@ -339,7 +339,10 @@ const maxOutput = 1 << 20
 // Execute runs r and reports how it ended. A non-zero exit is a failure, not
 // an error; an error means the binary could not be started.
 func Execute(ctx context.Context, r Run) (Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, r.Timeout)
+	// The time limit starts with the process: it bounds what the tests do,
+	// and on a loaded Windows runner the preparation alone outlasted a
+	// two-second limit.
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	args := r.Args
 	if r.TestLog != "" {
@@ -370,6 +373,8 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
+	limit := time.AfterFunc(r.Timeout, cancel)
+	defer limit.Stop()
 	if err := g.started(); err != nil {
 		return Result{}, errors.Join(err, g.kill(), cmd.Wait())
 	}
@@ -382,14 +387,20 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
 	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
+	return settle(res, r.Bin, cmd, err, exceeded, ctx.Err() != nil, killErr)
+}
+
+// settle tells from how the process of bin ended whether res passed, failed,
+// timed out or went past the memory limit.
+func settle(res Result, bin string, cmd *exec.Cmd, err error, exceeded, stopped bool, killErr error) (Result, error) {
 	if killErr != nil {
-		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
+		return res, fmt.Errorf("stop %s past the memory limit: %w", bin, killErr)
 	}
 	if exceeded {
 		res.OutOfMemory = true
 		return res, nil
 	}
-	if ctx.Err() != nil {
+	if stopped {
 		res.TimedOut = true
 		return res, nil
 	}
@@ -411,7 +422,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		res.ExitCode = exitErr.ExitCode()
 		return res, nil
 	}
-	return res, fmt.Errorf("run %s: %w", r.Bin, err)
+	return res, fmt.Errorf("run %s: %w", bin, err)
 }
 
 // inherited returns the environment of gomagi without the variables that

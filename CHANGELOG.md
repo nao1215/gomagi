@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A run's time limit starts when its test process starts instead of before gomagi prepares the process, which on a loaded Windows runner outlasted a two-second limit and stopped gomagi with "start ...: context deadline exceeded".
 - A test process waiting for a worker behind a larger one that gave up, as one does when its package's run is cancelled, now starts at once instead of at the next process's end.
 - With `--cache`, a mutant whose separate build did not compile shows in the progress when its result comes from the cache, as it does in a fresh run.
 
