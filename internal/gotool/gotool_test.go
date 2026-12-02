@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -102,9 +103,7 @@ func TestExecuteSetsUpRapidForMutationTesting(t *testing.T) {
 		{"a seed the environment chose stays", "42", "shrink=0s seed=42 nofailfile=true"},
 	}
 	bin := filepath.Join(t.TempDir(), "p.test")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \"shrink=$RAPID_SHRINKTIME seed=$RAPID_SEED nofailfile=$RAPID_NOFAILFILE\"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
-		t.Fatal(err)
-	}
+	writeExecutable(t, bin, "#!/bin/sh\necho \"shrink=$RAPID_SHRINKTIME seed=$RAPID_SEED nofailfile=$RAPID_NOFAILFILE\"\n")
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("RAPID_SHRINKTIME", "30s")
@@ -269,9 +268,7 @@ func TestListTestsStopsABinaryThatHangs(t *testing.T) {
 	dir := t.TempDir()
 	script := func(name, body string) string {
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil { // #nosec G306 -- an executable this test runs.
-			t.Fatal(err)
-		}
+		writeExecutable(t, path, "#!/bin/sh\n"+body)
 		return path
 	}
 	// The scripts are written before the test runs in parallel: a process
@@ -368,10 +365,21 @@ func echoScript(t *testing.T, body string) string {
 		t.Skip("the stand-in test binary is a shell script")
 	}
 	bin := filepath.Join(t.TempDir(), "p.test")
-	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \""+body+"\"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+	writeExecutable(t, bin, "#!/bin/sh\necho \""+body+"\"\n")
+	return bin
+}
+
+// writeExecutable writes an executable file while no process starts. A
+// process another test starts meanwhile would inherit the file still open
+// for writing until it runs its own program, and running the file then
+// fails with "text file busy".
+func writeExecutable(t *testing.T, path, content string) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	if err := os.WriteFile(path, []byte(content), 0o700); err != nil { // #nosec G306 -- the file must be executable.
 		t.Fatal(err)
 	}
-	return bin
 }
 
 func TestWriteOverlay(t *testing.T) {
