@@ -2,10 +2,12 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 )
 
@@ -31,7 +33,9 @@ func copyFixture(t *testing.T, fixture string) string {
 	return dir
 }
 
-func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
+// run runs gomagi on a copy of fixture with o and returns each mutant's
+// status by its place and change.
+func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	t.Helper()
 	dir := copyFixture(t, fixture)
 	o.Dir, o.Patterns, o.MemoryLimit = dir, []string{"."}, 1<<30
@@ -40,7 +44,7 @@ func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
 	}
 	pkgs, err := Run(context.Background(), o)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	got := map[string]Status{}
 	for _, p := range pkgs {
@@ -48,26 +52,37 @@ func outcomes(t *testing.T, fixture string, o Options) map[string]Status {
 			got[place(m)+" "+m.To] = m.Status
 		}
 	}
-	return got
+	return got, nil
 }
 
-// metamorphic runs fixture six times and checks every relation on the
-// outcomes: a second default run, --workers 1 and 4, --covering-only, and
-// the odd lines alone, as --diff would select them.
+// metamorphic runs fixture six times at once, each in its own copy, and
+// checks every relation on the outcomes: a second default run, --workers 1
+// and 4, --covering-only, and the odd lines alone, as --diff would select
+// them. The runs used to go one after another, and these tests took most
+// of the time of every mutant of the engine that gomagi runs on itself.
 func metamorphic(t *testing.T, fixture string) {
 	t.Helper()
 	t.Parallel()
-	first := outcomes(t, fixture, Options{})
-	if second := outcomes(t, fixture, Options{}); !maps.Equal(first, second) {
+	opts := []Options{{}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}}
+	got := make([]map[string]Status, len(opts))
+	errs := make([]error, len(opts))
+	var wg sync.WaitGroup
+	for i, o := range opts {
+		wg.Go(func() { got[i], errs[i] = run(t, fixture, o) })
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	first, second, one, four, covering, odd := got[0], got[1], got[2], got[3], got[4], got[5]
+	if !maps.Equal(first, second) {
 		t.Errorf("the first run gives\n%v\nthe second gives\n%v", first, second)
 	}
-	one, four := outcomes(t, fixture, Options{Workers: 1}), outcomes(t, fixture, Options{Workers: 4})
 	if !maps.Equal(one, four) {
 		t.Errorf("--workers 1 gives\n%v\n--workers 4 gives\n%v", one, four)
 	}
 	// --covering-only skips the whole-suite check, so it can only turn a
 	// kill into a survivor.
-	covering := outcomes(t, fixture, Options{SkipSuite: true})
 	if len(first) != len(covering) {
 		t.Fatalf("%d mutants with the whole suite, %d with --covering-only", len(first), len(covering))
 	}
@@ -78,7 +93,6 @@ func metamorphic(t *testing.T, fixture string) {
 	}
 	// Whatever lines --diff keeps, their mutants end as in a run of every
 	// line.
-	odd := outcomes(t, fixture, Options{Include: func(_ string, line int) bool { return line%2 == 1 }})
 	for m, s := range odd {
 		if first[m] != s {
 			t.Errorf("%s: %s on odd lines only, %s in the whole run", m, s, first[m])
