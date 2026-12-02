@@ -2,11 +2,12 @@ name: ThirdParty
 
 # Runs gomagi on Go modules nobody here maintains, each pinned to a commit
 # in e2e/thirdparty/thirdparty.atago.yaml: the whole module, with --verify,
-# a clean checkout afterwards and no test process left behind. Each module
-# is its own job so a failure points at one module. A run takes minutes to
-# tens of minutes per module and depends on GitHub to clone them, so it runs
-# on main, weekly and on demand rather than gating pull requests. Failures
-# are gomagi's to fix; nothing is reported upstream.
+# a clean checkout afterwards and no test process left behind, on Linux,
+# macOS and Windows. Each module and system is its own job so a failure
+# points at one of them. A run takes minutes to tens of minutes per module
+# and depends on GitHub to clone them, so it runs on main, weekly and on
+# demand rather than gating pull requests. Failures are gomagi's to fix;
+# nothing is reported upstream.
 on:
   workflow_dispatch:
   push:
@@ -26,12 +27,14 @@ concurrency:
 
 jobs:
   thirdparty:
-    name: thirdparty (${{ matrix.module }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    name: thirdparty (${{ matrix.module }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # samber/lo took 31 minutes on macOS and 38 on Windows, 7 on Linux.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 60 || 90 }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
         module:
           - google/uuid
           - spf13/pflag
@@ -50,6 +53,19 @@ jobs:
           - gobwas/glob
           - valyala/fastjson
           - urfave/cli
+        # These take 10 to 40 minutes on Linux, too close to the job's limit
+        # on the slower macOS and Windows runners.
+        exclude:
+          - {os: macos-latest, module: go-chi/chi}
+          - {os: macos-latest, module: tidwall/gjson}
+          - {os: macos-latest, module: sergi/go-diff}
+          - {os: windows-latest, module: go-chi/chi}
+          - {os: windows-latest, module: tidwall/gjson}
+          - {os: windows-latest, module: sergi/go-diff}
+          # Its TestPatternMatch checks each pattern against filepath.Match,
+          # which treats a backslash as a path separator on Windows, so the
+          # suite fails there without gomagi.
+          - {os: windows-latest, module: gobwas/glob}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,8 +78,17 @@ jobs:
         with:
           version: v0.29.1
       - name: Run gomagi on ${{ matrix.module }}
+        shell: bash
         env:
           MODULE: ${{ matrix.module }}
         run: |
-          go build -trimpath -o gomagi ./cmd/gomagi
-          GOCACHE="$(go env GOCACHE)" GOMAGI="$PWD/gomagi" atago run --ci --filter "$MODULE (" e2e/thirdparty
+          if [ "$RUNNER_OS" = Windows ]; then
+            # The scenarios' shell steps are POSIX shell, and atago runs
+            # gomagi itself without a shell, so it needs a Windows path.
+            export ATAGO_SHELL='C:\Program Files\Git\bin\bash.exe'
+            bin="$(cygpath -m "$PWD")/gomagi.exe"
+          else
+            bin="$PWD/gomagi"
+          fi
+          go build -trimpath -o "$bin" ./cmd/gomagi
+          GOCACHE="$(go env GOCACHE)" GOMAGI="$bin" atago run --ci --filter "$MODULE (" e2e/thirdparty

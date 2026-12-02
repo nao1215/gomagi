@@ -24,7 +24,7 @@ The [README](https://github.com/nao1215/gomagi#testing) lists the testing techni
 
 ## Third-party modules
 
-gomagi runs with `--verify 20` on 17 pinned modules on every push to main and weekly ([e2e/thirdparty](https://github.com/nao1215/gomagi/tree/main/e2e/thirdparty)), and 56 more were run by hand in December 2026. A module passes when gomagi finishes, every verified mutant agrees with its separate build, the clone is unchanged and no test process is left. What they found, all fixed in gomagi:
+gomagi runs with `--verify 20` on 17 pinned modules on every push to main and weekly on Linux, 14 of them on macOS and 13 on Windows ([e2e/thirdparty](https://github.com/nao1215/gomagi/tree/main/e2e/thirdparty)), and 56 more were run by hand in December 2026. A module passes when gomagi finishes, every verified mutant agrees with its separate build, the clone is unchanged and no test process is left. What they found, all fixed in gomagi:
 
 | Module | Problem | Fixed in |
 |---|---|---|
