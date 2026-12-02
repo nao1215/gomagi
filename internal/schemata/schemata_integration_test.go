@@ -2,6 +2,7 @@ package schemata
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -12,9 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
@@ -357,4 +360,253 @@ func runActive(t tb, bin, active string) string {
 		t.Fatalf("mutants %s: %v\n%s", active, err, out)
 	}
 	return string(out)
+}
+
+// TestNestedConstantsKeepTheirValues: a constant inside a larger constant
+// expression becomes a helper call in the type the expression takes from its
+// context. With no mutant active the program prints what the original
+// prints, and each mutant prints what the program compiled with only that
+// mutant prints, where that compiles.
+func TestNestedConstantsKeepTheirValues(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program per mutant")
+	}
+	src := `package main
+
+const a, b = 1, 2
+
+func main() {
+	var x uint64 = 1<<32 | 1
+	switch x {
+	case a | b<<31:
+		println("case")
+	default:
+		println("default")
+	}
+	var y int16 = 3 * -(1 << 4)
+	println(y)
+	var z uint32 = (1<<31 + 1<<31) >> 1
+	println(z)
+	var w uint8 = 0xf0 &^ (1<<4 | 1<<5)
+	println(w)
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	switched := 0
+	for _, s := range sites {
+		if !s.Fallback {
+			switched++
+		}
+	}
+	// The shifts and ors inside the case value and y, and the outer
+	// operators; z's inner sum would wrap in uint32, so it stays constant.
+	if switched < 8 {
+		t.Fatalf("%d of %d sites switched, want at least 8", switched, len(sites))
+	}
+	bin := build(t, src, sites)
+	if got, want := runWith(t, bin, 0), runWith(t, build(t, src, nil), 0); got != want {
+		t.Fatalf("with no mutant active the rewritten program printed\n%s\nthe original\n%s", got, want)
+	}
+	for i := range sites {
+		s := &sites[i]
+		if s.Fallback {
+			continue
+		}
+		for _, m := range s.Mutants {
+			one, ok := buildPlain(t, string(mutant.Apply([]byte(src), s, m)))
+			if !ok {
+				continue
+			}
+			if got, want := runWith(t, bin, m.ID), runWith(t, one, 0); got != want {
+				t.Errorf("mutant %d (%s at %d) printed\n%s\ncompiled alone\n%s", m.ID, m.To, s.OpOffset, got, want)
+			}
+		}
+	}
+}
+
+// buildPlain compiles src as it is and reports false when it does not
+// compile.
+func buildPlain(t *testing.T, src string) (string, bool) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, b := range map[string]string{"go.mod": "module example.com/p\n\ngo 1.26\n", "main.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(b), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(dir, "p"+exe)
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", bin, ".") // #nosec G204 -- bin is inside this test's temporary directory.
+	cmd.Dir = dir
+	return bin, cmd.Run() == nil
+}
+
+// TestEveryHelperInlines: an operator becomes a helper call, and the
+// compiler inlines a function only below a cost budget. A helper over the
+// budget is a function call per operator, which made the suite of
+// buger/jsonparser, whose byte scans run billions of comparisons, take 157
+// seconds in place of 7 with no mutant active.
+func TestEveryHelperInlines(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program")
+	}
+	src := `package main
+
+func main() {
+	a, b, u, x, s := 7, 3, uint(2), len("x") > 0, "s"
+	f := 1.5
+	_ = a+b + a-b + a*b + a/b + a%b + a&b + a|b + a^b + a&^b + a<<u + a>>u + -a
+	_ = f*f - f/f
+	_ = a < b || a <= b && a > b || a >= b || a == b || a != b
+	_ = x && x || x
+	a += b; a -= b; a *= b; a /= b; a %= b; a &= b; a |= b; a ^= b; a &^= b; a <<= u; a >>= u
+	s += "!"
+	a++
+	b--
+	for i := 0; i < 3; i++ {
+		if i > 1 {
+			break
+		}
+	}
+	println(a, b, s, x)
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewritten, err := WithRuntime(Rewrite(map[string][]byte{"/p/main.go": []byte(src)}, mutant.Find(fset, []*ast.File{file}, info, pkg))["/p/main.go"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, b := range map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.26\n"), "main.go": rewritten} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-gcflags=-m=2", "-o", filepath.Join(dir, "p"+exe), ".") // #nosec G204 -- the output is inside this test's temporary directory.
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	used := 0
+	for line := range strings.Lines(string(out)) {
+		// The functions that start the guards and stop the process run once
+		// per process, not per operator.
+		if strings.Contains(line, "cannot inline _gomagi") && !slices.ContainsFunc([]string{"_gomagiEnv:", "_gomagiNoLimit:", "_gomagiStop:", "_gomagiHeld:", "_gomagiEndless.Error:", "_gomagiArm:", "_gomagiAfterGC:"}, func(f string) bool { return strings.Contains(line, f) }) {
+			t.Errorf("%s", strings.TrimSpace(line))
+		}
+		if strings.Contains(line, "can inline _gomagi") {
+			used++
+		}
+	}
+	if used == 0 {
+		t.Fatalf("the compiler reported no helper:\n%s", out)
+	}
+}
+
+// TestGuardsLeaveTheProcessAsItWas: the guards that stop an endless or a
+// memory-hungry mutant must not change how the process otherwise ends. A
+// timer that checked them every few milliseconds kept Go from reporting a
+// deadlock, so a mutant of nao1215/imaging that blocks on a full channel
+// waited for the clock instead of failing at once.
+func TestGuardsLeaveTheProcessAsItWas(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles programs")
+	}
+	cases := []struct {
+		name string
+		body string
+		env  []string
+		exit int
+		out  string
+	}{
+		{
+			name: "a deadlock is reported by Go",
+			body: "\tn := 0\n\tfor i := 0; i < 3; i++ {\n\t\tn += i\n\t}\n\tc := make(chan int)\n\tc <- n\n",
+			exit: 2, out: "all goroutines are asleep",
+		},
+		{
+			name: "an endless loop stops at the run count",
+			body: "\tn := 0\n\tfor i := 0; i < 3; i++ {\n\t\tn += i\n\t}\n\tprintln(n)\n",
+			env:  []string{EnvActive + "=inc"},
+			exit: ExitEndless, out: "stopping it as an endless loop",
+		},
+		{
+			name: "an endless loop stops at the run count though a deferred recover repanics",
+			body: "\tdefer func() {\n\t\tif r := recover(); r != nil {\n\t\t\tpanic(r)\n\t\t}\n\t}()\n\tn := 0\n\tfor i := 0; i < 3; i++ {\n\t\tn += i\n\t}\n\tprintln(n)\n",
+			env:  []string{EnvActive + "=inc"},
+			exit: ExitEndless, out: "stopping it as an endless loop",
+		},
+		{
+			name: "a growing heap stops at the memory limit",
+			body: "\tvar keep [][]byte\n\tfor i := 0; i < 1<<20; i++ {\n\t\tkeep = append(keep, make([]byte, 1<<20))\n\t\t_ = i * 2\n\t}\n\tprintln(len(keep))\n",
+			env:  []string{EnvActive + "=99", EnvHitLimit + "=0", EnvMemoryLimit + "=" + strconv.Itoa(256<<20)},
+			exit: ExitMemory, out: "bytes; stopping it",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package main\n\nfunc main() {\n" + c.body + "}\n"
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "/p/main.go", src, parser.ParseComments)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+			pkg, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+			env := slices.Clone(c.env)
+			for i, kv := range env {
+				if kv != EnvActive+"=inc" {
+					continue
+				}
+				// i++ turned into i-- never reaches 3.
+				for _, s := range sites {
+					if s.Op == token.INC {
+						env[i] = EnvActive + "=" + strconv.Itoa(s.Mutants[0].ID)
+					}
+				}
+			}
+			bin := build(t, src, sites)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, bin) // #nosec G204 -- bin is inside this test's temporary directory.
+			cmd.Env = append(os.Environ(), append([]string{EnvActive + "=1", EnvHitLimit + "=1000", EnvMemoryLimit + "=" + strconv.Itoa(1<<30)}, env...)...)
+			out, err := cmd.CombinedOutput()
+			if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
+				t.Fatal(err)
+			}
+			if ctx.Err() != nil {
+				t.Fatalf("the program did not end within 20 s:\n%s", out)
+			}
+			if got := cmd.ProcessState.ExitCode(); got != c.exit || !strings.Contains(string(out), c.out) {
+				t.Errorf("exit %d with\n%s\nwant exit %d with %q", got, out, c.exit, c.out)
+			}
+		})
+	}
 }
