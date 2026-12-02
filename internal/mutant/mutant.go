@@ -37,7 +37,8 @@ const (
 	// InvertBitwise swaps & and |, << and >>, and turns ^ and &^ into &.
 	InvertBitwise Kind = "INVERT_BITWISE"
 	// InvertBitwiseAssignments does the same to &=, |=, ^=, &^=, <<= and >>=.
-	InvertBitwiseAssignments Kind = "INVERT_BITWISE_ASSIGNMENTS"
+	// gremlins names it INVERT_BWASSIGN in its reports.
+	InvertBitwiseAssignments Kind = "INVERT_BWASSIGN"
 )
 
 // Kinds lists every kind in the order the documentation shows them, with
