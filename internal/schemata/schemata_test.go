@@ -383,6 +383,26 @@ func TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne(t *testing.T) {
 			want: "package p\n\nfunc f(a int) (n int, err error) {\n\tx, err := _gomagiAdd(1, a,1), error(nil)\n\treturn x, err\n}\n",
 		},
 		{
+			name: "a function after one with a compiler directive is still split",
+			src:  "package p\n\n//go:noinline\nfunc f(a, b int) int { return a + b }\n\nfunc g(a, b int) int { return a - b }\n",
+			want: "package p\n\n//go:noinline\nfunc f(a, b int) int { return _gomagiAdd(1, a , b) }\n\nfunc g(a, b int) int {if !_gomagiIn(2, 2) { return a - b } else {\n//line /p/p.go:6:23\n return _gomagiSub(2, a , b) }}\n",
+		},
+		{
+			name: "a := that declares only new names lets the body be split",
+			src:  "package p\n\nfunc f(a int) int {\n\tx := a + 1\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(a int) int {if !_gomagiIn(1, 1) {\n\tx := a + 1\n\treturn x\n} else {\n//line /p/p.go:3:20\n\n\tx := _gomagiAdd(1, a , 1)\n\treturn x\n}}\n",
+		},
+		{
+			name: "a := that redeclares a result after another statement keeps the helpers in place",
+			src:  "package p\n\nfunc f(a int) (n int, err error) {\n\tn = a\n\tx, err := a+1, error(nil)\n\treturn x, err\n}\n",
+			want: "package p\n\nfunc f(a int) (n int, err error) {\n\tn = a\n\tx, err := _gomagiAdd(1, a,1), error(nil)\n\treturn x, err\n}\n",
+		},
+		{
+			name: "a site right after the opening brace starts the switched copy",
+			src:  "package p\n\nfunc f(a int) int {a++; return a}\n",
+			want: "package p\n\nfunc f(a int) int {if !_gomagiIn(1, 1) {a++; return a} else {\n//line /p/p.go:3:20\n_gomagiInc(1, &(a)); return a}}\n",
+		},
+		{
 			name: "a package variable keeps the helpers in place",
 			src:  "package p\n\nvar x = len(\"ab\") + 1\n",
 			want: "package p\n\nvar x = _gomagiAdd[int](1, len(\"ab\") , 1)\n",
@@ -427,4 +447,16 @@ func inPlace(sources map[string][]byte, sites []mutant.Site) map[string][]byte {
 		out[file] = apply(sources[file], es)
 	}
 	return out
+}
+
+func TestIdentByte(t *testing.T) {
+	t.Parallel()
+	for c, want := range map[byte]bool{
+		'_': true, '0': true, '9': true, 'a': true, 'z': true, 'A': true, 'Z': true, 0x80: true, 0xff: true,
+		'/': false, ':': false, '`': false, '{': false, '@': false, '[': false, 0x7f: false, ' ': false, '(': false,
+	} {
+		if got := identByte(c); got != want {
+			t.Errorf("identByte(%q) = %t, want %t", c, got, want)
+		}
+	}
 }

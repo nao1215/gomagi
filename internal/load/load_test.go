@@ -3,8 +3,10 @@ package load
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/nao1215/gomagi/internal/mutant"
@@ -91,5 +93,96 @@ func TestPackagesStopsWhenCancelled(t *testing.T) {
 	}
 	if _, err := Packages(ctx, dir, []string{"."}, "", nil); !errors.Is(err, context.Canceled) {
 		t.Errorf("Packages after cancel = %v, want context.Canceled", err)
+	}
+}
+
+// writeModule writes files, by path relative to a new temporary directory,
+// and returns the directory.
+func writeModule(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+func TestPackagesLoadsTheFilesOfTheBuildTags(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"go.mod":   "module example.com/tagged\n\ngo 1.26\n",
+		"plain.go": "package tagged\n\n// F adds one.\nfunc F(x int) int { return x + 1 }\n",
+		"extra.go": "//go:build extra\n\npackage tagged\n\n// G subtracts one.\nfunc G(x int) int { return x - 1 }\n",
+	})
+	cases := []struct {
+		tags  string
+		files []string
+	}{
+		{tags: "", files: []string{"plain.go"}},
+		{tags: "extra", files: []string{"extra.go", "plain.go"}},
+	}
+	for _, c := range cases {
+		pkgs, err := Packages(context.Background(), dir, []string{"."}, c.tags, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for path := range pkgs[0].Sources {
+			got = append(got, filepath.Base(path))
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, c.files) {
+			t.Errorf("tags %q: sources %v, want %v", c.tags, got, c.files)
+		}
+	}
+}
+
+// TestPackagesSkipsAPackageWithOnlyTests: a directory of test files only
+// comes first in ./... and must not end the packages after it.
+func TestPackagesSkipsAPackageWithOnlyTests(t *testing.T) {
+	t.Parallel()
+	dir := writeModule(t, map[string]string{
+		"go.mod":      "module example.com/m\n\ngo 1.26\n",
+		"a/a_test.go": "package a\n",
+		"b/b.go":      "package b\n\n// F adds one.\nfunc F(x int) int { return x + 1 }\n",
+	})
+	pkgs, err := Packages(context.Background(), dir, []string{"./..."}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 || pkgs[0].ImportPath != "example.com/m/b" {
+		t.Errorf("packages %+v, want example.com/m/b only", pkgs)
+	}
+}
+
+// TestPackagesOutsideAModule: in GOPATH mode a package has no module, and
+// its directory stands for the module's.
+func TestPackagesOutsideAModule(t *testing.T) {
+	t.Setenv("GO111MODULE", "off")
+	dir := writeModule(t, map[string]string{
+		"gp.go": "package gp\n\nconst name = \"onions\"\n\n// F adds one.\nfunc F(x int) int { return x + 1 }\n\n// Buffer has a constant capacity that turns negative with 5 - len(name).\nfunc Buffer() []byte { return make([]byte, 0, 5+len(name)) }\n",
+	})
+	pkgs, err := Packages(context.Background(), dir, []string{"."}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pkgs[0]
+	if p.ModuleDir != dir || p.ModulePath != "" || p.GoVersion != "" {
+		t.Errorf("module dir %q, path %q, go %q, want %q, \"\", \"\"", p.ModuleDir, p.ModulePath, p.GoVersion, dir)
+	}
+	notViable := map[int]bool{}
+	for _, s := range p.Sites {
+		for _, m := range s.Mutants {
+			notViable[s.Line] = m.NotViable
+		}
+	}
+	if want := map[int]bool{6: false, 9: true}; !maps.Equal(notViable, want) {
+		t.Errorf("not viable by line %v, want %v", notViable, want)
 	}
 }

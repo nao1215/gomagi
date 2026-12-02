@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -43,5 +45,24 @@ func TestReadTestLog(t *testing.T) {
 	}
 	if _, err := ReadTestLog(filepath.Join(dir, "missing"), dir); err == nil {
 		t.Error("a missing log returned no error")
+	}
+}
+
+// TestReadTestLogReadsALongLine: a test may look up a path far longer than
+// the scanner's first buffer.
+func TestReadTestLogReadsALongLine(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	name := strings.Repeat("d/", 50_000) + "f"
+	path := filepath.Join(t.TempDir(), "testlog")
+	if err := os.WriteFile(path, []byte(testLogHeader+"stat "+name+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadTestLog(path, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(dir, name)}; !slices.Equal(got.Stat, want) {
+		t.Errorf("ReadTestLog read %d stat entries, want the one long path", len(got.Stat))
 	}
 }
