@@ -29,7 +29,8 @@ jobs:
   thirdparty:
     name: thirdparty (${{ matrix.module }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # samber/lo took 31 minutes on macOS and 38 on Windows, 7 on Linux.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 60 || 90 }}
     strategy:
       fail-fast: false
       matrix:
