@@ -76,7 +76,7 @@ jobs:
       - name: Install atago
         uses: nao1215/setup-atago@e573acee4be10bbfc6089f3319cb406918d566fa # v0.1.6
         with:
-          version: v0.29.1
+          version: v0.31.0
       - name: Run gomagi on ${{ matrix.module }}
         shell: bash
         env:

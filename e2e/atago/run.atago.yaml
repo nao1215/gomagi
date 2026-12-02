@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/v0.29.1/schema/atago.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/v0.31.0/schema/atago.schema.json
 # Black-box behavior of gomagi run on the calc fixture module (testdata/calc):
 # the summary, the JSON report, thresholds, verification and flag errors.
 # make e2e builds gomagi and passes its path in GOMAGI, and passes GOCACHE so
@@ -11,9 +11,9 @@ suite:
 scenarios:
   - name: the summary lists the lived mutants and the totals
     steps: &calc
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --memory-limit 256 .
           cwd: calc
@@ -34,9 +34,9 @@ scenarios:
 
   - name: the JSON report keeps the gremlins fields and names the killing test
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --output report.json .
           cwd: calc
@@ -63,9 +63,9 @@ scenarios:
 
   - name: a mutation score below --min-score exits 3
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --min-score 95 .
           cwd: calc
@@ -77,9 +77,9 @@ scenarios:
 
   - name: verification compiles switched mutants on their own and agrees
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --verify 5 .
           cwd: calc
@@ -91,9 +91,9 @@ scenarios:
 
   - name: --diff mutates only the lines changed since a revision
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           shell: true
           cwd: calc
@@ -116,9 +116,9 @@ scenarios:
 
   - name: --min-score passes a change that leaves no mutant to score
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           shell: true
           cwd: calc
@@ -141,11 +141,11 @@ scenarios:
 
   - name: a package whose tests already fail is reported after the others finish
     steps:
-      - fixture: {file: mixed/go.mod, from: ../../testdata/mixed/go.mod}
-      - fixture: {file: mixed/good/good.go, from: ../../testdata/mixed/good/good.go}
-      - fixture: {file: mixed/good/good_test.go, from: ../../testdata/mixed/good/good_test.go}
-      - fixture: {file: mixed/bad/bad.go, from: ../../testdata/mixed/bad/bad.go}
-      - fixture: {file: mixed/bad/bad_test.go, from: ../../testdata/mixed/bad/bad_test.go}
+      - fixture: {path: mixed/go.mod, from: ../../testdata/mixed/go.mod}
+      - fixture: {path: mixed/good/good.go, from: ../../testdata/mixed/good/good.go}
+      - fixture: {path: mixed/good/good_test.go, from: ../../testdata/mixed/good/good_test.go}
+      - fixture: {path: mixed/bad/bad.go, from: ../../testdata/mixed/bad/bad.go}
+      - fixture: {path: mixed/bad/bad_test.go, from: ../../testdata/mixed/bad/bad_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 ./...
           cwd: mixed
@@ -159,9 +159,9 @@ scenarios:
 
   - name: every run includes the logical, loop-control, assignment and bitwise kinds
     steps:
-      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
-      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
-      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      - fixture: {path: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {path: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {path: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --output report.json .
           cwd: ops
@@ -266,9 +266,9 @@ scenarios:
 
   - name: the shards of a run hold every mutant once
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 1/2 .
           cwd: calc
@@ -288,9 +288,9 @@ scenarios:
 
   - name: an .html output is a page with the lived mutants and their source
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --output report.html .
           cwd: calc
@@ -306,9 +306,9 @@ scenarios:
 
   - name: --cache reuses the result of a package that did not change
     steps:
-      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
-      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
-      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      - fixture: {path: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {path: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {path: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --cache .
           cwd: ops
@@ -339,9 +339,9 @@ scenarios:
 
   - name: --matrix names how many mutants each test kills
     steps:
-      - fixture: {file: calc/go.mod, from: ../../testdata/calc/go.mod}
-      - fixture: {file: calc/calc.go, from: ../../testdata/calc/calc.go}
-      - fixture: {file: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --matrix .
           cwd: calc
@@ -354,9 +354,9 @@ scenarios:
 
   - name: a file a mutant writes into the package directory is removed and named
     steps:
-      - fixture: {file: litter/go.mod, from: ../../testdata/litter/go.mod}
-      - fixture: {file: litter/litter.go, from: ../../testdata/litter/litter.go}
-      - fixture: {file: litter/litter_test.go, from: ../../testdata/litter/litter_test.go}
+      - fixture: {path: litter/go.mod, from: ../../testdata/litter/go.mod}
+      - fixture: {path: litter/litter.go, from: ../../testdata/litter/litter.go}
+      - fixture: {path: litter/litter_test.go, from: ../../testdata/litter/litter_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 .
           cwd: litter
@@ -371,8 +371,8 @@ scenarios:
 
   - name: the mutants of a package without tests are not covered
     steps:
-      - fixture: {file: notests/go.mod, from: ../../testdata/notests/go.mod}
-      - fixture: {file: notests/notests.go, from: ../../testdata/notests/notests.go}
+      - fixture: {path: notests/go.mod, from: ../../testdata/notests/go.mod}
+      - fixture: {path: notests/notests.go, from: ../../testdata/notests/notests.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 .
           cwd: notests
@@ -386,8 +386,8 @@ scenarios:
 
   - name: --min-score fails a run whose mutants no test covers
     steps:
-      - fixture: {file: notests/go.mod, from: ../../testdata/notests/go.mod}
-      - fixture: {file: notests/notests.go, from: ../../testdata/notests/notests.go}
+      - fixture: {path: notests/go.mod, from: ../../testdata/notests/go.mod}
+      - fixture: {path: notests/notests.go, from: ../../testdata/notests/notests.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --min-score 80 .
           cwd: notests
@@ -401,9 +401,9 @@ scenarios:
 
   - name: the runs that include a colliding test run one at a time
     steps:
-      - fixture: {file: collide/go.mod, from: ../../testdata/collide/go.mod}
-      - fixture: {file: collide/collide.go, from: ../../testdata/collide/collide.go}
-      - fixture: {file: collide/collide_test.go, from: ../../testdata/collide/collide_test.go}
+      - fixture: {path: collide/go.mod, from: ../../testdata/collide/go.mod}
+      - fixture: {path: collide/collide.go, from: ../../testdata/collide/collide.go}
+      - fixture: {path: collide/collide_test.go, from: ../../testdata/collide/collide_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 4 .
           cwd: collide
@@ -419,9 +419,9 @@ scenarios:
 
   - name: the whole-suite run keeps the tests an order-dependent test needs
     steps:
-      - fixture: {file: dependent/go.mod, from: ../../testdata/dependent/go.mod}
-      - fixture: {file: dependent/dependent.go, from: ../../testdata/dependent/dependent.go}
-      - fixture: {file: dependent/dependent_test.go, from: ../../testdata/dependent/dependent_test.go}
+      - fixture: {path: dependent/go.mod, from: ../../testdata/dependent/go.mod}
+      - fixture: {path: dependent/dependent.go, from: ../../testdata/dependent/dependent.go}
+      - fixture: {path: dependent/dependent_test.go, from: ../../testdata/dependent/dependent_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 .
           cwd: dependent
@@ -446,9 +446,9 @@ scenarios:
 
   - name: the gomagi:ignore directive leaves a line and a function unmutated
     steps:
-      - fixture: {file: ignore/go.mod, from: ../../testdata/ignore/go.mod}
-      - fixture: {file: ignore/ignore.go, from: ../../testdata/ignore/ignore.go}
-      - fixture: {file: ignore/ignore_test.go, from: ../../testdata/ignore/ignore_test.go}
+      - fixture: {path: ignore/go.mod, from: ../../testdata/ignore/go.mod}
+      - fixture: {path: ignore/ignore.go, from: ../../testdata/ignore/ignore.go}
+      - fixture: {path: ignore/ignore_test.go, from: ../../testdata/ignore/ignore_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --output report.json .
           cwd: ignore
