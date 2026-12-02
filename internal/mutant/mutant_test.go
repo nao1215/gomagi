@@ -17,18 +17,29 @@ import (
 
 func find(t *testing.T, src string) []Site {
 	t.Helper()
+	return findFiles(t, [][2]string{{"p.go", src}})
+}
+
+// findFiles type-checks the files, each a name and a source, as one package
+// and returns the sites Find reports for them in the order given.
+func findFiles(t *testing.T, sources [][2]string) []Site {
+	t.Helper()
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "p.go", src, parser.ParseComments)
-	if err != nil {
-		t.Fatal(err)
+	var files []*ast.File
+	for _, src := range sources {
+		file, err := parser.ParseFile(fset, src[0], src[1], parser.ParseComments)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, file)
 	}
 	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check("p", fset, []*ast.File{file}, info)
+	pkg, err := conf.Check("p", fset, files, info)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Find(fset, []*ast.File{file}, info, pkg)
+	return Find(fset, files, info, pkg)
 }
 
 func TestFind(t *testing.T) {
@@ -67,6 +78,16 @@ func TestFind(t *testing.T) {
 		{"a constant integer quotient in a float context is rebuilt", "package p\nfunc f() float64 { return 1 / 3 }", []Kind{ArithmeticBase}, true, false, ""},
 		{"a constant float comparison is rebuilt", "package p\nfunc f() bool { return 0.30000000000000001 > 0.3 }", []Kind{ConditionalsBoundary, ConditionalsNegation}, true, false, ""},
 		{"a shifted untyped constant names the result type", "package p\nfunc f(n uint) uint64 { return 1 << n }", []Kind{InvertBitwise}, false, false, "uint64"},
+		{"a shifted untyped constant names a type parameter", "package p\nfunc f[T ~int](n uint) T { return 1 << n }", []Kind{InvertBitwise}, false, false, "T"},
+		{"a shifted untyped constant whose result type is hidden is rebuilt", "package p\nfunc f(n uint) uint64 {\n\tvar r uint64\n\tuint64 := 1\n\t_ = uint64\n\tr = 1 << n\n\treturn r\n}", []Kind{InvertBitwise}, true, false, ""},
+		{"a constant and a variable need no type argument", "package p\nfunc f(x int) int { return 1 & x }", []Kind{InvertBitwise}, false, false, ""},
+		{"a parenthesized array length is a constant context", "package p\nvar a [(2 + 1)]int", []Kind{ArithmeticBase}, true, true, ""},
+		{"a typed string constant comparison names its type", "package p\nfunc f() bool {\n\tconst s string = \"a\"\n\treturn s < \"b\"\n}", []Kind{ConditionalsBoundary, ConditionalsNegation}, false, false, "string"},
+		{"a float constant in an integer context is rebuilt, since a helper would truncate it", "package p\nfunc f() int { return 1.5 * 2 }", []Kind{ArithmeticBase}, true, false, ""},
+		{"a call in the right operand of && is no recover", "package p\nfunc g() bool { return true }\nfunc f(a bool) bool { return a && g() }", []Kind{InvertLogical}, false, false, ""},
+		{"a blank import after the named one does not rename the package", "package p\nimport \"time\"\nimport _ \"time\"\nfunc f() time.Duration { return 2 * time.Second }", []Kind{ArithmeticBase}, false, false, "time.Duration"},
+		{"a blank import before the named one does not hide it", "package p\nimport _ \"time\"\nimport \"time\"\nfunc f() time.Duration { return 2 * time.Second }", []Kind{ArithmeticBase}, false, false, "time.Duration"},
+		{"a variable hides the package of a constant's type", "package p\nimport \"time\"\nconst d = time.Second\nfunc f() time.Duration {\n\ttime := 0\n\t_ = time\n\treturn 2 * d\n}", []Kind{ArithmeticBase}, true, false, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -102,6 +123,7 @@ func TestFindSkips(t *testing.T) {
 		"package p\nfunc f(wait func() bool) int {\n\tfor {\n\t\tif wait() {\n\t\t\tcontinue\n\t\t}\n\t\treturn 1\n\t}\n}",
 		"package p\ntype Number interface{ int | uint | ~int8 }",
 		"package p\n//line virtual.go:100\nfunc f(n int) int { return n * 2 }",
+		"package p\nfunc f() int { return 1.0 << 2 }",
 	} {
 		if sites := find(t, src); len(sites) != 0 {
 			t.Errorf("found %d sites in %q, want none", len(sites), src)
@@ -118,6 +140,7 @@ func TestFindIgnoresMarkedCode(t *testing.T) {
 	}{
 		{"a trailing comment ignores its line", "package p\nfunc f(a, b int) int {\n\tx := a + b //gomagi:ignore logging only\n\treturn x - a\n}", []int{4}},
 		{"a doc comment ignores the function", "package p\n//gomagi:ignore generated tables\nfunc f(a, b int) int {\n\treturn a + b\n}\nfunc g(a int) int { return -a }", []int{6}},
+		{"a doc comment ignores a function after one without it", "package p\nfunc g(a int) int { return -a }\n//gomagi:ignore\nfunc f(a, b int) int {\n\treturn a + b\n}", []int{2}},
 		{"the comment on the line above does not ignore the next line", "package p\nfunc f(a, b int) int {\n\t//gomagi:ignore\n\treturn a + b\n}", []int{4}},
 		{"a comment in the body ignores only its line", "package p\nfunc f(a, b int) int {\n\tif a > b { //gomagi:ignore\n\t\treturn a\n\t}\n\treturn a * b\n}", []int{6}},
 		{"a longer word is not the directive", "package p\nfunc f(a, b int) int { return a + b } //gomagi:ignored", []int{2}},
@@ -184,6 +207,7 @@ func TestFindMovesASiteWhoseTypeNameIsHidden(t *testing.T) {
 		{"an alias named as declared", "var y alias = 1\n\tn += int(y + (a - b))", false},
 		{"a generic type with composite arguments", "var y num[map[string][]*index]\n\tn += int(y + (a - b))", false},
 		{"a variable hides a type argument", "var y num[map[string][]*index]\n\tindex := 0\n\t_ = index\n\tn += int(y + (a - b))", true},
+		{"a variable hides a generic type whose argument is visible", "var y num[int]\n\tnum := 0\n\t_ = num\n\tn += int(y + (a - b))", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -236,6 +260,36 @@ func TestFindNamesTheTypeOfANestedConstant(t *testing.T) {
 			map[token.Token]string{token.OR: "int", token.SHL: "fallback"},
 		},
 		{
+			"a unary plus passes the type through",
+			"package p\nfunc f() int16 { return +(1 << 4) }",
+			map[token.Token]string{token.SHL: "int16"},
+		},
+		{
+			"a bitwise complement passes the type through",
+			"package p\nfunc f() int16 { return ^(1 << 4) }",
+			map[token.Token]string{token.SHL: "int16"},
+		},
+		{
+			"a shift count takes no type from the shift",
+			"package p\nfunc f() int16 { return 1 << (2 + 1) }",
+			map[token.Token]string{token.SHL: "int16", token.ADD: "fallback"},
+		},
+		{
+			"only the operands of the site must fit its type, not theirs on the left",
+			"package p\nfunc f() uint8 { return (300 - 100) + 1 }",
+			map[token.Token]string{token.ADD: "uint8", token.SUB: "fallback"},
+		},
+		{
+			"only the operands of the site must fit its type, not theirs on the right",
+			"package p\nfunc f() uint8 { return 1 + (300 - 100) }",
+			map[token.Token]string{token.ADD: "uint8", token.SUB: "fallback"},
+		},
+		{
+			"only the operand of a negation must fit its type, and 200 does not fit an int8",
+			"package p\nfunc f() int8 { return -(200 / 2) }",
+			map[token.Token]string{token.SUB: "int8", token.QUO: "fallback"},
+		},
+		{
 			"a float context stays constant",
 			"package p\nfunc f() float64 { return 1<<10 | 1<<11 }",
 			map[token.Token]string{token.OR: "fallback", token.SHL: "fallback"},
@@ -279,6 +333,140 @@ func TestFindLeavesARecoverInTheRightOperandAlone(t *testing.T) {
 	}
 }
 
+// TestFindOrdersFiles: sites come in the order of the file names, whatever
+// the order of the files, and a generated file anywhere in the list is
+// skipped without skipping the files after it.
+func TestFindOrdersFiles(t *testing.T) {
+	t.Parallel()
+	sites := findFiles(t, [][2]string{
+		{"c.go", "package p\nfunc h(a int) int { return -a }"},
+		{"b.go", "// Code generated by hand. DO NOT EDIT.\n\npackage p\nfunc g(a, b int) int { return a + b }"},
+		{"a.go", "package p\nfunc f(a, b int) bool { return a < b }"},
+	})
+	var got []string
+	for _, s := range sites {
+		for _, m := range s.Mutants {
+			got = append(got, fmt.Sprintf("%s %s #%d", s.File, s.Op, m.ID))
+		}
+	}
+	if want := []string{"a.go < #1", "a.go < #2", "c.go - #3"}; !slices.Equal(got, want) {
+		t.Errorf("sites %v, want %v", got, want)
+	}
+}
+
+func TestFindMutantOperators(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{"break becomes continue", "package p\nfunc f(c bool) {\n\tfor c {\n\t\tbreak\n\t}\n}", []string{"break -> continue"}},
+		{"continue becomes break", "package p\nfunc f(c bool) {\n\tfor c {\n\t\tcontinue\n\t}\n}", []string{"continue -> break"}},
+		{"++ becomes --", "package p\nfunc f(x int) int { x++; return x }", []string{"++ -> --"}},
+		{"-- becomes ++", "package p\nfunc f(x int) int { x--; return x }", []string{"-- -> ++"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, s := range find(t, c.src) {
+				for _, m := range s.Mutants {
+					got = append(got, fmt.Sprintf("%s -> %s", m.From, m.To))
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("mutants %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestFindFlagsAssignments(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		src       string
+		concat    bool
+		checkEach bool
+	}{
+		{"a string += is a concatenation", "package p\nfunc f(x, y string) string { x += y; return x }", true, false},
+		{"an integer += is not", "package p\nfunc f(x, y int) int { x += y; return x }", false, false},
+		{"<<= is type-checked mutant by mutant", "package p\nfunc f(x int, n uint) int { x <<= n; return x }", false, true},
+		{">>= is type-checked mutant by mutant", "package p\nfunc f(x int, n uint) int { x >>= n; return x }", false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sites := find(t, c.src)
+			if len(sites) != 1 {
+				t.Fatalf("got %d sites, want 1", len(sites))
+			}
+			if s := sites[0]; s.Concat != c.concat || s.CheckEach != c.checkEach {
+				t.Errorf("concat=%v checkEach=%v, want %v %v", s.Concat, s.CheckEach, c.concat, c.checkEach)
+			}
+		})
+	}
+}
+
+// TestFindKeepsAContinueInAFunctionWithoutResults: an endless loop ends
+// only a function with results, so a function without them, even one that
+// spells its empty results as (), keeps the continue site.
+func TestFindKeepsAContinueInAFunctionWithoutResults(t *testing.T) {
+	t.Parallel()
+	loop := "for {\n\t\tif c {\n\t\t\tcontinue\n\t\t}\n\t\treturn\n\t}"
+	for _, src := range []string{
+		"package p\nfunc f(c bool) {\n\t" + loop + "\n}",
+		"package p\nfunc f(c bool) () {\n\t" + loop + "\n}",
+		"package p\nfunc f(c bool) {\n\tg := func() {\n\t" + loop + "\n\t}\n\tg()\n}",
+		"package p\nfunc f(c bool) {\n\tg := func() () {\n\t" + loop + "\n\t}\n\tg()\n}",
+	} {
+		n := 0
+		for _, s := range find(t, src) {
+			if s.Op == token.CONTINUE {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%d continue sites, want 1\n%s", n, src)
+		}
+	}
+}
+
+func TestFindMarksPackageInitializers(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		init bool
+	}{
+		{"a package variable's initializer", "package p\nvar y = 2\nvar x = y + 1", true},
+		{"a function literal in a package variable", "package p\nvar g = func(y int) int { return y + 1 }", false},
+		{"a function body", "package p\nfunc f(y int) int { return y + 1 }", false},
+		{"a constant declaration", "package p\nconst n = 4 * 25", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sites := find(t, c.src)
+			if len(sites) != 1 {
+				t.Fatalf("got %d sites, want 1", len(sites))
+			}
+			if sites[0].Init != c.init {
+				t.Errorf("init=%v, want %v", sites[0].Init, c.init)
+			}
+		})
+	}
+}
+
+func TestCount(t *testing.T) {
+	t.Parallel()
+	sites := find(t, "package p\nfunc f(a, b int) bool { return a+b < a }")
+	if got := Count(sites); got != 3 {
+		t.Errorf("Count = %d, want 3", got)
+	}
+}
+
 func TestAnchor(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(v int) int {\n\tswitch {\n\tcase v < 0:\n\t\treturn 1\n\t}\n\tfor i := 0; i < v; i++ {\n\t}\n\treturn 0\n}\n"
@@ -294,8 +482,9 @@ func TestLoopBody(t *testing.T) {
 	t.Parallel()
 	// Line 4 holds the condition and the post statement of a for loop, line
 	// 5 a site in its body, line 7 a site outside any loop header.
-	src := "package p\n\nfunc f(v int) int {\n\tfor i := 0; i < v; i++ {\n\t\tv = v + 1\n\t}\n\treturn v - 1\n}\n"
-	want := map[string][4]int{"4 <": {4, 25, 6, 2}, "4 ++": {4, 25, 6, 2}, "5 +": {}, "7 -": {}}
+	// The sum on line 4 sits inside the condition rather than being it.
+	src := "package p\n\nfunc f(v int) int {\n\tfor i := 0; i < v*2; i++ {\n\t\tv = v + 1\n\t}\n\treturn v - 1\n}\n"
+	want := map[string][4]int{"4 <": {4, 27, 6, 2}, "4 *": {4, 27, 6, 2}, "4 ++": {4, 27, 6, 2}, "5 +": {}, "7 -": {}}
 	got := map[string][4]int{}
 	for _, s := range find(t, src) {
 		got[fmt.Sprintf("%d %s", s.Line, s.Op)] = s.Body
@@ -361,6 +550,54 @@ func TestApplyKeepsAConstantDeclarationValid(t *testing.T) {
 	got := Apply([]byte(src), &sites[0], Mutant{From: token.MUL, To: token.QUO})
 	if want := "package p\n\nconst n = ((4 )/( 25))\n"; string(got) != want {
 		t.Errorf("Apply = %q, want %q", got, want)
+	}
+}
+
+// TestApplyToAShortSource: a mutant of a source shorter than the
+// parentheses Apply adds is still written in full.
+func TestApplyToAShortSource(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		site Site
+		to   token.Token
+		want string
+	}{
+		{"a comparison", "a<b", Site{Shape: ShapeOrdered, Op: token.LSS, Start: 0, End: 3, OpOffset: 1}, token.LEQ, "((a)<=(b))"},
+		{"an increment", "x++", Site{Shape: ShapeIncDec, Op: token.INC, Start: 0, End: 3, OpOffset: 1}, token.DEC, "x--"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := string(Apply([]byte(c.src), &c.site, Mutant{From: c.site.Op, To: c.to})); got != c.want {
+				t.Errorf("Apply = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestBinary(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		shape Shape
+		want  bool
+	}{
+		{0, false},
+		{ShapeOrdered, true},
+		{ShapeEquality, true},
+		{ShapeArithmetic, true},
+		{ShapeIncDec, false},
+		{ShapeNegation, false},
+		{ShapeLogical, true},
+		{ShapeBranch, false},
+		{ShapeAssign, false},
+		{ShapeBitwise, true},
+	}
+	for _, c := range cases {
+		if got := binary(c.shape); got != c.want {
+			t.Errorf("binary(%d) = %v, want %v", c.shape, got, c.want)
+		}
 	}
 }
 
