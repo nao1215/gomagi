@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -230,5 +231,23 @@ func TestRunMovesAGoFileAMutantWritesBeforeTheNextBuild(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(progress.lines, "\n"), "moved zz_other.go to "+filepath.Join(moved, "example.com", "straygo")) {
 		t.Errorf("no note names the moved file:\n%s", strings.Join(progress.lines, "\n"))
+	}
+}
+
+// TestRunNotesAPackageFailureWhenItHappens: a package that stops is named
+// in the progress at once. Reported only with the results, the error of
+// blnkfinance/blnk's hanging suite, with the name of the test that hung, was
+// lost when the run was stopped 40 minutes later.
+func TestRunNotesAPackageFailureWhenItHappens(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "mixed")
+	var progress notes
+	_, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, Observer: &progress})
+	if err == nil {
+		t.Fatal("a run with a failing suite succeeded")
+	}
+	want := "example.com/mixed/bad: the tests fail before any mutation (failing: TestHalf)"
+	if !slices.Contains(progress.lines, want) {
+		t.Errorf("the progress lacks %q:\n%s", want, strings.Join(progress.lines, "\n"))
 	}
 }
