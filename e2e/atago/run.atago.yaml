@@ -46,20 +46,14 @@ scenarios:
           file:
             path: calc/report.json
             json:
-              path: "$.files[0].file_name"
-              equals: calc.go
-      - assert:
-          file:
-            path: calc/report.json
-            json:
-              path: "$.files[0].mutations[2].killed_by[0]"
-              equals: TestClamp
-      - assert:
-          file:
-            path: calc/report.json
-            json:
-              path: "$.mutants_killed"
-              equals: 22
+              - path: "$.schemaVersion"
+                equals: "2"
+              - path: "$.files['calc.go'].language"
+                equals: go
+              - path: "$.files['calc.go'].mutants[0].killedBy[0]"
+                equals: TestLimit
+              - path: "$.files['calc.go'].mutants"
+                length: 27
 
   - name: a mutation score below --min-score exits 3
     steps:
@@ -229,18 +223,8 @@ scenarios:
           file:
             path: ops/report.json
             json:
-              path: "$.mutator_statistics"
-              equals:
-                arithmetic_base: 1
-                conditionals_boundary: 2
-                conditionals_negation: 2
-                invert_assignments: 3
-                invert_bitwise: 4
-                invert_bitwise_assignments: 2
-                invert_logical: 2
-                invert_loopctrl: 2
-                invert_negatives: 1
-                remove_self_assignments: 6
+              path: "$.files['ops.go'].mutants"
+              length: 25
 
   - name: --exclude-mutators leaves out the kinds it names
     steps:
@@ -260,16 +244,13 @@ scenarios:
           file:
             path: ops/report.json
             json:
-              path: "$.mutator_statistics"
-              equals:
-                arithmetic_base: 1
-                conditionals_boundary: 2
-                conditionals_negation: 2
-                invert_assignments: 3
-                invert_bitwise_assignments: 2
-                invert_logical: 2
-                invert_loopctrl: 2
-                invert_negatives: 1
+              path: "$.files['ops.go'].mutants"
+              length: 15
+      - assert:
+          file:
+            path: ops/report.json
+            contains: '"mutatorName": "INVERT_ASSIGNMENTS"'
+            not_contains: ['"mutatorName": "INVERT_BITWISE"', '"mutatorName": "REMOVE_SELF_ASSIGNMENTS"']
 
   - name: an unknown flag is a usage error
     steps:
@@ -541,11 +522,11 @@ scenarios:
             contains: "example.com/ignore: 1 mutants"
           file:
             path: ignore/report.json
-            contains: '"line": 6'
+            contains: '"line": 6,'
       - assert:
           file:
             path: ignore/report.json
-            not_contains: ['"line": 10', '"line": 16']
+            not_contains: ['"line": 10,', '"line": 16,']
 
   - name: an invalid --shard is a usage error
     steps:

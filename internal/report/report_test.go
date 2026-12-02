@@ -77,47 +77,59 @@ func TestTextInColor(t *testing.T) {
 	}
 }
 
+// source stands for os.ReadFile: every file holds the same line.
+func source(string) ([]byte, error) { return []byte("package calc\n"), nil }
+
+type strykerReport struct {
+	SchemaVersion string `json:"schemaVersion"`
+	Files         map[string]struct {
+		Language string `json:"language"`
+		Source   string `json:"source"`
+		Mutants  []struct {
+			ID          string `json:"id"`
+			MutatorName string `json:"mutatorName"`
+			Replacement string `json:"replacement"`
+			Location    struct {
+				Start, End struct{ Line, Column int }
+			} `json:"location"`
+			Status       string   `json:"status"`
+			StatusReason string   `json:"statusReason"`
+			KilledBy     []string `json:"killedBy"`
+		} `json:"mutants"`
+	} `json:"files"`
+	Framework struct {
+		Name    string `json:"name"`
+		Version string `json:"version"`
+	} `json:"framework"`
+	Performance struct {
+		Setup int64 `json:"setup"`
+	} `json:"performance"`
+}
+
 func TestJSON(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/r")
 	var b bytes.Buffer
-	if err := JSON(&b, root, results(root), time.Second); err != nil {
+	if err := JSON(&b, root, "v1.2.3", results(root), source); err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		Files []struct {
-			Name      string `json:"file_name"`
-			Mutations []struct {
-				Status      string   `json:"status"`
-				KilledBy    []string `json:"killed_by"`
-				OutOfMemory bool     `json:"out_of_memory"`
-			} `json:"mutations"`
-		} `json:"files"`
-		Killed     int            `json:"mutants_killed"`
-		GoModule   string         `json:"go_module"`
-		Total      int            `json:"mutants_total"`
-		Statistics map[string]int `json:"mutator_statistics"`
-		Efficacy   float64        `json:"test_efficacy"`
-		Packages   []struct {
-			ImportPath string  `json:"import_path"`
-			Build      float64 `json:"build_seconds"`
-		} `json:"packages"`
-	}
+	var got strykerReport
 	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Files) != 1 || got.Files[0].Name != "calc/calc.go" || len(got.Files[0].Mutations) != 4 {
+	f, ok := got.Files["calc/calc.go"]
+	if len(got.Files) != 1 || !ok || len(f.Mutants) != 4 || f.Language != "go" || f.Source != "package calc\n" {
 		t.Fatalf("files = %+v", got.Files)
 	}
-	m := got.Files[0].Mutations
-	if m[1].KilledBy[0] != "TestClamp" || !m[3].OutOfMemory || m[2].Status != "NOT COVERED" {
-		t.Errorf("mutations = %+v", m)
+	m := f.Mutants
+	if m[0].Status != "Survived" || m[1].Status != "Killed" || m[1].KilledBy[0] != "TestClamp" || m[2].Status != "NoCoverage" || m[3].StatusReason == "" {
+		t.Errorf("mutants = %+v", m)
 	}
-	if got.GoModule != "example.com/calc" || got.Total != 3 || got.Statistics["conditionals_boundary"] != 1 || got.Statistics["arithmetic_base"] != 1 {
-		t.Errorf("gremlins fields = module %q, total %d, statistics %v", got.GoModule, got.Total, got.Statistics)
+	if m[3].ID != "4" || m[3].MutatorName != "INCREMENT_DECREMENT" || m[3].Replacement != "++" || m[3].Location.Start.Column != 2 || m[3].Location.End.Column != 4 {
+		t.Errorf("mutant 4 = %+v", m[3])
 	}
-	if got.Killed != 2 || got.Packages[0].ImportPath != "example.com/calc" || got.Packages[0].Build != 1 {
-		t.Errorf("totals = %+v", got)
+	if got.SchemaVersion != "2" || got.Framework.Name != "gomagi" || got.Framework.Version != "v1.2.3" || got.Performance.Setup != 1000 {
+		t.Errorf("report = %+v", got)
 	}
 }
 
@@ -156,7 +168,7 @@ func TestReportsFailOnAClosedWriter(t *testing.T) {
 	read := func(string) ([]byte, error) { return nil, errors.New("unreadable") }
 	writers := map[string]func() error{
 		"Text":   func() error { return Text(failingWriter{}, root, results(root), time.Second, false) },
-		"JSON":   func() error { return JSON(failingWriter{}, root, results(root), time.Second) },
+		"JSON":   func() error { return JSON(failingWriter{}, root, "devel", results(root), source) },
 		"Matrix": func() error { return Matrix(failingWriter{}, results(root)) },
 		"HTML":   func() error { return HTML(failingWriter{}, root, results(root), time.Second, read) },
 	}
@@ -167,49 +179,78 @@ func TestReportsFailOnAClosedWriter(t *testing.T) {
 	}
 }
 
-func TestJSONWritesEmptyListsForARunWithoutMutants(t *testing.T) {
+func TestJSONWritesAnEmptyFilesObjectForARunWithoutMutants(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
-	if err := JSON(&b, "/m", []engine.Package{{ImportPath: "example.com/m/zap", Module: "example.com/m"}}, time.Second); err != nil {
+	if err := JSON(&b, "/m", "devel", []engine.Package{{ImportPath: "example.com/m/zap", Module: "example.com/m"}}, source); err != nil {
 		t.Fatal(err)
 	}
-	// Tools that read the gremlins layout iterate over files; a null
-	// stops them, as it stopped embargo's mutation gate.
-	if !strings.Contains(b.String(), `"files": []`) {
-		t.Errorf("the report does not hold an empty files list:\n%s", b.String())
+	// The schema requires files; a null would stop readers that iterate
+	// over it.
+	if !strings.Contains(b.String(), `"files": {}`) {
+		t.Errorf("the report does not hold an empty files object:\n%s", b.String())
 	}
 }
 
-func TestJSONSortsFilesAndCountsNotViable(t *testing.T) {
+func TestCharColumn(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\tx := \"é\" + y\n\ts := \"😀\" + z\n"
+	cases := []struct {
+		name            string
+		line, col, want int
+	}{
+		{"ASCII before the column", 1, 9, 9},
+		{"a two-byte letter counts once", 2, 11, 10},
+		{"an emoji counts as two UTF-16 units", 3, 13, 11},
+		{"a line past the end", 9, 4, 4},
+		{"a column past the line", 1, 40, 40},
+		{"no column", 1, 0, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := charColumn(src, c.line, c.col); got != c.want {
+				t.Errorf("charColumn(%d, %d) = %d, want %d", c.line, c.col, got, c.want)
+			}
+		})
+	}
+}
+
+func TestJSONFailsOnAnUnreadableSource(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	read := func(string) ([]byte, error) { return nil, errors.New("unreadable") }
+	if err := JSON(&bytes.Buffer{}, root, "devel", results(root), read); err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Errorf("error %v, want the read error", err)
+	}
+}
+
+func TestJSONNumbersMutantsInFileOrder(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/r")
 	pkgs := results(root)
 	pkgs[0].Mutants = append(pkgs[0].Mutants, engine.Mutant{ID: 5, Kind: mutant.ArithmeticBase, File: filepath.Join(root, "calc", "a.go"), Line: 1, Column: 1, From: "+", To: "-", Status: engine.NotViable})
 	var b bytes.Buffer
-	if err := JSON(&b, root, pkgs, time.Second); err != nil {
+	if err := JSON(&b, root, "devel", pkgs, source); err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		Files []struct {
-			Name string `json:"file_name"`
-		} `json:"files"`
-		NotViable int `json:"mutants_not_viable"`
-	}
+	var got strykerReport
 	if err := json.Unmarshal(b.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Files) != 2 || got.Files[0].Name != "calc/a.go" || got.Files[1].Name != "calc/calc.go" || got.NotViable != 1 {
-		t.Errorf("files %+v, not viable %d", got.Files, got.NotViable)
+	a := got.Files["calc/a.go"].Mutants
+	if len(got.Files) != 2 || len(a) != 1 || a[0].ID != "1" || a[0].Status != "CompileError" || got.Files["calc/calc.go"].Mutants[0].ID != "2" {
+		t.Errorf("files %+v", got.Files)
 	}
 }
 
-// TestJSONMatchesItsGolden fixes every field of the JSON report, whose
-// gremlins field names other tools read.
+// TestJSONMatchesItsGolden fixes every field of the JSON report, which
+// other tools read.
 func TestJSONMatchesItsGolden(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/r")
 	var b bytes.Buffer
-	if err := JSON(&b, root, results(root), 1500*time.Millisecond); err != nil {
+	if err := JSON(&b, root, "v1.2.3", results(root), source); err != nil {
 		t.Fatal(err)
 	}
 	golden := filepath.Join("testdata", "report.json.golden")
@@ -228,7 +269,7 @@ func TestJSONMatchesItsGolden(t *testing.T) {
 }
 
 // TestJSONAgreesWithCount: whatever the results, the report lists each
-// mutant once, under its file, and its totals are those Count gives.
+// mutant once, under its file, with the status Count counts it under.
 func TestJSONAgreesWithCount(t *testing.T) {
 	t.Parallel()
 	statuses := []engine.Status{engine.Killed, engine.Lived, engine.NotCovered, engine.TimedOut, engine.NotViable}
@@ -250,43 +291,35 @@ func TestJSONAgreesWithCount(t *testing.T) {
 			pkgs = append(pkgs, pkg)
 		}
 		var b bytes.Buffer
-		if err := JSON(&b, root, pkgs, time.Second); err != nil {
+		if err := JSON(&b, root, "devel", pkgs, source); err != nil {
 			t.Fatal(err)
 		}
-		var got struct {
-			Files []struct {
-				Name      string `json:"file_name"`
-				Mutations []struct {
-					Status string `json:"status"`
-				} `json:"mutations"`
-			} `json:"files"`
-			Totals
-		}
+		var got strykerReport
 		if err := json.Unmarshal(b.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
 		want := Count(pkgs)
-		var listed Totals
+		listed := Totals{Total: want.Total}
+		ids := map[string]bool{}
 		for _, f := range got.Files {
-			for _, m := range f.Mutations {
-				switch engine.Status(m.Status) {
-				case engine.Killed:
+			for _, m := range f.Mutants {
+				ids[m.ID] = true
+				switch m.Status {
+				case "Killed":
 					listed.Killed++
-				case engine.Lived:
+				case "Survived":
 					listed.Lived++
-				case engine.NotCovered:
+				case "NoCoverage":
 					listed.NotCovered++
-				case engine.TimedOut:
+				case "Timeout":
 					listed.TimedOut++
-				case engine.NotViable:
+				case "CompileError":
 					listed.NotViable++
 				}
 			}
 		}
-		listed.Total = want.Total
-		got.Total = want.Total
-		if got.Totals != want || listed != want {
-			t.Fatalf("totals %+v, listed %+v, Count %+v", got.Totals, listed, want)
+		if listed != want || len(ids) != want.Total {
+			t.Fatalf("listed %+v with %d ids, Count %+v", listed, len(ids), want)
 		}
 	})
 }
@@ -296,20 +329,16 @@ func TestTotalsRatios(t *testing.T) {
 	cases := []struct {
 		name            string
 		totals          Totals
-		executed        int
 		score, coverage float64
 	}{
-		{"killed and lived alike", Totals{Killed: 1, Lived: 1}, 2, 50, 100},
-		{"not viable counts as executed", Totals{Killed: 1, NotViable: 2}, 3, 100, 100},
-		{"timed out counts as covered", Totals{Killed: 1, TimedOut: 1, NotCovered: 2}, 1, 100, 50},
-		{"as many covered as not covered", Totals{Lived: 2, NotCovered: 2}, 2, 0, 50},
+		{"killed and lived alike", Totals{Killed: 1, Lived: 1}, 50, 100},
+		{"not viable counts as neither", Totals{Killed: 1, NotViable: 2}, 100, 100},
+		{"timed out counts as covered", Totals{Killed: 1, TimedOut: 1, NotCovered: 2}, 100, 50},
+		{"as many covered as not covered", Totals{Lived: 2, NotCovered: 2}, 0, 50},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			if got := c.totals.executed(); got != c.executed {
-				t.Errorf("executed = %d, want %d", got, c.executed)
-			}
 			if got := c.totals.Score(); got != c.score {
 				t.Errorf("Score = %v, want %v", got, c.score)
 			}

@@ -132,10 +132,25 @@ func TestRunOnFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	var r struct {
-		Killed int `json:"mutants_killed"`
+		Files map[string]struct {
+			Mutants []struct {
+				Status string `json:"status"`
+			} `json:"mutants"`
+		} `json:"files"`
 	}
-	if err := json.Unmarshal(b, &r); err != nil || r.Killed != 22 {
-		t.Errorf("report killed = %d, %v", r.Killed, err)
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	killed := 0
+	for _, f := range r.Files {
+		for _, m := range f.Mutants {
+			if m.Status == "Killed" {
+				killed++
+			}
+		}
+	}
+	if killed != 22 {
+		t.Errorf("the report lists %d killed mutants, want 22", killed)
 	}
 }
 
