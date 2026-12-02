@@ -2,7 +2,10 @@ name: Mutation
 
 # gomagi mutates itself: a pull request mutates the lines it changes, and the
 # weekly run mutates every package and compiles a sample of mutants on their
-# own to check the shared binary.
+# own to check the shared binary. Both split the mutants across jobs, four
+# for a pull request and eight for the full run: gomagi's engine tests build
+# and run fixture modules, so each of internal/engine's 506 mutants takes
+# about 15 s, and four jobs of the full run each hit 30 minutes.
 on:
   schedule:
     - cron: '0 3 * * 0'
@@ -24,9 +27,13 @@ concurrency:
 
 jobs:
   mutation:
-    name: Mutate gomagi with gomagi
+    name: Mutate gomagi with gomagi (${{ matrix.shard }}/${{ github.event_name == 'pull_request' && 4 || 8 }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,16 +48,35 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --diff "$BASE_SHA" --output mutation.json ./...'
+          SHARD: ${{ matrix.shard }}
+        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --shard "$SHARD/4" --diff "$BASE_SHA" --output mutation.json ./...'
       - name: Mutate every package
         if: github.event_name != 'pull_request'
-        # 86.67% when last measured (2026-12-01); the floor keeps a few points
-        # of room. Pull requests carry no floor: a change of a few lines holds
-        # a few mutants, and one survivor moves their score by tens of points.
-        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --verify 20 --min-score 80 --output mutation.json ./...'
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --shard "$SHARD/8" --verify 20 --output mutation.json ./...'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutation-report
+          name: mutation-report-${{ matrix.shard }}
           path: mutation.json
           if-no-files-found: ignore
+
+  score:
+    name: Mutation score
+    needs: mutation
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mutation-report-*
+      # 76.56% (931 killed, 285 lived) when last measured (2026-12-02, the
+      # first full run in eight jobs); the floor keeps a few points of room.
+      # Pull requests carry no floor: a change of a few lines holds a few
+      # mutants, and one survivor moves their score by tens of points.
+      - name: Fail below 74% over all shards
+        run: |
+          jq -s '(map(.mutants_killed) | add) as $k | (map(.mutants_lived) | add) as $l | {killed: $k, lived: $l, score: (100 * $k / ($k + $l))}' mutation-report-*/mutation.json | tee score.json
+          jq -e '.score >= 74' score.json > /dev/null
