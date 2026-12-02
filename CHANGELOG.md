@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-02
+
 ### Changed
 
 - Every helper that stands in for an operator is now inlined by the compiler, so with no mutant active an operator costs a comparison with the selected mutant instead of one to three function calls. The run count guard panics past its limit, and the panic ends the process with the exit code of an endless loop when Go prints it; the memory guard checks the heap after every garbage collection. Neither keeps a timer or a goroutine, so Go still reports a deadlock and a test that looks for leaked goroutines finds none. The suite of zeebo/xxh3 at e05079a with no mutant active takes 15 s instead of 50 s (3.9 s without gomagi), and that of buger/jsonparser at 36a686d 48 s instead of 150 to 180 s (8.6 s without gomagi).
