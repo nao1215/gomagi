@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- The JSON report names two kinds as gremlins 0.6 does: a bitwise assignment mutant has the type `INVERT_BWASSIGN` instead of `INVERT_BITWISE_ASSIGNMENTS`, and `mutator_statistics` counts loop control mutants under `invert_loop_ctrl` instead of `invert_loopctrl`. A tool that reads gremlins reports missed both. The summary lists a lived bitwise assignment mutant as `INVERT_BWASSIGN` too.
+
 ## [0.1.8] - 2026-12-02
 
 ### Changed

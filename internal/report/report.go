@@ -189,7 +189,7 @@ func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 				f = &jsonFile{Name: name}
 				files[name] = f
 			}
-			r.Statistics[strings.ToLower(string(m.Kind))]++
+			r.Statistics[statistic(m.Kind)]++
 			f.Mutations = append(f.Mutations, jsonMutation{
 				Type: string(m.Kind), Status: string(m.Status), Line: m.Line, Column: m.Column,
 				From: m.From, To: m.To, KilledBy: m.KilledBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly, OutOfMemory: m.OutOfMemory,
@@ -245,4 +245,18 @@ func Matrix(w io.Writer, pkgs []engine.Package) error {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// statistic returns the key under which mutator_statistics counts kind:
+// its name in lower case, except for the two kinds gremlins counts under
+// other names.
+func statistic[K ~string](kind K) string {
+	switch name := string(kind); name {
+	case "INVERT_BWASSIGN":
+		return "invert_bitwise_assignments"
+	case "INVERT_LOOPCTRL":
+		return "invert_loop_ctrl"
+	default:
+		return strings.ToLower(name)
+	}
 }
