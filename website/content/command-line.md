@@ -20,6 +20,8 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--workers N` | test binaries run at the same time (default: half the CPUs); on Linux, ones whose tests mostly wait count as a part of one, up to 8 per worker |
 | `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
 | `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
+| `--exclude REGEXP` | leave out the files whose path relative to this directory, with slashes, the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat |
+| `--exclude-mutators LIST` | leave out the kinds of mutant LIST names, comma separated, each as the report names it in lower case with dashes, such as invert-bitwise; may repeat |
 | `--tags TAG,...` | build tags |
 | `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |
@@ -27,6 +29,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
 | `--cache` | reuse the result of a package whose code, tests, go.mod and flags have not changed since a run with --cache, kept in the user cache directory |
 | `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent; a run with no killed or lived mutant passes unless some are not covered |
+| `--min-coverage P` | exit 3 when the share of mutants some test reaches, killed, lived or timed out, is below P percent |
 | `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096) |
 | `--version` | print the version |
 | `--help` | print this help |

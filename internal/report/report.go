@@ -44,8 +44,10 @@ func (t Totals) Score() float64 {
 	return 100 * float64(t.Killed) / float64(t.Killed+t.Lived)
 }
 
-// coverage is the share of mutants some test executed, in percent.
-func (t Totals) coverage() float64 {
+// Coverage is the mutant coverage: the share of the mutants some test
+// executed, killed, lived or timed out, in percent, or 0 when no mutant ran
+// or went uncovered.
+func (t Totals) Coverage() float64 {
 	ran := t.Killed + t.Lived + t.TimedOut
 	if ran+t.NotCovered == 0 {
 		return 0
@@ -107,7 +109,7 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	}
 	_, err := fmt.Fprintf(w, "\nKilled: %s, Lived: %s, Not covered: %d\nTimed out: %s, Not viable: %d\nMutation score: %s\nMutant coverage: %.2f%%\nElapsed: %s\n",
 		when(t.Killed, green), when(t.Lived, boldRed), t.NotCovered, when(t.TimedOut, yellow), t.NotViable,
-		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.coverage(), elapsed.Round(time.Millisecond))
+		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.Coverage(), elapsed.Round(time.Millisecond))
 	if err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
@@ -170,7 +172,7 @@ func JSON(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	r := jsonReport{
 		Files: []jsonFile{}, Packages: []jsonPackage{},
 		MutantsTotal: t.executed(), Statistics: map[string]int{},
-		TestEfficacy: t.Score(), Coverage: t.coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
+		TestEfficacy: t.Score(), Coverage: t.Coverage(), ElapsedTime: elapsed.Seconds(), Totals: t,
 	}
 	files := map[string]*jsonFile{}
 	for _, p := range pkgs {

@@ -105,6 +105,8 @@ type Options struct {
 	Workers int
 	// Include, when set, keeps only the sites it accepts by file and line.
 	Include func(file string, line int) bool
+	// Disable lists the kinds of mutant to leave out.
+	Disable []mutant.Kind
 	// Observer receives the progress; nil discards it.
 	Observer Observer
 	// SkipSuite reports a mutant that the covering tests let live as lived
@@ -203,7 +205,11 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, o.Include)
+	keep := load.Filter{Lines: o.Include}
+	if len(o.Disable) > 0 {
+		keep.Kinds = func(k mutant.Kind) bool { return !slices.Contains(o.Disable, k) }
+	}
+	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
 	if err != nil {
 		return nil, err
 	}

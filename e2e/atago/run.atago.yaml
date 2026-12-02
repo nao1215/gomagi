@@ -114,6 +114,59 @@ scenarios:
           stderr:
             contains: "example.com/calc: 1 mutants (0 rebuilt one at a time), 9 tests"
 
+  - name: --exclude leaves out the files it matches
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      # A generated file whose mutants no test reaches.
+      - fixture:
+          path: calc/calc_gen.go
+          content: |
+            package calc
+
+            // Generated returns v plus one.
+            func Generated(v int) int {
+            	return v + 1
+            }
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --exclude _gen\.go$ .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 22, Lived: 2, Not covered: 2"
+            not_contains: calc_gen.go
+
+  - name: --min-coverage fails a run whose tests reach too few mutants
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --min-coverage 95 .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 3
+          stdout:
+            contains: "Mutant coverage: 92.59%"
+          stderr:
+            contains: "gomagi: mutant coverage 92.59% is below --min-coverage 95.00%"
+
+  - name: an --exclude that is not a regular expression is a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --exclude cmd/[ .
+      - assert:
+          exit_code: 2
+          stdout:
+            empty: true
+          stderr:
+            equals: |
+              gomagi: --exclude has an invalid value: error parsing regexp: missing closing ]: `[`; see gomagi --help
+
   - name: --min-score passes a change that leaves no mutant to score
     steps:
       - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
@@ -188,6 +241,35 @@ scenarios:
                 invert_loopctrl: 2
                 invert_negatives: 1
                 remove_self_assignments: 6
+
+  - name: --exclude-mutators leaves out the kinds it names
+    steps:
+      - fixture: {path: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {path: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {path: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      # A self-assignment keeps its inverted mutant without its removal.
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --verify 20 --exclude-mutators remove-self-assignments,invert-bitwise --output report.json .
+          cwd: ops
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains: "0 disagree"
+      - assert:
+          file:
+            path: ops/report.json
+            json:
+              path: "$.mutator_statistics"
+              equals:
+                arithmetic_base: 1
+                conditionals_boundary: 2
+                conditionals_negation: 2
+                invert_assignments: 3
+                invert_bitwise_assignments: 2
+                invert_logical: 2
+                invert_loopctrl: 2
+                invert_negatives: 1
 
   - name: an unknown flag is a usage error
     steps:

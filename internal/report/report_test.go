@@ -40,10 +40,10 @@ func TestCount(t *testing.T) {
 	if e := got.Score(); e < 66.66 || e > 66.67 {
 		t.Errorf("Score = %v, want 66.67", e)
 	}
-	if c := got.coverage(); c != 75 {
+	if c := got.Coverage(); c != 75 {
 		t.Errorf("Coverage = %v, want 75", c)
 	}
-	if (Totals{}).Score() != 0 || (Totals{}).coverage() != 0 {
+	if (Totals{}).Score() != 0 || (Totals{}).Coverage() != 0 {
 		t.Error("an empty run must report 0, not NaN")
 	}
 }
@@ -313,7 +313,7 @@ func TestTotalsRatios(t *testing.T) {
 			if got := c.totals.Score(); got != c.score {
 				t.Errorf("Score = %v, want %v", got, c.score)
 			}
-			if got := c.totals.coverage(); got != c.coverage {
+			if got := c.totals.Coverage(); got != c.coverage {
 				t.Errorf("coverage = %v, want %v", got, c.coverage)
 			}
 		})

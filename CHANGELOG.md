@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- `--exclude REGEXP` leaves out the files whose path relative to the directory gomagi runs in, with slashes, the regular expression matches, such as generated code or `cmd/`. It may repeat.
+- `--min-coverage P` exits 3 when the share of mutants some test reaches is below P percent. With `--min-score`, a run below both thresholds reports both.
+- `--exclude-mutators LIST` leaves out the kinds of mutant a comma-separated list names, each as the report names it in lower case with dashes, such as `invert-bitwise`. It may repeat.
+
 ## [0.1.8] - 2026-12-02
 
 ### Changed
