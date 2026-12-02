@@ -19,6 +19,7 @@ import (
 
 	"github.com/nao1215/gomagi/internal/diff"
 	"github.com/nao1215/gomagi/internal/engine"
+	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -65,6 +66,8 @@ tests whose coverage reaches it.
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
   --exclude REGEXP          leave out the files whose path relative to this directory, with slashes,
                             the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
+  --disable KIND,...        leave out the kinds of mutant named as in gremlins' config, such as
+                            invert-bitwise or remove-self-assignments; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
@@ -117,6 +120,7 @@ type runFlags struct {
 	shard        string
 	cache        bool
 	exclude      []*regexp.Regexp
+	disable      []mutant.Kind
 	patterns     []string
 }
 
@@ -156,6 +160,15 @@ func parseRun(args []string) (*runFlags, error) {
 			return err
 		}
 		f.exclude = append(f.exclude, re)
+		return nil
+	})
+	fs.Func("disable", "", func(list string) error {
+		kinds, err := kindsNamed(list)
+		if err != nil {
+			invalid = err
+			return err
+		}
+		f.disable = append(f.disable, kinds...)
 		return nil
 	})
 	if err := singleDash(fs, args); err != nil {
@@ -345,6 +358,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), Observer: observer,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, Matrix: f.matrix,
+		Disable: f.disable,
 	}
 	if f.diff != "" {
 		changed, err := diff.Since(ctx, dir, f.diff)
@@ -384,6 +398,31 @@ func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool
 		}
 		return include == nil || include(file, line)
 	}
+}
+
+// kindName is the name gremlins' config gives kind, such as invert-bwassign
+// for INVERT_BWASSIGN.
+func kindName(kind mutant.Kind) string {
+	return strings.ReplaceAll(strings.ToLower(string(kind)), "_", "-")
+}
+
+// kindsNamed returns the kinds a comma-separated list of --disable names.
+func kindsNamed(list string) ([]mutant.Kind, error) {
+	byName := map[string]mutant.Kind{}
+	names := make([]string, 0, len(mutant.Kinds))
+	for _, k := range mutant.Kinds {
+		byName[kindName(k.Kind)] = k.Kind
+		names = append(names, kindName(k.Kind))
+	}
+	var kinds []mutant.Kind
+	for name := range strings.SplitSeq(list, ",") {
+		kind, ok := byName[strings.TrimSpace(name)]
+		if !ok {
+			return nil, usageError("--disable has an unknown kind " + name + "; the kinds are " + strings.Join(names, ", ") + seeHelp)
+		}
+		kinds = append(kinds, kind)
+	}
+	return kinds, nil
 }
 
 // report writes the summary to stdout and, with --output, the JSON report.

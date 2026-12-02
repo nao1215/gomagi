@@ -247,6 +247,35 @@ scenarios:
             path: ops/report.json
             contains: '"type": "INVERT_BWASSIGN"'
 
+  - name: --disable leaves out the kinds it names
+    steps:
+      - fixture: {file: ops/go.mod, from: ../../testdata/ops/go.mod}
+      - fixture: {file: ops/ops.go, from: ../../testdata/ops/ops.go}
+      - fixture: {file: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
+      # A self-assignment keeps its inverted mutant without its removal.
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --verify 20 --disable remove-self-assignments,invert-bitwise --output report.json .
+          cwd: ops
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains: "0 disagree"
+      - assert:
+          file:
+            path: ops/report.json
+            json:
+              path: "$.mutator_statistics"
+              equals:
+                arithmetic_base: 1
+                conditionals_boundary: 2
+                conditionals_negation: 2
+                invert_assignments: 3
+                invert_bitwise_assignments: 2
+                invert_logical: 2
+                invert_loop_ctrl: 2
+                invert_negatives: 1
+
   - name: an unknown flag is a usage error
     steps:
       - run:

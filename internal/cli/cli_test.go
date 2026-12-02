@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nao1215/gomagi/internal/engine"
+	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -374,6 +375,33 @@ func TestExcludeRejectsAnInvalidExpression(t *testing.T) {
 	t.Parallel()
 	_, err := parseRun([]string{"--exclude", "cmd/["})
 	if want := "--exclude has an invalid value: error parsing regexp: missing closing ]: `[`" + seeHelp; err == nil || err.Error() != want {
+		t.Errorf("parseRun error = %v, want %q", err, want)
+	}
+}
+
+// TestDisableTakesGremlinsNames: --disable takes the names gremlins' config
+// gives the kinds, comma separated and repeated.
+func TestDisableTakesGremlinsNames(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--disable", "invert-bitwise,invert-bwassign", "--disable=invert-loopctrl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := f.options(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []mutant.Kind{mutant.InvertBitwise, mutant.InvertBitwiseAssignments, mutant.InvertLoopCtrl}; !slices.Equal(opts.Disable, want) {
+		t.Errorf("disable = %v, want %v", opts.Disable, want)
+	}
+}
+
+func TestDisableRejectsAnUnknownKind(t *testing.T) {
+	t.Parallel()
+	_, err := parseRun([]string{"--disable", "invert-bitwise,statement-removal"})
+	want := "--disable has an unknown kind statement-removal; the kinds are arithmetic-base, conditionals-boundary, conditionals-negation, " +
+		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bwassign" + seeHelp
+	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}
 }
