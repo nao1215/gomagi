@@ -413,7 +413,9 @@ scenarios:
           stdout:
             contains: "Killed: 1, Lived: 1, Not covered: 0"
           stderr:
-            contains: "passed alone; the runs that include it run one at a time"
+            # Both tests take the same lock, so either or both can lose it
+            # while coverage is measured; the note names it or them.
+            contains: "passed alone; the runs that include"
 
   - name: the whole-suite run keeps the tests an order-dependent test needs
     steps:
