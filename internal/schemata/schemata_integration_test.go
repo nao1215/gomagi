@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -608,5 +609,79 @@ func TestGuardsLeaveTheProcessAsItWas(t *testing.T) {
 				t.Errorf("exit %d with\n%s\nwant exit %d with %q", got, out, c.exit, c.out)
 			}
 		})
+	}
+}
+
+// TestSwitchedCopyKeepsPositions: a stack trace names the line the original
+// source has, whether the original body or the switched copy ran, and so
+// does every function after the copy.
+func TestSwitchedCopyKeepsPositions(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program")
+	}
+	src := `package main
+
+import "os"
+
+func f(n int) int {
+	s := 0
+	for i := 0; i < n; i++ {
+		s += i
+	}
+	if len(os.Args) > 1 {
+		panic("in f")
+	}
+	return s
+}
+
+func g() {
+	panic("in g")
+}
+
+func main() {
+	if f(3) == 3 {
+		g()
+	}
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	bin := build(t, src, sites)
+	inc := 0
+	for _, s := range sites {
+		if s.Op == token.ADD_ASSIGN {
+			inc = s.Mutants[len(s.Mutants)-1].ID // the removal: s = i, so f(3) is 2
+		}
+	}
+	cases := []struct {
+		name   string
+		active int
+		args   []string
+		want   string
+	}{
+		{"g after the copy, no mutant", 0, nil, "main.go:17"},
+		{"f's original body", 0, []string{"x"}, "main.go:11"},
+		{"f's switched copy", inc, []string{"x"}, "main.go:11"},
+	}
+	for _, c := range cases {
+		cmd := exec.CommandContext(context.Background(), bin, c.args...) // #nosec G204 -- bin is inside this test's temporary directory.
+		cmd.Env = append(os.Environ(), EnvActive+"="+strconv.Itoa(c.active))
+		out, err := cmd.CombinedOutput()
+		if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+			t.Fatalf("%s: %v\n%s", c.name, err, out)
+		}
+		if !strings.Contains(string(out), c.want+"\n") && !strings.Contains(string(out), c.want+" ") {
+			t.Errorf("%s: the trace does not name %s:\n%s", c.name, c.want, out)
+		}
 	}
 }
