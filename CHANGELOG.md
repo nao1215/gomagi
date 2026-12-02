@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
 ### Changed
 
 - Breaking: `--output report.json` writes the mutation-testing-report-schema of Stryker, version 2, instead of the field names of the gremlins report, so the mutation-testing-elements viewer and the Stryker dashboard read it. A mutant's outcome is `Killed`, `Survived`, `NoCoverage`, `Timeout` or `CompileError`; `files` maps each path to its source and its mutants. The totals, `test_efficacy`, `mutator_statistics` and `packages` are gone: count the statuses instead, as `jq '[.files[].mutants[].status] | map(select(. == "Killed")) | length'` does. The text summary keeps its names.
