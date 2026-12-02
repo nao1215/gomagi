@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nao1215/gomagi/internal/engine"
 	"github.com/nao1215/gomagi/internal/report"
 )
 
@@ -34,6 +36,7 @@ func TestRunCommands(t *testing.T) {
 		{"an unknown command", []string{"mutate"}, ExitUsage, "", "gomagi: unknown command \"mutate\"; see gomagi --help\n"},
 		{"an unknown flag", []string{"run", "--nope"}, ExitUsage, "", "gomagi: unknown flag --nope; see gomagi --help\n"},
 		{"a single-dash flag", []string{"run", "-workers", "2"}, ExitUsage, "", "gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help\n"},
+		{"a single-dash flag after -h", []string{"run", "-h", "-workers", "2"}, ExitUsage, "", "gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help\n"},
 		{"a flag without its value", []string{"run", "--workers"}, ExitUsage, "", "gomagi: --workers needs a value; see gomagi --help\n"},
 		{"a flag with an invalid value", []string{"run", "--workers=many"}, ExitUsage, "", "gomagi: --workers has an invalid value; see gomagi --help\n"},
 		{"a value given to a switch", []string{"run", "--matrix=yes"}, ExitUsage, "", "gomagi: --matrix has an invalid value; see gomagi --help\n"},
@@ -71,6 +74,9 @@ func TestParseRunTakesFlagsAnywhere(t *testing.T) {
 		{"flags between and after the packages", []string{"./a", "--workers=3", "./b"}, 3, []string{"./a", "./b"}},
 		{"-- ends the flags", []string{"--workers", "3", "--", "--workers"}, 3, []string{"--workers"}},
 		{"no packages", []string{"--workers", "3"}, 3, nil},
+		{"flags before and after a package", []string{"--workers", "3", "./a", "--matrix"}, 3, []string{"./a"}},
+		{"-- keeps every later argument as a package", []string{"--", "./a", "--matrix"}, runtime.NumCPU() / 2, []string{"./a", "--matrix"}},
+		{"a lone dash is a package", []string{"-"}, runtime.NumCPU() / 2, []string{"-"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -191,6 +197,8 @@ func TestJudge(t *testing.T) {
 		stderr   string
 	}{
 		{"no threshold", 0, report.Totals{Lived: 1}, ExitOK, ""},
+		{"no threshold and only mutants no test covers", 0, report.Totals{NotCovered: 2}, ExitOK, ""},
+		{"a score beside mutants no test covers", 50, report.Totals{Killed: 1, Lived: 1, NotCovered: 1}, ExitOK, ""},
 		{"nothing to judge", 80, report.Totals{NotViable: 2, TimedOut: 1}, ExitOK, "nothing to judge"},
 		{"no mutant at all", 80, report.Totals{}, ExitOK, "nothing to judge"},
 		// No test reaches the changed code: the gate used to pass.
@@ -231,6 +239,113 @@ func TestVersionFallsBackToTheVersionTheGoCommandRecorded(t *testing.T) {
 			t.Parallel()
 			if got := version(tt.set, tt.info, tt.ok); got != tt.want {
 				t.Errorf("version(%q, %v, %v) = %q, want %q", tt.set, tt.info, tt.ok, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckAcceptsTheLimits(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		flags runFlags
+		want  engine.Shard
+	}{
+		{"--min-score 100", runFlags{minScore: 100}, engine.Shard{}},
+		{"the largest --memory-limit", runFlags{memory: maxMemoryMiB}, engine.Shard{}},
+		{"the first shard", runFlags{shard: "1/2"}, engine.Shard{Index: 1, Count: 2}},
+		{"the last shard", runFlags{shard: "2/2"}, engine.Shard{Index: 2, Count: 2}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := c.flags.check()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != c.want {
+				t.Errorf("check = %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestOptions(t *testing.T) {
+	t.Parallel()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Skipf("no cache directory here: %v", err)
+	}
+	cases := []struct {
+		name     string
+		flags    runFlags
+		patterns []string
+		memory   uint64
+		cacheDir string
+		include  bool
+	}{
+		{"no packages", runFlags{memory: 256}, []string{"./..."}, 256 << 20, "", false},
+		{"named packages", runFlags{memory: 1, patterns: []string{"./a"}}, []string{"./a"}, 1 << 20, "", false},
+		{"--cache", runFlags{cache: true}, []string{"./..."}, 0, filepath.Join(cache, "gomagi"), false},
+		{"--diff", runFlags{diff: "HEAD"}, []string{"./..."}, 0, "", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			opts, err := c.flags.options(context.Background(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(opts.Patterns, c.patterns) || opts.MemoryLimit != c.memory || opts.CacheDir != c.cacheDir || (opts.Include != nil) != c.include {
+				t.Errorf("options = patterns %q, memory %d, cache %q, include %v; want %q, %d, %q, %v",
+					opts.Patterns, opts.MemoryLimit, opts.CacheDir, opts.Include != nil, c.patterns, c.memory, c.cacheDir, c.include)
+			}
+		})
+	}
+}
+
+// TestWriteReportToAFullDevice writes each format through a link to
+// /dev/full, where every write fails.
+func TestWriteReportToAFullDevice(t *testing.T) {
+	t.Parallel()
+	if _, err := os.Stat("/dev/full"); err != nil {
+		t.Skipf("no /dev/full here: %v", err)
+	}
+	for _, name := range []string{"report.json", "report.html"} {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.Symlink("/dev/full", path); err != nil {
+			t.Skipf("cannot make a symbolic link here: %v", err)
+		}
+		if err := writeReport(path, t.TempDir(), nil, time.Second); err == nil {
+			t.Errorf("writeReport(%s) to a full device succeeded", name)
+		}
+	}
+}
+
+// TestRunReportsWhatFinishedBeforeTheFailure changes the working directory,
+// so it does not run in parallel with the other tests of the package.
+func TestRunReportsWhatFinishedBeforeTheFailure(t *testing.T) {
+	cases := []struct {
+		name, fixture, pattern string
+		stdout, stderr         string
+	}{
+		{"one package of two fails", "mixed", "./...", "Killed: 1, Lived: 0, Not covered: 0", "gomagi: example.com/mixed/bad: the tests fail before any mutation"},
+		{"nothing loads", "calc", "./missing", "", "gomagi: load packages:"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", c.fixture))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+			var stdout, stderr bytes.Buffer
+			code := Run(context.Background(), []string{"run", "--workers", "2", c.pattern}, &stdout, &stderr)
+			if code != ExitFailure || !strings.Contains(stderr.String(), c.stderr) {
+				t.Errorf("code = %d, stderr %q; want %d with %q", code, stderr.String(), ExitFailure, c.stderr)
+			}
+			if got := stdout.String(); !strings.Contains(got, c.stdout) || (c.stdout == "" && got != "") {
+				t.Errorf("stdout = %q, want %q", stdout.String(), c.stdout)
 			}
 		})
 	}
