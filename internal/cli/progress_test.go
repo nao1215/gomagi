@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -125,12 +127,44 @@ func TestColumns(t *testing.T) {
 		{"", 80},
 		{"120", 120},
 		{"10", 80},
+		{"20", 20},
 		{"wide", 80},
 	}
 	for _, c := range cases {
 		t.Setenv("COLUMNS", c.env)
 		if got := columns(); got != c.want {
 			t.Errorf("COLUMNS=%q: columns() = %d, want %d", c.env, got, c.want)
+		}
+	}
+}
+
+// TestTerminal: a pipe and a regular file are no terminal.
+func TestTerminal(t *testing.T) {
+	t.Parallel()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := r.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	file, err := os.Create(filepath.Join(t.TempDir(), "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := file.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	for name, f := range map[string]*os.File{"a pipe": w, "a regular file": file} {
+		if terminal(f) {
+			t.Errorf("%s is reported as a terminal", name)
 		}
 	}
 }
