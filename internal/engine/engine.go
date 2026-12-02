@@ -280,6 +280,14 @@ func (r *runner) all(ctx context.Context, pkgs []load.Package, sites [][]mutant.
 			defer func() { <-inFlight }()
 			done[i], errs[i] = r.pkg(ctx, &pkgs[i], sites[i], i, rank)
 			finished[i] = true
+			// A failure is named when it happens: a run stopped later,
+			// as CI stops one past its time limit, reports no result of
+			// a package it stopped.
+			if err := errs[i]; err != nil && ctx.Err() == nil {
+				if _, disagree := errors.AsType[*mismatchError](err); !disagree {
+					r.seq.call(rank, func(o Observer) { o.Note(pkgs[i].ImportPath + ": " + err.Error()) })
+				}
+			}
 			r.seq.finish(rank)
 		})
 	}
