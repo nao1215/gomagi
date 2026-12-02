@@ -338,7 +338,7 @@ func TestOptions(t *testing.T) {
 
 // TestExcludeLeavesOutTheFilesItMatches: --exclude matches each regular
 // expression against the path of a file relative to the directory gomagi
-// runs in, with slashes, as gremlins' exclude-files does, and leaves out
+// runs in, with slashes, and leaves out
 // the files any of them matches.
 func TestExcludeLeavesOutTheFilesItMatches(t *testing.T) {
 	t.Parallel()
@@ -379,11 +379,11 @@ func TestExcludeRejectsAnInvalidExpression(t *testing.T) {
 	}
 }
 
-// TestDisableTakesGremlinsNames: --disable takes the names gremlins' config
-// gives the kinds, comma separated and repeated.
-func TestDisableTakesGremlinsNames(t *testing.T) {
+// TestDisableTakesKindNames: --disable takes the kinds in lower case with
+// dashes, comma separated and repeated.
+func TestDisableTakesKindNames(t *testing.T) {
 	t.Parallel()
-	f, err := parseRun([]string{"--disable", "invert-bitwise,invert-bwassign", "--disable=invert-loopctrl"})
+	f, err := parseRun([]string{"--disable", "invert-bitwise,invert-bitwise-assignments", "--disable=invert-loopctrl"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +400,7 @@ func TestDisableRejectsAnUnknownKind(t *testing.T) {
 	t.Parallel()
 	_, err := parseRun([]string{"--disable", "invert-bitwise,statement-removal"})
 	want := "--disable has an unknown kind statement-removal; the kinds are arithmetic-base, conditionals-boundary, conditionals-negation, " +
-		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bwassign" + seeHelp
+		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments" + seeHelp
 	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}

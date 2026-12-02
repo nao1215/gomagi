@@ -21,7 +21,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite; faster, but misses kills by tests whose coverage is not recorded, such as tests that run a built binary |
 | `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
 | `--exclude REGEXP` | leave out the files whose path relative to this directory, with slashes, the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat |
-| `--disable KIND,...` | leave out the kinds of mutant named as in gremlins' config, such as invert-bitwise or remove-self-assignments; may repeat |
+| `--disable KIND,...` | leave out kinds of mutant, named as in the report in lower case with dashes, such as invert-bitwise or remove-self-assignments; may repeat |
 | `--tags TAG,...` | build tags |
 | `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |
@@ -29,7 +29,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
 | `--cache` | reuse the result of a package whose code, tests, go.mod and flags have not changed since a run with --cache, kept in the user cache directory |
 | `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent; a run with no killed or lived mutant passes unless some are not covered |
-| `--min-mutant-coverage P` | exit 3 when the share of mutants some test reaches, killed, lived or timed out, is below P percent, as gremlins' threshold.mutant-coverage |
+| `--min-mutant-coverage P` | exit 3 when the share of mutants some test reaches, killed, lived or timed out, is below P percent |
 | `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096) |
 | `--version` | print the version |
 | `--help` | print this help |

@@ -66,8 +66,8 @@ tests whose coverage reaches it.
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
   --exclude REGEXP          leave out the files whose path relative to this directory, with slashes,
                             the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
-  --disable KIND,...        leave out the kinds of mutant named as in gremlins' config, such as
-                            invert-bitwise or remove-self-assignments; may repeat
+  --disable KIND,...        leave out kinds of mutant, named as in the report in lower case with
+                            dashes, such as invert-bitwise or remove-self-assignments; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
@@ -79,7 +79,7 @@ tests whose coverage reaches it.
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent;
                             a run with no killed or lived mutant passes unless some are not covered
   --min-mutant-coverage P   exit 3 when the share of mutants some test reaches, killed, lived or timed
-                            out, is below P percent, as gremlins' threshold.mutant-coverage
+                            out, is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
                             mutant counts as killed (default 4096)
   --version                 print the version
@@ -381,9 +381,8 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 }
 
 // leaveOut returns include without the files that an --exclude expression
-// matches. As gremlins' exclude-files, an expression is matched against the
-// path of the file relative to dir, the directory gomagi runs in, with
-// slashes. A nil include accepts every line.
+// matches. An expression is matched against the path of the file relative
+// to dir, the directory gomagi runs in, with slashes. A nil include accepts every line.
 func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool) func(file string, line int) bool {
 	return func(file string, line int) bool {
 		rel, err := filepath.Rel(dir, file)
@@ -400,8 +399,8 @@ func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool
 	}
 }
 
-// kindName is the name gremlins' config gives kind, such as invert-bwassign
-// for INVERT_BWASSIGN.
+// kindName is the name --disable takes for kind: the kind in lower case with
+// dashes, such as invert-bitwise for INVERT_BITWISE.
 func kindName(kind mutant.Kind) string {
 	return strings.ReplaceAll(strings.ToLower(string(kind)), "_", "-")
 }

@@ -268,7 +268,7 @@ scenarios:
                 invert_assignments: 3
                 invert_bitwise_assignments: 2
                 invert_logical: 2
-                invert_loop_ctrl: 2
+                invert_loopctrl: 2
                 invert_negatives: 1
 
   - name: an unknown flag is a usage error
