@@ -56,6 +56,8 @@ func (p *pool) acquire(ctx context.Context, rank, parts int) error {
 	p.mu.Lock()
 	if i := slices.Index(p.waiting, w); i >= 0 {
 		p.waiting = slices.Delete(p.waiting, i, i+1)
+		// The waiters behind w may fit the free parts that w did not.
+		p.handOut()
 		p.mu.Unlock()
 		return ctx.Err()
 	}
@@ -74,6 +76,12 @@ func (p *pool) release(parts int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.free += parts
+	p.handOut()
+}
+
+// handOut hands the free parts to the waiters in order while the first of
+// them fits. p.mu is held.
+func (p *pool) handOut() {
 	for len(p.waiting) > 0 && p.free >= p.waiting[0].parts {
 		w := p.waiting[0]
 		p.waiting = p.waiting[1:]

@@ -1346,10 +1346,11 @@ type job struct {
 	m    mutant.Mutant
 }
 
-// jobs returns the mutants of u that run, and the results of those that
-// need no run: not viable or not covered.
-func jobs(u *unit) ([]job, []Mutant) {
-	var results []Mutant
+// jobs returns the mutants of u that run, the results of those that need no
+// run: not viable, not covered or taken from the cache, and of those the
+// ones taken from the cache.
+func jobs(u *unit) ([]job, []Mutant, []Mutant) {
+	var results, reused []Mutant
 	var out []job
 	for s := range u.sites {
 		site := &u.sites[s]
@@ -1361,12 +1362,13 @@ func jobs(u *unit) ([]job, []Mutant) {
 				results = append(results, newResult(site, m, NotCovered))
 			case u.reuse[m.ID].ID != 0:
 				results = append(results, u.reuse[m.ID])
+				reused = append(reused, u.reuse[m.ID])
 			default:
 				out = append(out, job{site: s, m: m})
 			}
 		}
 	}
-	return out, results
+	return out, results, reused
 }
 
 // first runs j as far as it goes on its own: a separately compiled mutant
@@ -1382,11 +1384,11 @@ func (r *runner) first(ctx context.Context, u *unit, w int, j job) (_ Mutant, op
 }
 
 func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
-	jobs, results := jobs(u)
-	for _, m := range results {
-		if _, reused := u.reuse[m.ID]; reused && m.Status != NotCovered && m.Status != NotViable {
-			r.finished(u, m)
-		}
+	jobs, results, reused := jobs(u)
+	// A result from the cache is reported as the run that made it reported
+	// it, a separate build that did not compile included.
+	for _, m := range reused {
+		r.finished(u, m)
 	}
 	sc := &schedule{r: r, u: u, jobs: jobs, out: make([]Mutant, len(jobs)), jumped: make([]bool, len(jobs)), reported: make([]bool, len(jobs))}
 	if err := sc.run(ctx); err != nil {

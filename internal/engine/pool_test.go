@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -240,5 +241,53 @@ func TestPoolDropsACanceledWaiterBehindAnother(t *testing.T) {
 	}
 	if p.free != 0 || waiting(p) != 0 {
 		t.Errorf("free %d, waiting %d; want none free and none waiting", p.free, waiting(p))
+	}
+}
+
+// TestPoolWakesTheWaitersBehindACanceledFirstOne: a waiter that fits the
+// free parts but waits behind a larger one gets them as soon as the larger
+// one gives up, not at the next release, which may come much later.
+func TestPoolWakesTheWaitersBehindACanceledFirstOne(t *testing.T) {
+	t.Parallel()
+	p := newPool(1)
+	if err := p.acquire(context.Background(), 0, share); err != nil {
+		t.Fatal(err)
+	}
+	p.release(1) // one part free, too few for the first waiter
+	large, cancel := context.WithCancel(context.Background())
+	first := make(chan error, 1)
+	go func() { first <- p.acquire(large, 0, share) }()
+	// The small waiter must queue behind the large one.
+	for {
+		p.mu.Lock()
+		n := len(p.waiting)
+		p.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		runtime.Gosched()
+	}
+	small := make(chan error, 1)
+	go func() { small <- p.acquire(context.Background(), 0, 1) }()
+	for {
+		p.mu.Lock()
+		n := len(p.waiting)
+		p.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		runtime.Gosched()
+	}
+	cancel()
+	if err := <-first; err == nil {
+		t.Fatal("the canceled waiter got its parts")
+	}
+	select {
+	case err := <-small:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiter that fits the free part still waits after the one before it gave up")
 	}
 }

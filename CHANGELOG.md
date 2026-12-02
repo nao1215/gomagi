@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file. The format is b
 
 - A function with mutants keeps its body as written beside the switched copy, and the copy runs only when one of that function's mutants is active, so the rest of the package runs at its own speed instead of checking the selected mutant at every operator. Both copies run in one frame, so recover, runtime.Caller and the names of function literals stay as they were, and a //line directive keeps the copy's positions those of the original. A function with a compiler directive, or whose top-level := redeclares one of its parameters or results, keeps the helpers in place. With no mutant active, the suite of zeebo/xxh3 at e05079a takes 2.6 s against 2.6 s without gomagi and 8.8 s with v0.1.7. `gomagi run --workers 4 --verify 20 ./...` on a 32-thread Ryzen AI Max+ 395 with Go 1.26.4, one run each after v0.1.7, took 92 s instead of 293 s on zeebo/xxh3 with the same outcome for all 2379 mutants, 32 s instead of 42 s on rivo/uniseg at 3a37041, 66 s instead of 109 s on google/uuid at 2d3c2a9 and 381 s instead of 484 s on emirpasic/gods at 1d83d5a; nao1215/imaging, golang/groupcache, samber/lo, shopspring/decimal and tidwall/btree took about as long as before. No verified mutant disagreed with its separate build.
 
+### Fixed
+
+- A test process waiting for a worker behind a larger one that gave up, as one does when its package's run is cancelled, now starts at once instead of at the next process's end.
+- With `--cache`, a mutant whose separate build did not compile shows in the progress when its result comes from the cache, as it does in a fresh run.
+
 ## [0.1.7] - 2026-12-02
 
 ### Changed
