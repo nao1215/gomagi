@@ -21,12 +21,16 @@ func TestRaise(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name, src, constraint string
+		// commented is the number of constraint lines left in a comment
+		// that is not a constraint.
+		commented int
 	}{
-		{"no constraint", "// Package p is p.\npackage p\n\nvar x = 1\n", "go1.21"},
-		{"a go:build line", "//go:build linux || darwin\n\npackage p\n\nvar x = 1\n", "go1.21 && (linux || darwin)"},
-		{"old +build lines", "// +build linux darwin\n// +build amd64\n\npackage p\n\nvar x = 1\n", "go1.21 && (linux || darwin) && amd64"},
-		{"a license block first", "/*\n * Copyright.\n */\n\n// +build !windows\n\npackage p\n\nvar x = 1\n", "go1.21 && !windows"},
-		{"a +build line in the package doc is not a constraint", "// Package p mentions +build lines.\npackage p\n\n// +build is text here\nvar x = 1\n", "go1.21"},
+		{"no constraint", "// Package p is p.\npackage p\n\nvar x = 1\n", "go1.21", 0},
+		{"a go:build line", "//go:build linux || darwin\n\npackage p\n\nvar x = 1\n", "go1.21 && (linux || darwin)", 0},
+		{"old +build lines", "// +build linux darwin\n// +build amd64\n\npackage p\n\nvar x = 1\n", "go1.21 && (linux || darwin) && amd64", 0},
+		{"a license block first", "/*\n * Copyright.\n */\n\n// +build !windows\n\npackage p\n\nvar x = 1\n", "go1.21 && !windows", 0},
+		{"a +build line in the package doc is not a constraint", "// Package p mentions +build lines.\npackage p\n\n// +build is text here\nvar x = 1\n", "go1.21", 0},
+		{"a go:build line inside a block comment is not a constraint", "/*\n//go:build ignore\n*/\n\npackage p\n\nvar x = 1\n", "go1.21", 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -54,9 +58,23 @@ func TestRaise(t *testing.T) {
 				t.Errorf("var x is at %s:%d, want %s:%d\n%s", pos.Filename, pos.Line, path, want, got)
 			}
 			header, _, _ := strings.Cut(string(got), "\npackage ")
-			if constraints := strings.Count(header, "//go:build") + strings.Count(header, "// +build "); constraints != 1 {
-				t.Errorf("%d constraint lines, want only the new one\n%s", constraints, got)
+			if constraints := strings.Count(header, "//go:build") + strings.Count(header, "// +build "); constraints != 1+c.commented {
+				t.Errorf("%d constraint lines, want the new one and %d in comments\n%s", constraints, c.commented, got)
 			}
 		})
+	}
+}
+
+// TestRaiseReadsAHeaderWithoutAFinalNewline: the last line of a file that
+// ends without a newline is read up to the end of the file.
+func TestRaiseReadsAHeaderWithoutAFinalNewline(t *testing.T) {
+	t.Parallel()
+	got, err := Raise("/m/p.go", []byte("//go:build linux\npackage p"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "//go:build go1.21 && linux\n\n//line /m/p.go:1\n//              \npackage p"
+	if string(got) != want {
+		t.Errorf("Raise:\n got %q\nwant %q", got, want)
 	}
 }

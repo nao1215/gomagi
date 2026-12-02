@@ -2,7 +2,9 @@ package gotool
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -19,6 +21,7 @@ func TestParseCompileErrors(t *testing.T) {
 	out := []byte("# example.com/calc [example.com/calc.test]\n" +
 		"./calc.go:12:7: invalid operation: x < y (mismatched types)\n" +
 		other + ":325:22: invalid operation: cannot take address\n" +
+		"calc.go:99999999999999999999: a line number past int\n" +
 		"calc.go:3: some error without a column\n" +
 		"note: module requires Go 1.27\n")
 	got := parseCompileErrors(dir, out)
@@ -148,21 +151,12 @@ func TestLocalDepsListsTheModuleDirectoriesATestBuilds(t *testing.T) {
 // so its files belong to the cache key as much as the module's own.
 func TestLocalDepsIncludesAReplacedSiblingModule(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	for name, content := range map[string]string{
+	root := writeTree(t, map[string]string{
 		"app/go.mod": "module example.com/app\n\ngo 1.26\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ../dep\n",
 		"app/app.go": "package app\n\nimport \"example.com/dep\"\n\n// F adds one to dep.Input.\nfunc F() int { return dep.Input() + 1 }\n",
 		"dep/go.mod": "module example.com/dep\n\ngo 1.26\n",
 		"dep/dep.go": "package dep\n\n// Input returns two.\nfunc Input() int { return 2 }\n",
-	} {
-		path := filepath.Join(root, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
+	})
 	app := filepath.Join(root, "app")
 	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
 	if err != nil {
@@ -233,6 +227,7 @@ func TestTestBinaryNamesTheBinaryAsGoTestDoes(t *testing.T) {
 	}{
 		{"github.com/spf13/cobra", "cobra"},
 		{"github.com/robfig/cron/v3", "cron"},
+		{"example.com/m/v2", "m"},
 		{"github.com/tidwall/btree/v2/internal", "internal"},
 		{"example.com/v1", "v1"},
 		{"example.com/v02", "v02"},
@@ -342,5 +337,247 @@ func TestGoCommandStopsItsWholeTree(t *testing.T) {
 	cmd := goCommand(context.Background(), t.TempDir(), "version")
 	if cmd.Cancel == nil || cmd.WaitDelay == 0 {
 		t.Errorf("Cancel set %v, WaitDelay %v; want the group killed and a bounded wait", cmd.Cancel != nil, cmd.WaitDelay)
+	}
+}
+
+// writeTree writes files, by slash-separated path relative to a new
+// temporary directory, and returns the directory.
+func writeTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	root := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+// echoScript writes a shell script that prints body, a double-quoted
+// string the shell expands, and returns its path. The script is written
+// before the caller runs in parallel: a process another test starts
+// meanwhile would inherit a script still open for writing, and running it
+// would fail with "text file busy".
+func echoScript(t *testing.T, body string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in test binary is a shell script")
+	}
+	bin := filepath.Join(t.TempDir(), "p.test")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\necho \""+body+"\"\n"), 0o700); err != nil { // #nosec G306 -- the script must be executable.
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func TestWriteOverlay(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "overlay.json")
+	if err := WriteOverlay(path, Overlay{"/m/p.go": "/w/p.go"}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path) // #nosec G304 -- a file this test wrote.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(b), `{"Replace":{"/m/p.go":"/w/p.go"}}`; got != want {
+		t.Errorf("overlay file %s, want %s", got, want)
+	}
+	if err := WriteOverlay(filepath.Join(t.TempDir(), "missing", "overlay.json"), Overlay{}); err == nil {
+		t.Error("WriteOverlay into a missing directory returned no error")
+	}
+}
+
+func TestBuildTest(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"go.mod":    "module example.com/p\n\ngo 1.26\n",
+		"p.go":      "package p\n\n// F returns one.\nfunc F() int { return 1 }\n",
+		"extra.go":  "//go:build extra\n\npackage p\n\n// G returns two.\nfunc G() int { return 2 }\n",
+		"p_test.go": "package p\n\nimport \"testing\"\n\nfunc TestG(t *testing.T) {\n\tif F()+G() != 3 {\n\t\tt.Fatal(\"sum\")\n\t}\n}\n",
+	})
+	// The replacement lies outside the package, as gomagi's rewritten
+	// sources do.
+	broken := filepath.Join(writeTree(t, map[string]string{"p.go": "package p\n\n// F returns one.\nfunc F() int { return missing }\n"}), "p.go")
+	overlay := filepath.Join(t.TempDir(), "overlay.json")
+	if err := WriteOverlay(overlay, Overlay{filepath.Join(dir, "p.go"): broken}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		o       BuildOptions
+		errLine int // the line of the compile error, 0 for a build that succeeds
+	}{
+		{"the build tags select the file the test needs", BuildOptions{Tags: "extra"}, 0},
+		{"without the tag the test does not compile", BuildOptions{}, 6},
+		{"the overlay replaces a source file", BuildOptions{Tags: "extra", OverlayFile: overlay}, 4},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			c.o.ModuleDir, c.o.ImportPath, c.o.Output = dir, "example.com/p", filepath.Join(t.TempDir(), "p.test")
+			err := BuildTest(context.Background(), c.o)
+			if c.errLine == 0 {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := os.Stat(c.o.Output); err != nil {
+					t.Errorf("no test binary: %v", err)
+				}
+				return
+			}
+			be, ok := errors.AsType[*BuildError](err)
+			if !ok {
+				t.Fatalf("BuildTest = %v, want a BuildError", err)
+			}
+			if len(be.Errors) == 0 || be.Errors[0].Line != c.errLine {
+				t.Errorf("compile errors %+v, want one on line %d\n%s", be.Errors, c.errLine, be.Output)
+			}
+		})
+	}
+}
+
+func TestCoverTextConvertsTheCoverageData(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"go.mod":  "module example.com/cmd\n\ngo 1.26\n",
+		"main.go": "package main\n\nfunc main() { println(1) }\n",
+	})
+	bin := filepath.Join(t.TempDir(), "cmd")
+	if out, err := goCommand(context.Background(), dir, "build", "-cover", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("go build -cover: %v\n%s", err, out)
+	}
+	data := t.TempDir()
+	run := exec.CommandContext(context.Background(), bin) // #nosec G204 -- a binary this test built.
+	run.Env = append(os.Environ(), "GOCOVERDIR="+data)
+	if out, err := run.CombinedOutput(); err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	out := filepath.Join(t.TempDir(), "cover.out")
+	ok, err := CoverText(context.Background(), data, out)
+	if err != nil || !ok {
+		t.Fatalf("CoverText = %v, %v; want true, nil", ok, err)
+	}
+	b, err := os.ReadFile(out) // #nosec G304 -- the profile this test asked for.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(b), "mode: ") || !strings.Contains(string(b), "example.com/cmd/main.go:3.") {
+		t.Errorf("profile:\n%s", b)
+	}
+}
+
+func TestForeignDir(t *testing.T) {
+	t.Parallel()
+	root := writeTree(t, map[string]string{
+		".git/HEAD":             "ref: refs/heads/main\n",
+		"nested/go.mod":         "module example.com/nested\n",
+		"other/other.go":        "package other\n",
+		"testdata/fixture/f.go": "package fixture\n",
+		"docs/readme.md":        "notes\n",
+	})
+	cases := []struct {
+		rel  string
+		want bool
+	}{
+		{".git", true},
+		{"nested", true},
+		{"other", true},
+		{"testdata/fixture", false},
+		{"docs", false},
+	}
+	for _, c := range cases {
+		if got := ForeignDir(filepath.Join(root, filepath.FromSlash(c.rel)), c.rel); got != c.want {
+			t.Errorf("ForeignDir(%q) = %t, want %t", c.rel, got, c.want)
+		}
+	}
+}
+
+func TestExecutePassesTheTestLogFlagOnlyWhenAsked(t *testing.T) {
+	bin := echoScript(t, "$*")
+	t.Parallel()
+	cases := []struct {
+		name    string
+		testLog string
+		want    string
+	}{
+		{"no test log", "", "-test.run ^TestA$"},
+		{"a test log", "/w/testlog", "-test.run ^TestA$ -test.testlogfile /w/testlog"},
+	}
+	for _, c := range cases {
+		res, err := Execute(context.Background(), Run{Bin: bin, Dir: t.TempDir(), Args: []string{"-test.run", "^TestA$"}, TestLog: c.testLog, Timeout: 10 * time.Second})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.TrimSpace(string(res.Output)); got != c.want {
+			t.Errorf("%s: the binary got %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// TestExecuteSetsPWDToTheDirectory: a go command a test starts resolves a
+// symbolic link in its directory unless PWD names the directory as given.
+func TestExecuteSetsPWDToTheDirectory(t *testing.T) {
+	bin := echoScript(t, "$PWD")
+	t.Parallel()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Execute(context.Background(), Run{Bin: bin, Dir: link, Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(res.Output)); got != link {
+		t.Errorf("PWD = %q, want %q", got, link)
+	}
+}
+
+// TestExecuteDropsTheVariablesThatChangeABinary: GOCOVERDIR would make a
+// cover-instrumented binary write coverage data, and GOMAGI_ACTIVE would
+// select a mutant.
+func TestExecuteDropsTheVariablesThatChangeABinary(t *testing.T) {
+	bin := echoScript(t, "cover=$GOCOVERDIR active=$GOMAGI_ACTIVE home=$HOME")
+	t.Setenv("GOCOVERDIR", t.TempDir())
+	t.Setenv("GOMAGI_ACTIVE", "7")
+	t.Setenv("HOME", "/home/kept")
+	res, err := Execute(context.Background(), Run{Bin: bin, Dir: t.TempDir(), Timeout: 10 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(string(res.Output)), "cover= active= home=/home/kept"; got != want {
+		t.Errorf("the binary saw %q, want %q", got, want)
+	}
+}
+
+// TestLocalDepsFollowsTheBuildTags: a test file behind a build tag can
+// import another package of the module.
+func TestLocalDepsFollowsTheBuildTags(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"go.mod":      "module example.com/m\n\ngo 1.26\n",
+		"a/a.go":      "package a\n",
+		"a/a_test.go": "//go:build extra\n\npackage a\n\nimport _ \"example.com/m/b\"\n",
+		"b/b.go":      "package b\n",
+	})
+	cases := []struct {
+		tags string
+		want []string
+	}{
+		{"", []string{filepath.Join(dir, "a")}},
+		{"extra", []string{filepath.Join(dir, "a"), filepath.Join(dir, "b")}},
+	}
+	for _, c := range cases {
+		got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/m/a", Tags: c.tags})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("tags %q: LocalDeps = %v, want %v", c.tags, got, c.want)
+		}
 	}
 }

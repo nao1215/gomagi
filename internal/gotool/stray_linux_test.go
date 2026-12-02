@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -54,5 +55,48 @@ func TestWrappedComparesWithTheLastPid(t *testing.T) {
 	}
 	if !wrapped(1 << 30) {
 		t.Error("wrapped(a pid above the maximum) = false")
+	}
+}
+
+// TestStraysListsTheMarkedProcessesFromFirstOn: a process whose
+// environment holds the marker twice is listed once, and one started
+// before first is not read.
+func TestStraysListsTheMarkedProcessesFromFirstOn(t *testing.T) {
+	t.Parallel()
+	marker := "GOMAGI_STRAY_TEST=" + t.Name() + strconv.Itoa(os.Getpid())
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("sleep is not installed")
+	}
+	// os.StartProcess keeps a repeated entry, which exec.Cmd would drop.
+	p, err := os.StartProcess(sleep, []string{"sleep", "60"}, &os.ProcAttr{Env: []string{marker, marker}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.Kill(); err != nil {
+			t.Error(err)
+		}
+		if _, err := p.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	cases := []struct {
+		name  string
+		first int
+		want  []int
+	}{
+		{"from pid 0", 0, []int{p.Pid}},
+		{"from the process's pid", p.Pid, []int{p.Pid}},
+		{"from the pid after it", p.Pid + 1, nil},
+	}
+	for _, c := range cases {
+		got, err := strays([]byte(marker), c.first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: strays = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
