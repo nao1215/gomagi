@@ -387,14 +387,20 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
 	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Output: out.Bytes()}
+	return settle(res, r.Bin, cmd, err, exceeded, ctx.Err() != nil, killErr)
+}
+
+// settle tells from how the process of bin ended whether res passed, failed,
+// timed out or went past the memory limit.
+func settle(res Result, bin string, cmd *exec.Cmd, err error, exceeded, stopped bool, killErr error) (Result, error) {
 	if killErr != nil {
-		return res, fmt.Errorf("stop %s past the memory limit: %w", r.Bin, killErr)
+		return res, fmt.Errorf("stop %s past the memory limit: %w", bin, killErr)
 	}
 	if exceeded {
 		res.OutOfMemory = true
 		return res, nil
 	}
-	if ctx.Err() != nil {
+	if stopped {
 		res.TimedOut = true
 		return res, nil
 	}
@@ -416,7 +422,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		res.ExitCode = exitErr.ExitCode()
 		return res, nil
 	}
-	return res, fmt.Errorf("run %s: %w", r.Bin, err)
+	return res, fmt.Errorf("run %s: %w", bin, err)
 }
 
 // inherited returns the environment of gomagi without the variables that
