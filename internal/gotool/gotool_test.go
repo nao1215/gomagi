@@ -448,6 +448,9 @@ func TestCoverTextConvertsTheCoverageData(t *testing.T) {
 		"main.go": "package main\n\nfunc main() { println(1) }\n",
 	})
 	bin := filepath.Join(t.TempDir(), "cmd")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	if out, err := goCommand(context.Background(), dir, "build", "-cover", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build -cover: %v\n%s", err, out)
 	}
