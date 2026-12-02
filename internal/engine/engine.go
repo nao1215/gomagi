@@ -177,6 +177,11 @@ type Package struct {
 // startTimeout bounds runs whose length is not yet known.
 const startTimeout = 10 * time.Minute
 
+// suiteLimit is the -test.timeout of the suite without a mutant: shorter
+// than startTimeout, so the binary itself stops and names the tests that
+// were still running.
+const suiteLimit = startTimeout - time.Minute
+
 // timeoutFactor multiplies the time the selected tests took without a
 // mutant to get the limit for a run with one. The limit only catches a
 // mutant that blocks: one that loops stops itself by its run count.
@@ -992,7 +997,9 @@ const baselineTries = 3
 
 // baseline runs the whole suite without a mutant until it passes, at most
 // baselineTries times. The first run shares the machine with the other
-// packages; the runs after it have it to themselves. A test that failed
+// packages; the runs after it have it to themselves. A suite that runs
+// past its time limit stops the package at once: running it again alone
+// would hold every other package for as long. A test that failed
 // only beside other test processes collides with them, as one that holds a
 // file or port another package's tests take; one that failed alone and
 // then passed is flaky: a kill by it alone counts only when it repeats. mu
@@ -1002,13 +1009,17 @@ func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex) (gotool.
 	for try := range baselineTries {
 		alone := try > 0
 		release := r.hold(alone)
-		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}, share, 0)
+		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}, share, 0)
 		release()
 		switch {
 		case err != nil:
 			return full, err
 		case full.OutOfMemory:
 			return full, errors.New("the tests use more memory than the limit before any mutation; raise --memory-limit")
+		case len(full.Hung) > 0:
+			return full, fmt.Errorf("the tests do not finish before any mutation: %s ran past the %s limit", listOrNone(full.Hung), suiteLimit)
+		case full.TimedOut:
+			return full, fmt.Errorf("the tests do not finish before any mutation within %s", startTimeout)
 		case full.Passed:
 			r.sortBaseline(u, mu, beside, failed)
 			return full, nil

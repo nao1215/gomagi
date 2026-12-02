@@ -54,6 +54,31 @@ func TestReported(t *testing.T) {
 	}
 }
 
+func TestHung(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		out  string
+		want []string
+	}{
+		{"a suite that ends has no hung test", "--- FAIL: TestA (0.00s)\nFAIL\n", nil},
+		{
+			"the tests running when the time limit fired",
+			"=== RUN   TestSlow\npanic: test timed out after 9m0s\n\trunning tests:\n\t\tTestSlow (9m0s)\n\t\tTestWait/sub (8m59s)\n\ngoroutine 1 [running]:\n",
+			[]string{"TestSlow", "TestWait"},
+		},
+		{"a limit that fired outside any test", "panic: test timed out after 1s\n\ngoroutine 1 [running]:\n", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := hung([]byte(c.out)); !slices.Equal(got, c.want) {
+				t.Errorf("hung = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestLimitedBufferKeepsTheStart(t *testing.T) {
 	t.Parallel()
 	b := &limitedBuffer{limit: 4}
