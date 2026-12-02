@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -102,7 +104,9 @@ type strykerReport struct {
 		Version string `json:"version"`
 	} `json:"framework"`
 	Performance struct {
-		Setup int64 `json:"setup"`
+		Setup      int64 `json:"setup"`
+		InitialRun int64 `json:"initialRun"`
+		Mutation   int64 `json:"mutation"`
 	} `json:"performance"`
 }
 
@@ -194,16 +198,20 @@ func TestJSONWritesAnEmptyFilesObjectForARunWithoutMutants(t *testing.T) {
 
 func TestCharColumn(t *testing.T) {
 	t.Parallel()
-	src := "package p\n\tx := \"é\" + y\n\ts := \"😀\" + z\n"
+	// The last line has no newline after it, so it is the last element
+	// the split yields.
+	src := "x := \"é\" + y\n\ts := \"😀\" + z"
 	cases := []struct {
 		name            string
 		line, col, want int
 	}{
-		{"ASCII before the column", 1, 9, 9},
-		{"a two-byte letter counts once", 2, 11, 10},
-		{"an emoji counts as two UTF-16 units", 3, 13, 11},
-		{"a line past the end", 9, 4, 4},
-		{"a column past the line", 1, 40, 40},
+		{"a two-byte letter counts once", 1, 11, 10},
+		{"the first column", 1, 1, 1},
+		{"an emoji counts as two UTF-16 units", 2, 13, 11},
+		{"the end of the last line", 2, 17, 15},
+		{"one past the end of a line", 2, 18, 18},
+		{"a line past the end", 3, 4, 4},
+		{"line 0", 0, 11, 11},
 		{"no column", 1, 0, 0},
 	}
 	for _, c := range cases {
@@ -213,6 +221,43 @@ func TestCharColumn(t *testing.T) {
 				t.Errorf("charColumn(%d, %d) = %d, want %d", c.line, c.col, got, c.want)
 			}
 		})
+	}
+}
+
+func TestJSONSumsPerformanceAndSortsMutants(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	a, b := filepath.Join(root, "a.go"), filepath.Join(root, "b.go")
+	pkgs := []engine.Package{
+		{Build: 1 * time.Millisecond, Coverage: 2 * time.Millisecond, Mutation: 3 * time.Millisecond, Mutants: []engine.Mutant{
+			{Kind: mutant.ArithmeticBase, File: b, Line: 1, Column: 1, From: "+", To: "-", Status: engine.Killed},
+			{Kind: mutant.ArithmeticBase, File: a, Line: 2, Column: 5, From: "+", To: "-", Status: engine.Killed},
+		}},
+		{Build: 10 * time.Millisecond, Coverage: 20 * time.Millisecond, Mutation: 30 * time.Millisecond, Mutants: []engine.Mutant{
+			{Kind: mutant.ArithmeticBase, File: a, Line: 2, Column: 1, From: "+", To: "-", Status: engine.Lived},
+			{Kind: mutant.ArithmeticBase, File: a, Line: 1, Column: 9, From: "+", To: "-", Status: engine.Lived},
+		}},
+	}
+	var out bytes.Buffer
+	if err := JSON(&out, root, "devel", pkgs, source); err != nil {
+		t.Fatal(err)
+	}
+	var got strykerReport
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, name := range []string{"a.go", "b.go"} {
+		for _, m := range got.Files[name].Mutants {
+			order = append(order, fmt.Sprintf("%s %s:%d:%d", m.ID, name, m.Location.Start.Line, m.Location.Start.Column))
+		}
+	}
+	want := []string{"1 a.go:1:9", "2 a.go:2:1", "3 a.go:2:5", "4 b.go:1:1"}
+	if !slices.Equal(order, want) {
+		t.Errorf("mutants %q, want %q", order, want)
+	}
+	if p := got.Performance; p.Setup != 11 || p.InitialRun != 22 || p.Mutation != 33 {
+		t.Errorf("performance %+v, want 11, 22 and 33 ms", p)
 	}
 }
 

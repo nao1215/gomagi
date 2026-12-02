@@ -219,6 +219,9 @@ func TestJudgeMutantCoverage(t *testing.T) {
 		{"timed out mutants are covered", 0, 75, report.Totals{Killed: 1, TimedOut: 2, NotCovered: 1}, ExitOK, ""},
 		{"below the threshold", 0, 76, report.Totals{Killed: 2, Lived: 1, NotCovered: 1}, ExitThreshold, "mutant coverage 75.00% is below --min-coverage 76.00%"},
 		{"no mutant at all", 0, 80, report.Totals{NotViable: 1}, ExitOK, ""},
+		{"only lived and not covered", 0, 80, report.Totals{Lived: 2, NotCovered: 1}, ExitThreshold, "mutant coverage 66.67% is below"},
+		{"only timed out and not covered", 0, 80, report.Totals{TimedOut: 2, NotCovered: 1}, ExitThreshold, "mutant coverage 66.67% is below"},
+		{"only lived and more not covered", 0, 80, report.Totals{Lived: 1, NotCovered: 2}, ExitThreshold, "mutant coverage 33.33% is below"},
 		{"both thresholds fail", 90, 90, report.Totals{Killed: 1, Lived: 1, NotCovered: 2}, ExitThreshold, "mutation score 50.00% is below --min-score 90.00%\ngomagi: mutant coverage 50.00% is below --min-coverage 90.00%"},
 	}
 	for _, c := range cases {

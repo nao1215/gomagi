@@ -282,7 +282,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 // threshold the run falls below.
 func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 	code := f.judgeScore(stderr, t)
-	if f.minCoverage > 0 && t.Killed+t.Lived+t.TimedOut+t.NotCovered > 0 {
+	if t.Killed+t.Lived+t.TimedOut+t.NotCovered > 0 {
 		if coverage := t.Coverage(); coverage < f.minCoverage {
 			code = diagnose(stderr, ExitThreshold, fmt.Sprintf("mutant coverage %.2f%% is below --min-coverage %.2f%%", coverage, f.minCoverage))
 		}

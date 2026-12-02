@@ -3,6 +3,7 @@
 package report
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -210,15 +211,8 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 		r.Performance.Mutation += p.Mutation.Milliseconds()
 		mutants = append(mutants, p.Mutants...)
 	}
-	sort.SliceStable(mutants, func(i, j int) bool {
-		a, b := mutants[i], mutants[j]
-		if a.File != b.File {
-			return a.File < b.File
-		}
-		if a.Line != b.Line {
-			return a.Line < b.Line
-		}
-		return a.Column < b.Column
+	slices.SortStableFunc(mutants, func(a, b engine.Mutant) int {
+		return cmp.Or(strings.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
 	})
 	for i, m := range mutants {
 		name := rel(root, m.File)
@@ -259,7 +253,7 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 // returned unchanged.
 func charColumn(src string, line, col int) int {
 	lines := strings.SplitN(src, "\n", line+1)
-	if line < 1 || line > len(lines) || col < 1 || col-1 > len(lines[line-1]) {
+	if line < 1 || line > len(lines) || col <= 0 || col-1 > len(lines[line-1]) {
 		return col
 	}
 	return len(utf16.Encode([]rune(lines[line-1][:col-1]))) + 1
