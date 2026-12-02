@@ -511,15 +511,23 @@ func TestRunGivesEachTestProcessItsOwnTemporaryDirectory(t *testing.T) {
 
 func TestRunShardsSplitTheMutants(t *testing.T) {
 	t.Parallel()
-	dir := copyFixture(t, "calc")
-	run := func(shard Shard) map[string]Status {
-		t.Helper()
-		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: shard})
-		if err != nil {
-			t.Fatal(err)
-		}
+	// The whole run and the three shards run at once, each in its own copy.
+	shards := []Shard{{}, {Index: 1, Count: 3}, {Index: 2, Count: 3}, {Index: 3, Count: 3}}
+	pkgs := make([][]Package, len(shards))
+	errs := make([]error, len(shards))
+	var wg sync.WaitGroup
+	for i, shard := range shards {
+		wg.Go(func() {
+			pkgs[i], errs[i] = Run(context.Background(), Options{Dir: copyFixture(t, "calc"), Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Shard: shard})
+		})
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	statuses := func(shard Shard, ps []Package) map[string]Status {
 		got := map[string]Status{}
-		for _, p := range pkgs {
+		for _, p := range ps {
 			for _, m := range p.Mutants {
 				got[place(m)+" "+m.To] = m.Status
 				// A shard compiles on its own only what the whole run
@@ -533,10 +541,10 @@ func TestRunShardsSplitTheMutants(t *testing.T) {
 		}
 		return got
 	}
-	whole := run(Shard{})
+	whole := statuses(shards[0], pkgs[0])
 	union := map[string]Status{}
 	for k := 1; k <= 3; k++ {
-		part := run(Shard{Index: k, Count: 3})
+		part := statuses(shards[k], pkgs[k])
 		if len(part) == 0 || len(part) == len(whole) {
 			t.Errorf("shard %d/3 holds %d of %d mutants", k, len(part), len(whole))
 		}
