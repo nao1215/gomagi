@@ -191,8 +191,10 @@ func TestRunKeepsCollidingRunsAloneAcrossPackages(t *testing.T) {
 	if !reflect.DeepEqual(paths, want) {
 		t.Errorf("results in order %v, want %v", paths, want)
 	}
-	if !reflect.DeepEqual(progress.started, want) {
-		t.Errorf("progress in order %v, want %v", progress.started, want)
+	// Progress follows the order the packages start, the most mutants
+	// first, so the first package to start is reported while it runs.
+	if started := []string{"overlap/b", "overlap/a", "overlap/c"}; !reflect.DeepEqual(progress.started, started) {
+		t.Errorf("progress in order %v, want %v", progress.started, started)
 	}
 	for _, m := range []string{"a.go:*->/", "c.go:/->*"} {
 		if got[m] != Lived {
