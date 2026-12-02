@@ -2,9 +2,10 @@ name: Mutation
 
 # gomagi mutates itself: a pull request mutates the lines it changes, and the
 # weekly run mutates every package and compiles a sample of mutants on their
-# own to check the shared binary. Both split the mutants across four jobs:
-# gomagi's engine tests build and run fixture modules, so one job took over
-# twenty minutes on a pull request that changed the engine.
+# own to check the shared binary. Both split the mutants across jobs, four
+# for a pull request and eight for the full run: gomagi's engine tests build
+# and run fixture modules, so each of internal/engine's 506 mutants takes
+# about 15 s, and four jobs of the full run each hit 30 minutes.
 on:
   schedule:
     - cron: '0 3 * * 0'
@@ -26,13 +27,13 @@ concurrency:
 
 jobs:
   mutation:
-    name: Mutate gomagi with gomagi (${{ matrix.shard }}/4)
+    name: Mutate gomagi with gomagi (${{ matrix.shard }}/${{ github.event_name == 'pull_request' && 4 || 8 }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -53,7 +54,7 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           SHARD: ${{ matrix.shard }}
-        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --shard "$SHARD/4" --verify 20 --output mutation.json ./...'
+        run: '"$RUNNER_TEMP/gomagi" run --workers 4 --shard "$SHARD/8" --verify 20 --output mutation.json ./...'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
