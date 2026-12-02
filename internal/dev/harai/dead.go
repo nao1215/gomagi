@@ -25,7 +25,15 @@ func deadCode(root string) ([]Finding, error) {
 	if len(roots) == 0 {
 		return nil, fmt.Errorf("no main package under %s", root)
 	}
-	reachable := rta.Analyze(roots, false).Reachable
+	reachable := map[*ssa.Function]bool{}
+	for fn := range rta.Analyze(roots, false).Reachable {
+		// A generic function is reached through its instantiations, which
+		// RTA marks in its place.
+		reachable[fn] = true
+		if o := fn.Origin(); o != nil {
+			reachable[o] = true
+		}
+	}
 	own := map[*ssa.Package]bool{}
 	for _, p := range pkgs {
 		if p != nil {
@@ -34,7 +42,7 @@ func deadCode(root string) ([]Finding, error) {
 	}
 	var out []Finding
 	for fn := range ssautil.AllFunctions(prog) {
-		if _, ok := reachable[fn]; ok || !declared(fn, own) {
+		if reachable[fn] || !declared(fn, own) {
 			continue
 		}
 		pos := prog.Fset.Position(fn.Pos())

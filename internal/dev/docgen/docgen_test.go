@@ -38,6 +38,8 @@ func TestGomagiFlags(t *testing.T) {
 		{"another command's flags", "cosign verify-blob checksums.txt \\\n  --certificate-oidc-issuer x", nil},
 		{"text outside code", "Use --nothing here, and `go test` there.", nil},
 		{"the end of the flags and the decrement operator", "`--` ends the flags; `++` and `--` swap.", nil},
+		{"an inline flag after a command line", "gomagi run --diff main ./...\nUse `--workers N`.", []string{"--diff", "--workers"}},
+		{"flags named from a to z", "`--alpha` and `--zulu`, not `--Upper` or `--1`.", []string{"--alpha", "--zulu"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -129,5 +131,24 @@ func TestBrieflyDropsTheNotesTheREADMELeavesToTheWebsite(t *testing.T) {
 	speed := "Measured on a day.\n\nFaster.\n\n| t |\n"
 	if got, want := briefly("speed", speed), "Faster.\n\n| t |\n"; got != want {
 		t.Errorf("briefly(speed) = %q, want %q", got, want)
+	}
+}
+
+func TestExitCodesReadsATableOfOneColumn(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, filepath.FromSlash(exitCodePage))
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("## Exit status\n\n| Code |\n|---|\n| 0 |\n| 3 |\n\n## Next\n\n| 9 |\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	codes, err := exitCodes(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{0, 3}; !slices.Equal(codes, want) {
+		t.Errorf("exitCodes = %v, want %v", codes, want)
 	}
 }

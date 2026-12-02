@@ -290,3 +290,75 @@ func TestJSONAgreesWithCount(t *testing.T) {
 		}
 	})
 }
+
+func TestTotalsRatios(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name            string
+		totals          Totals
+		executed        int
+		score, coverage float64
+	}{
+		{"killed and lived alike", Totals{Killed: 1, Lived: 1}, 2, 50, 100},
+		{"not viable counts as executed", Totals{Killed: 1, NotViable: 2}, 3, 100, 100},
+		{"timed out counts as covered", Totals{Killed: 1, TimedOut: 1, NotCovered: 2}, 1, 100, 50},
+		{"as many covered as not covered", Totals{Lived: 2, NotCovered: 2}, 2, 0, 50},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := c.totals.executed(); got != c.executed {
+				t.Errorf("executed = %d, want %d", got, c.executed)
+			}
+			if got := c.totals.Score(); got != c.score {
+				t.Errorf("Score = %v, want %v", got, c.score)
+			}
+			if got := c.totals.coverage(); got != c.coverage {
+				t.Errorf("coverage = %v, want %v", got, c.coverage)
+			}
+		})
+	}
+}
+
+// TestTextListsALivedMutantAfterAKilledOne: the lived mutants of a package
+// are listed whatever outcome precedes them.
+func TestTextListsALivedMutantAfterAKilledOne(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	file := filepath.Join(root, "a.go")
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{Kind: mutant.ArithmeticBase, File: file, Line: 1, Column: 2, From: "+", To: "-", Status: engine.Killed},
+		{Kind: mutant.ArithmeticBase, File: file, Line: 4, Column: 5, From: "*", To: "/", Status: engine.Lived},
+	}}}
+	var b bytes.Buffer
+	if err := Text(&b, root, pkgs, time.Second, false); err != nil {
+		t.Fatal(err)
+	}
+	if want := "LIVED ARITHMETIC_BASE a.go:4:5 * -> /\n"; !strings.HasPrefix(b.String(), want) {
+		t.Errorf("Text:\n%s\nwant it to start with:\n%s", b.String(), want)
+	}
+}
+
+// TestMatrixKeepsTheOrderOfTestsThatKillAsMany: tests with equal kills are
+// listed in the order the package declares them.
+func TestMatrixKeepsTheOrderOfTestsThatKillAsMany(t *testing.T) {
+	t.Parallel()
+	pkgs := []engine.Package{{
+		ImportPath: "example.com/calc",
+		TestNames:  []string{"TestA", "TestB", "TestC"},
+		Mutants: []engine.Mutant{
+			{Status: engine.Killed, KilledBy: []string{"TestA", "TestB", "TestC"}},
+		},
+	}}
+	var b bytes.Buffer
+	if err := Matrix(&b, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	want := "\nKills by test (example.com/calc):\n" +
+		"  TestA                                       1 killed,    0 only by this test\n" +
+		"  TestB                                       1 killed,    0 only by this test\n" +
+		"  TestC                                       1 killed,    0 only by this test\n"
+	if b.String() != want {
+		t.Errorf("Matrix:\n%q\nwant:\n%q", b.String(), want)
+	}
+}

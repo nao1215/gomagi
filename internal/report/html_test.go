@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nao1215/gomagi/internal/engine"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files from the current output")
@@ -51,5 +53,43 @@ func TestHTMLWithoutSource(t *testing.T) {
 	}
 	if !bytes.Contains(b.Bytes(), []byte("calc/calc.go")) {
 		t.Error("a file whose source cannot be read is left out")
+	}
+}
+
+// TestHTMLFileOfShowsTheFirstAndLastLines: a mutant on the first line, or on
+// the last line of a file without a final newline, is shown with its code.
+func TestHTMLFileOfShowsTheFirstAndLastLines(t *testing.T) {
+	t.Parallel()
+	source := []byte("first\nmiddle\nlast")
+	mutants := []engine.Mutant{{Line: 3, Status: engine.Killed}, {Line: 1, Status: engine.Lived}, {Line: 4, Status: engine.Killed}}
+	f := htmlFileOf("a.go", mutants, source, nil)
+	want := []struct {
+		number int
+		code   string
+	}{{1, "first"}, {3, "last"}, {4, ""}}
+	if len(f.Lines) != len(want) {
+		t.Fatalf("lines = %+v, want %d lines", f.Lines, len(want))
+	}
+	for i, w := range want {
+		if f.Lines[i].Number != w.number || f.Lines[i].Code != w.code {
+			t.Errorf("line %d = %d %q, want %d %q", i, f.Lines[i].Number, f.Lines[i].Code, w.number, w.code)
+		}
+	}
+}
+
+func TestHTMLListsFilesByName(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	pkgs := results(root)
+	pkgs[0].Mutants = append(pkgs[0].Mutants, engine.Mutant{File: filepath.Join(root, "calc", "a.go"), Line: 1, Status: engine.Killed})
+	var b bytes.Buffer
+	read := func(string) ([]byte, error) { return nil, os.ErrNotExist }
+	if err := HTML(&b, root, pkgs, time.Second, read); err != nil {
+		t.Fatal(err)
+	}
+	a := bytes.Index(b.Bytes(), []byte("<code>calc/a.go</code>"))
+	calc := bytes.Index(b.Bytes(), []byte("<code>calc/calc.go</code>"))
+	if a < 0 || calc < 0 || a > calc {
+		t.Errorf("calc/a.go at %d and calc/calc.go at %d, want both and calc/a.go first:\n%s", a, calc, b.String())
 	}
 }

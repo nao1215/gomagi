@@ -193,3 +193,66 @@ func TestSinceReadsARevisionThatLooksLikeAnOption(t *testing.T) {
 		t.Errorf("git read the revision as an option and wrote %s", out)
 	}
 }
+
+// TestSpelledLikeRejectsADirectoryOutsideTheTop covers a directory above the
+// top and one beside it.
+func TestSpelledLikeRejectsADirectoryOutsideTheTop(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	top := filepath.Join(parent, "top")
+	sibling := filepath.Join(parent, "sibling")
+	for _, d := range []string{top, sibling} {
+		if err := os.Mkdir(d, 0o750); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name, dir string
+	}{
+		{"the parent of the top", parent},
+		{"a sibling of the top", sibling},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if root, err := spelledLike(c.dir, top); err == nil {
+				t.Errorf("spelledLike(%s, %s) = %s, want an error", c.dir, top, root)
+			}
+		})
+	}
+}
+
+func TestParseReadsALongLine(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/repo")
+	out := "+++ b/a.go\n@@ -1 +1 @@\n+" + strings.Repeat("x", 70000) + "\n@@ -5 +5 @@\n"
+	got, err := parse([]byte(out), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Contains(filepath.Join(root, "a.go"), 5) {
+		t.Errorf("the hunk after a 70000-byte line is missing: %v", got)
+	}
+}
+
+func TestHunk(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		header string
+		want   lineRange
+	}{
+		{"@@ -1 +2 @@", lineRange{Start: 2, End: 2}},
+		{"@@ -1 +2,3", lineRange{Start: 2, End: 4}},
+		{"@@ -1,2 +7,0 @@", lineRange{Start: 7, End: 6}},
+	}
+	for _, c := range cases {
+		got, err := hunk(c.header)
+		if err != nil {
+			t.Errorf("hunk(%q): %v", c.header, err)
+			continue
+		}
+		if got != c.want {
+			t.Errorf("hunk(%q) = %+v, want %+v", c.header, got, c.want)
+		}
+	}
+}

@@ -136,3 +136,89 @@ func TestFirstInTakesTheFirstBlockOfARange(t *testing.T) {
 		})
 	}
 }
+
+// TestRunsWithOverlappingBlocks: a block that never ran does not hide a
+// block that ran and holds the same position.
+func TestRunsWithOverlappingBlocks(t *testing.T) {
+	t.Parallel()
+	dir := filepath.FromSlash("/src/calc")
+	file := filepath.Join(dir, "calc.go")
+	const overlapping = "mode: count\n" +
+		"example.com/calc/calc.go:10.1,20.1 1 0\n" +
+		"example.com/calc/calc.go:12.1,14.1 1 5\n"
+	got, err := Parse([]byte(overlapping), "example.com/calc", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name      string
+		p, anchor Pos
+		want      int64
+	}{
+		{"a position in a block that ran and one that did not", Pos{13, 1}, Pos{1, 1}, 5},
+		{"an anchor in a block that ran and one that did not", Pos{30, 1}, Pos{13, 1}, 5},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if runs := got.Runs(file, c.p, c.anchor); runs != c.want {
+				t.Errorf("Runs(%v, anchor %v) = %d, want %d", c.p, c.anchor, runs, c.want)
+			}
+		})
+	}
+}
+
+func TestFirstInBounds(t *testing.T) {
+	t.Parallel()
+	dir := filepath.FromSlash("/src/loop")
+	file := filepath.Join(dir, "loop.go")
+	cases := []struct {
+		name, profile string
+		want          int64
+	}{
+		{"a block that starts at the end of the range", "mode: count\nexample.com/loop/loop.go:11.2,12.1 1 4\n", 4},
+		{"the earlier of two blocks, listed first", "mode: count\nexample.com/loop/loop.go:9.25,10.1 1 3\nexample.com/loop/loop.go:10.5,11.1 1 8\n", 3},
+		{"the earlier of two blocks, listed last", "mode: count\nexample.com/loop/loop.go:10.5,11.1 1 8\nexample.com/loop/loop.go:9.25,10.1 1 3\n", 3},
+		{"the first listed of two blocks with the same start", "mode: count\nexample.com/loop/loop.go:9.25,10.1 1 3\nexample.com/loop/loop.go:9.25,11.1 1 8\n", 3},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, err := Parse([]byte(c.profile), "example.com/loop", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := e.FirstIn(file, Pos{9, 25}, Pos{11, 2}); got != c.want {
+				t.Errorf("FirstIn = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+// TestParseSkipsWhatIsNoBlockOfThePackage: blank lines, blocks of other
+// packages before the package's own, and lines longer than the scanner's
+// first buffer do not stop the package's blocks from being read.
+func TestParseSkipsWhatIsNoBlockOfThePackage(t *testing.T) {
+	t.Parallel()
+	dir := filepath.FromSlash("/src/calc")
+	file := filepath.Join(dir, "calc.go")
+	cases := []struct {
+		name, profile string
+	}{
+		{"a blank line", "mode: count\n\nexample.com/calc/calc.go:1.1,2.1 1 6\n"},
+		{"another package first", "mode: count\nexample.com/other/o.go:1.1,2.1 1 1\nexample.com/calc/calc.go:1.1,2.1 1 6\n"},
+		{"a line longer than 64 KiB", "mode: count\nexample.com/other/" + strings.Repeat("a", 70000) + ".go:1.1,2.1 1 1\nexample.com/calc/calc.go:1.1,2.1 1 6\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			e, err := Parse([]byte(c.profile), "example.com/calc", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := e.Runs(file, Pos{1, 5}, Pos{1, 5}); got != 6 {
+				t.Errorf("Runs = %d, want 6", got)
+			}
+		})
+	}
+}
