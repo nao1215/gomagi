@@ -177,8 +177,8 @@ func TestPartsFollowTheProcessorTime(t *testing.T) {
 	ms := time.Millisecond
 	u := &unit{
 		full: 1000 * ms, fullCPU: 50 * ms,
-		duration: []time.Duration{1000 * ms, 100 * ms, 100 * ms},
-		cpu:      []time.Duration{10 * ms, 100 * ms, 0},
+		duration: []time.Duration{1000 * ms, 100 * ms, 100 * ms, 0},
+		cpu:      []time.Duration{10 * ms, 100 * ms, 0, 5 * ms},
 	}
 	cases := []struct {
 		name    string
@@ -192,6 +192,11 @@ func TestPartsFollowTheProcessorTime(t *testing.T) {
 		{"the suite takes what the suite used", 4, nil, 1},
 		{"an unknown time takes a whole worker", 4, []int{2}, share},
 		{"one worker runs one process at a time", 1, []int{0}, share},
+		{"two workers share them", 2, []int{0}, 1},
+		// 100ms of 200ms is half a processor: four parts, rounded up only
+		// when the division leaves a rest.
+		{"the times of a selection add up", 4, []int{1, 2}, share / 2},
+		{"a test that took no time takes a whole worker", 4, []int{3}, share},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -200,5 +205,40 @@ func TestPartsFollowTheProcessorTime(t *testing.T) {
 				t.Errorf("parts = %d, want %d", got, c.want)
 			}
 		})
+	}
+}
+
+// TestPoolDropsACanceledWaiterBehindAnother: a waiter whose context ends
+// leaves the queue without taking parts, whoever waits before it.
+func TestPoolDropsACanceledWaiterBehindAnother(t *testing.T) {
+	t.Parallel()
+	p := newPool(1)
+	if err := p.acquire(context.Background(), 0, share); err != nil {
+		t.Fatal(err)
+	}
+	first := make(chan error)
+	go func() { first <- p.acquire(context.Background(), 0, share) }()
+	for waiting(p) == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	second := make(chan error)
+	go func() { second <- p.acquire(ctx, 1, 1) }()
+	for waiting(p) == 1 {
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if err := <-second; !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire returned %v, want %v", err, context.Canceled)
+	}
+	if waiting(p) != 1 {
+		t.Errorf("%d waiting after the second waiter left, want 1", waiting(p))
+	}
+	p.release(share)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if p.free != 0 || waiting(p) != 0 {
+		t.Errorf("free %d, waiting %d; want none free and none waiting", p.free, waiting(p))
 	}
 }

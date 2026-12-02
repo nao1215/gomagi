@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +44,25 @@ func TestRunReusesAResultUntilSomethingItDependsOnChanges(t *testing.T) {
 	stored, err := filepath.Glob(filepath.Join(cache, "*.json"))
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored %v, %v; want one result; progress:\n%s", stored, err, strings.Join(log, "\n"))
+	}
+	if strings.Contains(log[0], "could not store") {
+		t.Errorf("the result was stored, but the progress says otherwise:\n%s", log[0])
+	}
+	// The key names the gomagi executable that made the result.
+	pkgs, err := load.Packages(context.Background(), dir, []string{"."}, "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newRunner(Options{MemoryLimit: 1 << 30}, "", 1)
+	if r.self, err = selfHash(); err != nil {
+		t.Fatal(err)
+	}
+	key, err := r.cacheKey(context.Background(), &pkgs[0], pkgs[0].Sites)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := filepath.Base(stored[0]); got != key+".json" {
+		t.Errorf("stored %s, want %s.json", got, key)
 	}
 	second, hit := run(Options{})
 	if !hit {
@@ -264,4 +285,35 @@ func statuses(pkgs []Package) map[string]Status {
 		}
 	}
 	return out
+}
+
+// TestLoadCachedRejectsAnEntryThatDoesNotDecode: a field of the wrong type
+// fails the decoding even when the inputs it names are unchanged.
+func TestLoadCachedRejectsAnEntryThatDoesNotDecode(t *testing.T) {
+	t.Parallel()
+	r := newRunner(Options{CacheDir: t.TempDir()}, "", 1)
+	mod := t.TempDir()
+	b := fmt.Appendf(nil, `{"InputsHash":%q,"Result":{"Tests":"many"}}`, testInputs{}.hash(mod))
+	if err := os.WriteFile(filepath.Join(r.opts.CacheDir, "typed.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.loadCached("typed", mod); ok {
+		t.Error("an entry that does not decode was read")
+	}
+}
+
+func TestSelfHashIsTheDigestOfTheExecutable(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(exe) // #nosec G304 -- the test binary itself
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	if got, err := selfHash(); err != nil || got != hex.EncodeToString(sum[:]) {
+		t.Errorf("selfHash = %q, %v; want %x", got, err, sum)
+	}
 }

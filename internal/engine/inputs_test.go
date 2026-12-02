@@ -59,3 +59,42 @@ func TestTestInputsHashFollowsWhatTheTestsRead(t *testing.T) {
 		}
 	}
 }
+
+func TestWithin(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(string(filepath.Separator)+"m", "mod")
+	cases := []struct {
+		name   string
+		path   string
+		rel    string
+		inside bool
+	}{
+		{"a file inside", filepath.Join(root, "sub", "a.txt"), "sub/a.txt", true},
+		{"the root itself", root, ".", true},
+		{"the parent", filepath.Dir(root), "", false},
+		{"a sibling", filepath.Join(filepath.Dir(root), "other", "a.txt"), "", false},
+		{"a name that starts with dots", filepath.Join(root, "..a"), "..a", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if rel, inside := within(root, c.path); rel != c.rel || inside != c.inside {
+				t.Errorf("within(%q) = %q, %t; want %q, %t", c.path, rel, inside, c.rel, c.inside)
+			}
+		})
+	}
+}
+
+// TestTestInputsHashFollowsEveryStattedPath: a missing path does not stop
+// the paths after it from counting.
+func TestTestInputsHashFollowsEveryStattedPath(t *testing.T) {
+	t.Parallel()
+	mod := t.TempDir()
+	write(t, filepath.Join(mod, "b.txt"), "b")
+	in := testInputs{Stat: []string{"a.txt", "b.txt"}}
+	before := in.hash(mod)
+	write(t, filepath.Join(mod, "b.txt"), "bigger")
+	if in.hash(mod) == before {
+		t.Error("the size of the path after a missing one left the hash as it was")
+	}
+}
