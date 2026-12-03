@@ -60,6 +60,7 @@ Packages overlap: one compiles while another's mutants run, and all their test p
 - The suite runs without a mutant first, up to three times. A test that fails and then passes is flaky.
 - A kill counts only when the failure repeats. The repeat runs only the failing tests, and the whole selection when they pass alone.
 - A kill by a flaky test, a colliding test or a test that never reached the mutant's line must repeat twice more.
+- Such a kill then runs the failing tests once more without the mutant. When they fail without it too, the machine failed them, as a test does that cannot open a local port while other suites hold them all: the mutant runs again after 5 seconds, then 20, then a minute, and gomagi stops the package with an error when they still fail.
 
 ## Mutants compiled one at a time
 

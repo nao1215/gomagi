@@ -250,6 +250,9 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if n := r.retried.Load(); n > 0 {
 		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
 	}
+	if n := r.waited.Load(); n > 0 {
+		o.Observer.Note(fmt.Sprintf("%d times the tests that failed with a mutant failed without one too, and the mutant ran again after a wait", n))
+	}
 	if n := r.unchanged.Load(); n > 0 {
 		o.Observer.Note(fmt.Sprintf("%d survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them", n))
 	}
@@ -343,6 +346,11 @@ type runner struct {
 	// endlessFinished count the same for runs the run count stopped.
 	retried, retriedInTime   atomic.Int64
 	endless, endlessFinished atomic.Int64
+	// pauses are the waits before a mutant runs again because the tests that
+	// failed with it fail without it too; environmentPauses but in tests.
+	pauses []time.Duration
+	// waited counts the waits of r.pauses.
+	waited atomic.Int64
 	// unchanged counts the survivors whose whole-suite run was left out
 	// because the recorder saw their operators never give another value.
 	unchanged atomic.Int64
@@ -354,7 +362,7 @@ func newRunner(o Options, tmp string, packages int) *runner {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir)}
+	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir), pauses: environmentPauses}
 }
 
 // moveDir returns dir, or when it is empty a directory for this run in the
@@ -1225,13 +1233,74 @@ const unsureRepeats = 2
 // before it. A test can fail only after others, when the mutant changed
 // what they left behind; when the failing tests pass alone, the first run's
 // tests run again instead, and so does every later repeat.
+//
+// A failure that only unsure tests made counts only when they then pass
+// without a mutant: a test can fail for the machine rather than the
+// mutant, as one does that cannot open a local port while the suites
+// beside it hold every port, and its repeats fail the same way. While they
+// fail without a mutant too, the run starts again after each of r.pauses,
+// and it is an error when they still do after the last.
 func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, error) {
+	for attempt := 0; ; attempt++ {
+		res, last, unsure, err := r.mutantRunOnce(ctx, u, run, parts, j)
+		if err != nil || !unsure || !failedByTests(res) {
+			return res, err
+		}
+		passed, err := r.passWithout(ctx, u, run, parts, last)
+		if err == nil && !passed && !slices.Equal(last, run.Args) {
+			// A test that needs an earlier one fails alone without a
+			// mutant too; the first run's tests pass without one.
+			passed, err = r.passWithout(ctx, u, run, parts, run.Args)
+		}
+		if err != nil || passed {
+			return res, err
+		}
+		if attempt == len(r.pauses) {
+			return res, fmt.Errorf("%s failed with a mutant and fails without one too, after waiting %s", listOrNone(res.Failed), sumDurations(r.pauses))
+		}
+		r.waited.Add(1)
+		select {
+		case <-time.After(r.pauses[attempt]):
+		case <-ctx.Done():
+			return res, ctx.Err()
+		}
+	}
+}
+
+// environmentPauses are the waits before a mutant runs again while the
+// tests it failed fail without it too. A local port stays taken for a
+// minute after its connection closes, so the last wait outlasts that.
+var environmentPauses = []time.Duration{5 * time.Second, 20 * time.Second, time.Minute}
+
+// sumDurations returns the total of ds.
+func sumDurations(ds []time.Duration) time.Duration {
+	var total time.Duration
+	for _, d := range ds {
+		total += d
+	}
+	return total
+}
+
+// passWithout runs the shared binary with args and no mutant, as run ran
+// with one, and reports whether its tests pass.
+func (r *runner) passWithout(ctx context.Context, u *unit, run gotool.Run, parts int, args []string) (bool, error) {
+	res, err := r.execute(ctx, u, gotool.Run{
+		Bin: u.bin, Dir: run.Dir, Env: overlayEnv(u.bin), Args: args,
+		Timeout: run.Timeout, Memory: run.Memory, TempRoot: run.TempRoot,
+	}, parts, 0)
+	return res.Passed, err
+}
+
+// mutantRunOnce is one attempt of mutantRun. It returns the arguments of
+// its last run and whether only unsure tests failed the first run.
+func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, []string, bool, error) {
 	first, err := r.execute(ctx, u, run, parts, j.m.ID)
 	if err != nil || !failedByTests(first) {
-		return first, err
+		return first, run.Args, false, err
 	}
+	unsure := u.onlyUnsure(first, j.site)
 	repeats := 1
-	if u.onlyUnsure(first, j.site) {
+	if unsure {
 		repeats = unsureRepeats
 	}
 	alone := run
@@ -1252,7 +1321,7 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts i
 			r.note(u, "%s: %s failed with a mutant and passed when it ran again; a kill by it counts only when it repeats", u.pkg.ImportPath, listOrNone(sure))
 		}
 	}
-	return res, err
+	return res, alone.Args, unsure, err
 }
 
 // failedByTests reports whether res failed because some of its tests did,

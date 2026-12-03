@@ -881,7 +881,8 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) { //nolint:tp
 		// A repeat that passes runs the first run's tests again before the
 		// failure is set aside: hence three runs.
 		{"a flaky failure that does not repeat passes", "1", "TestFlaky", true, 3},
-		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 3},
+		// A kill by unsure tests runs them once more without the mutant.
+		{"a flaky failure that repeats every time counts", "1 2 3", "TestFlaky", false, 4},
 		{"a failure of a test that is not flaky counts when it repeats once", "1 2 3", "TestSteady", false, 2},
 		// gorilla/websocket's proxy tests fail one run in thirty without a
 		// mutant; one such failure must not kill.
@@ -891,7 +892,7 @@ func TestMutantRunRepeatsAFailureOnlyUnsureTestsMade(t *testing.T) { //nolint:tp
 		// site; under load such a test may fail by chance, as gorilla/websocket's
 		// proxy tests did, so its kill must repeat.
 		{"a test that does not reach the site is unsure", "1", "TestElsewhere", true, 3},
-		{"a test that does not reach the site kills when it repeats", "1 2 3", "TestElsewhere", false, 3},
+		{"a test that does not reach the site kills when it repeats", "1 2 3", "TestElsewhere", false, 4},
 	}
 	bins := make([]string, len(cases))
 	for i, c := range cases {
@@ -906,7 +907,7 @@ echo PASS`)
 			dir := t.TempDir()
 			var progress notes
 			r := newRunner(Options{Observer: &progress}, "", 1)
-			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, bin: bins[i], flaky: []string{"TestFlaky"}, tests: []string{"TestSteady", "TestCollide", "TestElsewhere"}, apart: []int{1}, covering: [][]int{{0, 1}}}
 			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bins[i], Dir: dir, Timeout: 10 * time.Second}, share, job{})
 			if err != nil {
 				t.Fatal(err)
@@ -924,6 +925,71 @@ echo PASS`)
 			// A test that was flaky already is not named again.
 			if named := strings.Contains(progress.String(), "failed with a mutant and passed"); named != (c.passed && c.test != "TestFlaky") {
 				t.Errorf("the progress names a new flaky test %t:\n%s", named, progress.String())
+			}
+		})
+	}
+}
+
+// TestMutantRunChecksAnUnsureKillWithoutTheMutant: on chetto1983/Aura's
+// internal/arcadedb about a hundred mutants died by a test that could not
+// open a local port, because the suites beside it had used them all, and
+// the repeats failed the same way. A kill that only unsure tests make
+// counts when those tests pass without the mutant at that time; while they
+// fail without it too, the run waits and starts again, and an error says
+// so when they never pass.
+func TestMutantRunChecksAnUnsureKillWithoutTheMutant(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name   string
+		fails  string // the runs, counted from 1, that fail; "all" for every run
+		test   string
+		passed bool
+		err    bool
+		log    string // m for a run with the mutant, c for one without
+	}{
+		{"an unsure kill counts when its test passes without the mutant", "1 2 3", "TestElsewhere", false, false, "m m m c"},
+		// The second run without the mutant is the first run's tests, which
+		// passed without one; here they are the same test.
+		{"an unsure kill whose test fails without the mutant too runs again", "1 2 3 4 5", "TestElsewhere", true, false, "m m m c c m"},
+		{"a test that keeps failing without the mutant is an error", "all", "TestElsewhere", false, true, "m m m c c m m m c c m m m c c m m m c c"},
+		{"a kill by a test that reaches the site needs no run without the mutant", "1 2 3", "TestSteady", false, false, "m m"},
+	}
+	bins := make([]string, len(cases))
+	for i, c := range cases {
+		bins[i] = writeScript(t, `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
+if [ -n "$GOMAGI_ACTIVE" ]; then echo m >> log; else echo c >> log; fi
+for f in `+c.fails+`; do if [ "$f" = all ] || [ "$f" = "$n" ]; then echo "--- FAIL: `+c.test+` (0.00s)"; echo FAIL; exit 1; fi; done
+echo PASS`)
+	}
+	t.Parallel()
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			r := newRunner(Options{}, "", 1)
+			r.pauses = []time.Duration{0, 0, 0}
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, bin: bins[i], tests: []string{"TestSteady", "TestElsewhere"}, covering: [][]int{{0}}}
+			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bins[i], Dir: dir, Env: []string{schemata.EnvActive + "=1"}, Timeout: 10 * time.Second}, share, job{})
+			if (err != nil) != c.err {
+				t.Fatalf("error %v, want one: %t", err, c.err)
+			}
+			b, readErr := os.ReadFile(filepath.Join(dir, "log")) // #nosec G304 -- the file is in this test's temporary directory.
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if log := strings.Join(strings.Fields(string(b)), " "); log != c.log || (err == nil && res.Passed != c.passed) {
+				t.Errorf("passed %t after %q, want %t after %q", res.Passed, log, c.passed, c.log)
+			}
+			// Each pair of runs without the mutant that fail is a wait but
+			// the last, after which the error comes.
+			want := int64(strings.Count(c.log, "c c"))
+			if c.err {
+				want--
+			}
+			if waited := r.waited.Load(); waited != want {
+				t.Errorf("waited %d times, want %d", waited, want)
 			}
 		})
 	}
@@ -1824,7 +1890,9 @@ func TestEvaluateRunsTheSuiteOnlyForAMutantTheCoveringTestsLetLive(t *testing.T)
 		{"a covering test that kills ends the mutant", `"1 "*TestA*) ` + failing("TestA") + ";;", Killed, []string{"TestA"}, false, 2},
 		{"a mutant the suite lets live lives", "", Lived, nil, false, 2},
 		// TestB does not cover the site, so its kill repeats twice.
-		{"a kill only the suite makes is the suite's", suite + `|"1 "*TestB*) ` + failing("TestB") + ";;", Killed, []string{"TestB"}, true, 4},
+		// TestB never reaches the site, so its kill runs it once more
+		// without the mutant.
+		{"a kill only the suite makes is the suite's", suite + `|"1 "*TestB*) ` + failing("TestB") + ";;", Killed, []string{"TestB"}, true, 5},
 	}
 	bins := make([]string, len(cases))
 	for i, c := range cases {
