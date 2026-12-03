@@ -69,7 +69,7 @@ label() {
 cpu=$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)
 # The first paragraph describes the method; docgen leaves it out of the
 # README.
-echo "Measured on $(date -r "$runs" +%Y-%m-%d) with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh): $cpu, $(nproc) threads, $(GOTOOLCHAIN=local go env GOVERSION), four workers per tool, one run at a time."
+echo "Measured on $(date -r "$runs" +%Y-%m-%d) with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh): $cpu, $(nproc) threads, $(GOTOOLCHAIN=local go env GOVERSION), power profile $(powerprofilesctl get 2>/dev/null || echo unknown), four workers per tool, one run at a time."
 echo
 
 # speedup FAMILY: the range of a tool family's wall time over gomagi's, across
