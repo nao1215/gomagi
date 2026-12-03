@@ -139,12 +139,13 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 	}{
 		// Measured 2026-12-03, after the recorder added a build and a run
 		// of the suite to each package with a survivor and took away the
-		// suite runs of the survivors that change nothing: calc 4 builds
-		// and 60 to 64 runs (its endless-loop mutant and the scheduling
-		// move a run or two), grouped 3 and 19 to 20, ops 4 and 62. The bounds leave a tenth for that
-		// noise.
+		// suite runs of the survivors that change nothing, and a kill by a
+		// test that does not reach the site ran that test without the
+		// mutant too: calc 4 builds and 60 to 64 runs (its endless-loop
+		// mutant and the scheduling move a run or two), grouped 3 and 22,
+		// ops 4 and 62. The bounds leave a tenth for that noise.
 		{"calc", 4, 69},
-		{"grouped", 3, 21},
+		{"grouped", 3, 24},
 		{"ops", 4, 69},
 	}
 	for _, c := range cases {
