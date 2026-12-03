@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- A survivor whose operator never gives another value in a run of the whole suite without a mutant no longer runs the whole suite: until its operator first gives another value, a mutant runs exactly as the original does, so the suite passes with it as it passed without it. The first survivor of a package compiles the switched sources once more with a recorder in place of the helpers and runs the whole suite with it; every helper computes the original operator and its mutants and notes a mutant whose operator would have given another value or changed what runs. A mutant compiled on its own, one whose suite leaves out colliding tests, and every mutant of a package whose suite fails with the recorder still run the whole suite. The progress counts the survivors this saved. `gomagi run --workers 4 ./...` in Docker without network on a 32-thread Ryzen AI Max+ 395 with Go 1.27.4, two runs each against v0.2.0: zeebo/xxh3 at e05079a left out 46 suite runs and took 72 s instead of 103 s, with the same outcome for all 2371 mutants; emirpasic/gods at 1d83d5a left out 45 and google/uuid at 2d3c2a9 left out 5, with times that the runs past their time limit moved by more than that; on chetto1983/Aura's internal/arcadedb at e61161e it left out 117. There v0.2.0 reported about 110 more kills, each by a test the whole suite ran beside other suites that could not open a local port; with the suite left out those mutants survive, as they do when their suite runs alone.
+
 ## [0.2.0] - 2026-12-03
 
 ### Changed

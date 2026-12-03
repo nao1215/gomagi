@@ -35,28 +35,19 @@ const (
 // keeps its number, and the package gains no file, which a tool that reads
 // the files the go command lists, such as go/packages, could not find.
 func WithRuntime(src []byte) ([]byte, error) {
-	file, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly)
+	b, err := spliceImports(src, runtimeImports)
 	if err != nil {
-		return nil, fmt.Errorf("find the package clause: %w", err)
+		return nil, err
 	}
-	end := int(file.Name.End()) - 1
-	var b strings.Builder
-	b.Grow(len(src) + 8192)
-	b.Write(src[:end])
-	b.WriteString("; import (" + strings.Join(runtimeImports, "; ") + ")")
-	b.Write(src[end:])
-	if !bytes.HasSuffix(src, []byte("\n")) {
-		b.WriteByte('\n')
-	}
-	fmt.Fprintf(&b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory)
+	fmt.Fprintf(b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory)
 	for _, h := range binaryHelpers {
-		fmt.Fprintf(&b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
+		fmt.Fprintf(b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
 	}
 	for _, h := range shiftHelpers {
-		fmt.Fprintf(&b, "\nfunc %s[T, U _gomagiInteger](id int, x T, y U) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.mutant, h.original)
+		fmt.Fprintf(b, "\nfunc %s[T, U _gomagiInteger](id int, x T, y U) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.mutant, h.original)
 	}
 	for _, h := range orderedHelpers {
-		fmt.Fprintf(&b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch _gomagiPick(b, n) {\n\tcase 1:\n\t\treturn x %s y\n\tcase 2:\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
+		fmt.Fprintf(b, "\nfunc %s[T _gomagiCmp.Ordered](b, n int, x, y T) bool {\n\tswitch _gomagiPick(b, n) {\n\tcase 1:\n\t\treturn x %s y\n\tcase 2:\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.boundary, h.negation, h.original)
 	}
 	// %= has only the removal mutant: x %= y with % swapped for * would
 	// be another operator's mutant.
@@ -71,9 +62,29 @@ func WithRuntime(src []byte) ([]byte, error) {
 		if h.shift {
 			operand = "U"
 		}
-		fmt.Fprintf(&b, "\nfunc %s[%s](inv, rem int, p *T, y %s) {\n\tswitch _gomagiPick(inv, rem) {\n\tcase 1:\n\t\t*p %s y\n\tcase 2:\n\t\t*p = %s\n\tdefault:\n\t\t*p %s y\n\t}\n}\n", h.name, params, operand, h.mutant, set, h.original)
+		fmt.Fprintf(b, "\nfunc %s[%s](inv, rem int, p *T, y %s) {\n\tswitch _gomagiPick(inv, rem) {\n\tcase 1:\n\t\t*p %s y\n\tcase 2:\n\t\t*p = %s\n\tdefault:\n\t\t*p %s y\n\t}\n}\n", h.name, params, operand, h.mutant, set, h.original)
 	}
 	return []byte(b.String()), nil
+}
+
+// spliceImports returns a builder that holds src with imports joined to
+// the line of its package clause and a line end at the end, ready for
+// declarations.
+func spliceImports(src []byte, imports []string) (*strings.Builder, error) {
+	file, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly)
+	if err != nil {
+		return nil, fmt.Errorf("find the package clause: %w", err)
+	}
+	end := int(file.Name.End()) - 1
+	b := &strings.Builder{}
+	b.Grow(len(src) + 8192)
+	b.Write(src[:end])
+	b.WriteString("; import (" + strings.Join(imports, "; ") + ")")
+	b.Write(src[end:])
+	if !bytes.HasSuffix(src, []byte("\n")) {
+		b.WriteByte('\n')
+	}
+	return b, nil
 }
 
 // runtimeImports are the packages the helpers use, under names no Go

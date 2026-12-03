@@ -26,6 +26,10 @@ sequenceDiagram
         G->>B: GOMAGI_ACTIVE=id, the covering tests, fastest first
         B-->>G: first failure: killed
         opt every covering test passed
+            G->>B: once per package, the whole suite with a recorder
+            B-->>G: the mutants that would change a value
+        end
+        opt every covering test passed and the mutant would change a value
             G->>B: the whole suite
             B-->>G: killed, or lived
         end
@@ -37,6 +41,7 @@ sequenceDiagram
 2. Each top-level test runs alone with coverage, child processes of its own binary included. The lines it reaches decide which mutants it can kill, and its duration orders the tests.
 3. Each mutant runs only the tests that reach its line, fastest first, and stops at the first failure.
 4. A mutant those tests let live runs the whole suite in its usual order before it counts as lived, since a later test can read what a covering test left behind. `--covering-only` skips this step.
+5. When the first survivor of a package reaches step 4, the switched sources compile once more with a recorder in place of the helpers, and the whole suite runs once with it and no mutant; a package whose mutants all die never pays for it. Each helper of the recorder computes the original operator and also its mutants, and notes a mutant whose operator would have given another value, or would have changed what runs, as `&&` turned into `||` does. Until that first different value a mutant runs exactly as the original does, so a survivor the recorder never noted passes the whole suite as it passed without a mutant, and step 4 is left out for it. A mutant compiled on its own, or one whose suite run leaves out colliding tests, still runs step 4.
 
 Every run has exactly one mutant active: two active mutants can hide each other.
 

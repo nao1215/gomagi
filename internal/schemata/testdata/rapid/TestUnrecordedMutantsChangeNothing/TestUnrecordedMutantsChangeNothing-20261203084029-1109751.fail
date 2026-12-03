@@ -1,0 +1,136 @@
+# 2026/12/03 08:40:29.667646 [TestUnrecordedMutantsChangeNothing] [rapid] draw a0: 3
+# 2026/12/03 08:40:29.667651 [TestUnrecordedMutantsChangeNothing] [rapid] draw a1: 1
+# 2026/12/03 08:40:29.667654 [TestUnrecordedMutantsChangeNothing] [rapid] draw a2: 9223372036854775807
+# 2026/12/03 08:40:29.667655 [TestUnrecordedMutantsChangeNothing] [rapid] draw a3: 1
+# 2026/12/03 08:40:29.667671 [TestUnrecordedMutantsChangeNothing] [rapid] draw exprs: []*schemata.expr{(*schemata.expr)(0x26d6a57639e0)}
+# 2026/12/03 08:40:29.847398 [TestUnrecordedMutantsChangeNothing] mutant 4 (* at offset 204) was not noted but printed
+# 0
+# 
+# in place of
+# panic
+# 
+# package main
+# 
+# var (
+# 	a0 int64 = 3
+# 	a1 int64 = 1
+# 	a2 int64 = 9223372036854775807
+# 	a3 int64 = 1
+# )
+# 
+# func e0() (v any) {
+# 	defer func() {
+# 		if recover() != nil {
+# 			v = "panic"
+# 		}
+# 	}()
+# 	return ((-(a0 &^ a3)) % (-(a1 / a0)))
+# }
+# 
+# func main() {
+# 	println(show(e0()))
+# }
+# 
+# func show(v any) string {
+# 	switch v := v.(type) {
+# 	case int64:
+# 		return itoa(v)
+# 	case bool:
+# 		if v {
+# 			return "true"
+# 		}
+# 		return "false"
+# 	}
+# 	return v.(string)
+# }
+# 
+# func itoa(v int64) string {
+# 	if v == 0 {
+# 		return "0"
+# 	}
+# 	u, neg := uint64(v), v < 0
+# 	if neg {
+# 		u = -u
+# 	}
+# 	var d []byte
+# 	for ; u > 0; u /= 10 {
+# 		d = append([]byte{byte('0' + u%10)}, d...)
+# 	}
+# 	if neg {
+# 		d = append([]byte{'-'}, d...)
+# 	}
+# 	return string(d)
+# }
+# 
+v0.4.8#3831175034024201543
+0x0
+0x1
+0x0
+0x1e5f75270d046
+0x3
+0xe53f2065fa222
+0x0
+0x7e265a7c1e313
+0xfdc8a6ab6e097
+0x1
+0xabe6999a09eda
+0x2
+0x1d520547d86d
+0x1
+0x1db7c9c4795ea5
+0x0
+0xbcc7aa7aab523
+0x13668ddd54f768
+0x1
+0x1efff2278186a
+0x147ecc8a2713c9
+0x0
+0x52a4f969c4d6d
+0x1e91c94c02cf47
+0x3
+0x9991a298fad1
+0x741e55a7415c4
+0x5
+0x8dc7c678fe2ab
+0x4
+0x9282d2a37b96a
+0x93ce12f2f13f7
+0x2
+0x30d8d54fbe615
+0x34f2d6ad7c3c8
+0x0
+0x13b391f22fe94a
+0x4c8fdb7cc7e99
+0x3
+0x44ce0724db3be
+0x1c0e6e354a5001
+0x2
+0x1f2d592caa6c1b
+0xffffffffffffffff
+0x11d023b92dcce4
+0x30641d7fd676b
+0x0
+0x333d149c2341c
+0xfc25ec24af2f8
+0x3
+0x18a752fe8ef654
+0xfa107e00d40d4
+0x1
+0x388c3eae535f6
+0x11de183a498446
+0x0
+0xb001dbd628269
+0x2bfebffaf25c
+0x1
+0x15f7ad4bea7b47
+0x5963c43b271c1
+0x3
+0x133cde5893252c
+0x3
+0x156c02dc971803
+0x71cac4bf6762
+0x1
+0x15ab5c86e3394
+0x9fe35f1b386b
+0x0
+0x3533028f6df07

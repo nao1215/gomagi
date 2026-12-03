@@ -42,7 +42,7 @@ sequenceDiagram
     loop each mutant
         G->>B: switch the mutant on, run the tests that reach it, fastest first
         B-->>G: killed at the first failure
-        opt those tests pass
+        opt those tests pass and the mutant changes a value in the suite
             G->>B: run the whole suite
         end
     end
