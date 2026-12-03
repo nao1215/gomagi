@@ -31,6 +31,9 @@ scenarios:
               Mutant coverage: 92.59%
           stderr:
             contains: "example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests"
+            # The two survivors compare values that are never equal in the
+            # suite, so their boundary mutants change nothing there.
+            matches: '(?m)^2 survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them$'
 
   - name: the JSON report keeps the gremlins fields and names the killing test
     steps:

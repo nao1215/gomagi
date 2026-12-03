@@ -220,6 +220,147 @@ func TestSwitchedMutantsMatchAnIndependentEvaluator(t *testing.T) {
 	})
 }
 
+// TestUnrecordedMutantsChangeNothing: a mutant the recorder does not note
+// in a run prints, when active, what the program prints with no mutant,
+// which is what lets gomagi skip its whole-suite run. The recorder itself
+// prints what the original prints.
+func TestUnrecordedMutantsChangeNothing(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles two programs per check")
+	}
+	rapid.Check(t, func(t *rapid.T) {
+		var vars [4]int64
+		for i := range vars {
+			vars[i] = rapid.OneOf(rapid.Int64Range(-2, 2), rapid.Int64(), rapid.SampledFrom([]int64{-1 << 63, 1<<63 - 1})).Draw(t, "a"+strconv.Itoa(i))
+		}
+		exprs := rapid.SliceOfN(rapid.OneOf(intExpr(3), boolExpr(2)), 1, 12).Draw(t, "exprs")
+		src, byOffset := program(vars, exprs)
+		sites := findSites(t, src, byOffset)
+		bin := build(t, src, sites)
+		recorder := buildWith(t, src, sites, func(b []byte) ([]byte, error) { return WithRecorder(b, maxID(sites)) })
+		original := runWith(t, bin, 0)
+		noted, out := record(t, recorder)
+		if out != original {
+			t.Fatalf("the recorder printed\n%s\nthe original\n%s\n%s", out, original, src)
+		}
+		for _, s := range sites {
+			for _, m := range s.Mutants {
+				if got := runWith(t, bin, m.ID); !noted[m.ID] && got != original {
+					t.Fatalf("mutant %d (%s at offset %d) was not noted but printed\n%s\nin place of\n%s\n%s", m.ID, m.To, s.OpOffset, got, original, src)
+				}
+			}
+		}
+	})
+}
+
+// maxID returns the highest mutant ID of sites.
+func maxID(sites []mutant.Site) int {
+	n := 0
+	for _, s := range sites {
+		for _, m := range s.Mutants {
+			n = max(n, m.ID)
+		}
+	}
+	return n
+}
+
+// record runs a recorder and returns the mutants it noted and what it
+// printed.
+func record(t tb, bin string) (map[int]bool, string) {
+	file := bin + ".record"
+	cmd := exec.CommandContext(context.Background(), bin)
+	cmd.Env = append(os.Environ(), EnvRecord+"="+file)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the recorder: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile(file) // #nosec G304 -- the file is beside the test's own binary.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	noted := map[int]bool{}
+	for line := range strings.Lines(string(b)) {
+		id, err := strconv.Atoi(strings.TrimSpace(line))
+		if err != nil {
+			t.Fatalf("the record holds %q", line)
+		}
+		noted[id] = true
+	}
+	return noted, string(out)
+}
+
+// TestRecorderNotesWhatAMutantWouldChange shows, for each kind of
+// operator, which of its mutants the recorder notes for given values.
+func TestRecorderNotesWhatAMutantWouldChange(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program")
+	}
+	cases := []struct {
+		name string
+		expr string
+		want string // the mutants noted, by the operator they put in its place
+	}{
+		{"a comparison between different values changes only by its negation", "a < b", ">="},
+		{"a comparison between equal values changes by both mutants", "a < a", "<= >="},
+		{"a product by one equals the quotient by one", "a * one", ""},
+		{"a product by zero would divide by zero", "a * zero", "/"},
+		{"a sum with zero equals the difference", "a + zero", ""},
+		{"a sum with another value does not", "a + b", "-"},
+		{"a shift by zero is no shift either way", "a << zero", ""},
+		{"a negation of zero is zero", "-zero", ""},
+		{"a negation of another value is not", "-a", "+"},
+		{"a negation of -0.0 differs in its sign bit", "-negZero", "+"},
+		{"an equality always flips", "a == b", "!="},
+		{"a && evaluates its right side when the mutant does not", "t && f", "||"},
+		{"a bitwise and of equal values equals their or", "a & a", ""},
+		{"a remainder by zero panics where the product does not", "func() (r int) { defer func() { recover() }(); return a % zero }()", "*"},
+		{"an addition of zero in place equals its subtraction, not its removal", "func() int { c := a; c += zero; return c }()", "="},
+		{"a division in place by zero panics where the product does not", "func() (c int) { defer func() { recover() }(); c = a; c /= zero; return c }()", "*= ="},
+		{"an increment always differs from a decrement", "func() int { c := a; c++; return c }()", "--"},
+		{"a shift in place by zero changes nothing but its removal", "func() int { c := a; c <<= zero; return c }()", "="},
+		{"appending the empty string in place equals its removal only for an empty string", `func() string { s := "x"; s += ""; return s }()`, "="},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package main\n\nvar (\n\ta, b, one, zero = 3, 5, 1, 0\n\tnegZero = -0.0 * float64(one)\n\tt, f = a > 0, a < 0\n)\n\nfunc main() {\n\tprintln(" + c.expr + ")\n}\n"
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "/p/main.go", src, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+			pkg, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sites []mutant.Site
+			main := strings.Index(src, "println(")
+			for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg) {
+				if s.Start > main {
+					sites = append(sites, s)
+				}
+			}
+			bin := buildWith(t, src, sites, func(b []byte) ([]byte, error) { return WithRecorder(b, maxID(sites)) })
+			noted, _ := record(t, bin)
+			var got []string
+			for _, s := range sites {
+				for _, m := range s.Mutants {
+					if noted[m.ID] {
+						got = append(got, m.To.String())
+					}
+				}
+			}
+			slices.Sort(got)
+			if strings.Join(got, " ") != c.want {
+				t.Errorf("%s noted %q, want %q", c.expr, strings.Join(got, " "), c.want)
+			}
+		})
+	}
+}
+
 // TestOneMutantSwitchesOnAtATime: a list of IDs, which an earlier version
 // read to run several mutants at once, activates none.
 func TestOneMutantSwitchesOnAtATime(t *testing.T) {
@@ -315,6 +456,11 @@ type tb interface {
 }
 
 func build(t tb, src string, sites []mutant.Site) string {
+	return buildWith(t, src, sites, WithRuntime)
+}
+
+// buildWith builds src rewritten for sites with the helpers splice adds.
+func buildWith(t tb, src string, sites []mutant.Site, splice func([]byte) ([]byte, error)) string {
 	dir, err := os.MkdirTemp("", "gomagi-schemata-")
 	if err != nil {
 		t.Fatal(err)
@@ -329,7 +475,7 @@ func build(t tb, src string, sites []mutant.Site) string {
 		// No site: Rewrite returns only the files it changed.
 		rewritten = []byte(src)
 	}
-	rewritten, err = WithRuntime(rewritten)
+	rewritten, err = splice(rewritten)
 	if err != nil {
 		t.Fatal(err)
 	}

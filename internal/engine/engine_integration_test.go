@@ -137,13 +137,15 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 		fixture        string
 		builds, starts int
 	}{
-		// Measured 2026-12-02, after a kill had to repeat in a second run:
-		// calc 3 builds and 60 to 63 runs (its endless-loop mutant and the
-		// scheduling move a run or two), grouped 2 and 19, ops 3 and 63.
-		// The bounds leave a tenth for that noise.
-		{"calc", 3, 69},
-		{"grouped", 2, 21},
-		{"ops", 3, 69},
+		// Measured 2026-12-03, after the recorder added a build and a run
+		// of the suite to each package with a survivor and took away the
+		// suite runs of the survivors that change nothing: calc 4 builds
+		// and 60 to 64 runs (its endless-loop mutant and the scheduling
+		// move a run or two), grouped 3 and 19 to 20, ops 4 and 62. The bounds leave a tenth for that
+		// noise.
+		{"calc", 4, 69},
+		{"grouped", 3, 21},
+		{"ops", 4, 69},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
@@ -249,5 +251,36 @@ func TestRunNotesAPackageFailureWhenItHappens(t *testing.T) {
 	want := "example.com/mixed/bad: the tests fail before any mutation (failing: TestHalf)"
 	if !slices.Contains(progress.lines, want) {
 		t.Errorf("the progress lacks %q:\n%s", want, strings.Join(progress.lines, "\n"))
+	}
+}
+
+// TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing: the recorder
+// sees that no test calls Clamp with 10, so the boundary mutant there
+// lives without a run of the whole suite, while the mutant of Store, which
+// gives another value, still runs it and dies there. The verified builds
+// run every mutant through the whole suite, and must agree.
+func TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "unchanged")
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, Verify: 100, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, strings.Join(progress.lines, "\n"))
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)+" "+m.To] = m.Status
+	}
+	want := map[string]Status{
+		"10:7 CONDITIONALS_BOUNDARY >=": Lived,
+		"10:7 CONDITIONALS_NEGATION <=": Killed,
+		"19:30 ARITHMETIC_BASE /":       Killed,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	note := "1 survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them"
+	if !slices.Contains(progress.lines, note) {
+		t.Errorf("the progress lacks %q:\n%s", note, strings.Join(progress.lines, "\n"))
 	}
 }

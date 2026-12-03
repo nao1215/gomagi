@@ -250,6 +250,9 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if n := r.retried.Load(); n > 0 {
 		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
 	}
+	if n := r.unchanged.Load(); n > 0 {
+		o.Observer.Note(fmt.Sprintf("%d survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them", n))
+	}
 	if n := r.endless.Load(); n > 0 {
 		o.Observer.Note(fmt.Sprintf("%d runs stopped as endless loops ran again with a %d times higher run count; %d of them then finished", n, endlessRetryFactor, r.endlessFinished.Load()))
 	}
@@ -340,6 +343,9 @@ type runner struct {
 	// endlessFinished count the same for runs the run count stopped.
 	retried, retriedInTime   atomic.Int64
 	endless, endlessFinished atomic.Int64
+	// unchanged counts the survivors whose whole-suite run was left out
+	// because the recorder saw their operators never give another value.
+	unchanged atomic.Int64
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -427,9 +433,20 @@ type unit struct {
 	work     string
 	bin      string
 	coverBin string
-	tests    []string
-	duration []time.Duration
-	excluded []bool
+	// recorder is the binary built with schemata.WithRecorder, empty when
+	// none is built. recorded reports that its run of the whole suite
+	// without a mutant passed, and changed holds the IDs of the mutants it
+	// noted; otherwise every survivor runs the whole suite.
+	recorder string
+	recorded bool
+	changed  map[int]bool
+	// recordOnce starts the recorder for the first survivor that reaches
+	// the whole suite, and recordErr keeps what stopped it.
+	recordOnce sync.Once
+	recordErr  error
+	tests      []string
+	duration   []time.Duration
+	excluded   []bool
 	// skippedAlone reports that a test skipped something when it ran alone
 	// for its coverage.
 	skippedAlone bool
@@ -708,12 +725,18 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 }
 
 func writeRewrite(u *unit) (gotool.Overlay, error) {
+	return writeSources(u, filepath.Join(u.work, "src"), schemata.WithRuntime, u.original)
+}
+
+// writeSources writes the rewritten sources of u into dir, with what splice
+// adds to the first of them, and returns the overlay that hands them to the
+// compiler. original, when not nil, gains the path each one replaces.
+func writeSources(u *unit, dir string, splice func([]byte) ([]byte, error), original map[string]string) (gotool.Overlay, error) {
 	files := schemata.Rewrite(u.pkg.Sources, u.sites)
 	overlay := gotool.Overlay{}
 	if len(files) == 0 {
 		return overlay, nil
 	}
-	dir := filepath.Join(u.work, "src")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create source directory: %w", err)
 	}
@@ -726,7 +749,7 @@ func writeRewrite(u *unit) (gotool.Overlay, error) {
 	// The helpers go into the first rewritten file, so the overlay only
 	// replaces files the package has.
 	host := slices.Min(slices.Collect(maps.Keys(files)))
-	withHelpers, err := schemata.WithRuntime(files[host])
+	withHelpers, err := splice(files[host])
 	if err != nil {
 		return nil, fmt.Errorf("add the helpers to %s: %w", host, err)
 	}
@@ -741,9 +764,102 @@ func writeRewrite(u *unit) (gotool.Overlay, error) {
 			return nil, fmt.Errorf("write rewritten source: %w", err)
 		}
 		overlay[path] = dst
-		u.original[dst] = path
+		if original != nil {
+			original[dst] = path
+		}
 	}
 	return overlay, nil
+}
+
+// unchangedSurvivor reports whether the whole suite can be left out for
+// the survivor j of u's shared binary. The first survivor of a package
+// builds and runs the recorder, and the others wait for it, so a package
+// whose mutants all die pays nothing for it.
+func (r *runner) unchangedSurvivor(ctx context.Context, u *unit, j job) (bool, error) {
+	u.recordOnce.Do(func() {
+		if u.recordErr = r.buildRecorder(ctx, u); u.recordErr == nil {
+			u.recordErr = r.record(ctx, u)
+		}
+	})
+	return u.unchanged(j.m.ID), u.recordErr
+}
+
+// buildRecorder compiles the switched sources of u with the recorder in
+// place of the helpers. A recorder that does not compile leaves u without
+// one: it only saves runs.
+func (r *runner) buildRecorder(ctx context.Context, u *unit) error {
+	ids := 0
+	for i := range u.sites {
+		for _, m := range u.sites[i].Mutants {
+			ids = max(ids, m.ID)
+		}
+	}
+	dir := filepath.Join(u.work, "recorder")
+	overlay, err := writeSources(u, filepath.Join(dir, "src"), func(src []byte) ([]byte, error) { return schemata.WithRecorder(src, ids) }, nil)
+	if err != nil || len(overlay) == 0 {
+		return err
+	}
+	overlayFile := filepath.Join(dir, overlayName)
+	if err := gotool.WriteOverlay(overlayFile, overlay); err != nil {
+		return err
+	}
+	bin := gotool.TestBinary(dir, u.pkg.ImportPath)
+	err = u.build(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
+	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
+		r.note(u, "%s: the recorder does not compile; every survivor runs the whole suite", u.pkg.ImportPath)
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	u.recorder = bin
+	return nil
+}
+
+// record runs the whole suite once with the recorder and no mutant, and
+// keeps which mutants it noted. A run that does not pass keeps nothing.
+// The tests that build the package with the go command get the recorder's
+// sources and note what their builds run too. With colliding tests set
+// apart, every survivor's suite leaves them out, which the recorder's run
+// does not, so it does not run; with colliding tests in it, it runs alone,
+// as the suite of a survivor does.
+func (r *runner) record(ctx context.Context, u *unit) error {
+	if u.recorder == "" || len(u.apart) > 0 {
+		return nil
+	}
+	file := filepath.Join(u.work, "record")
+	release := r.hold(u.exclusive(nil))
+	res, err := u.execute(ctx, gotool.Run{
+		Bin: u.recorder, Dir: u.pkg.Dir, Env: append(overlayEnv(u.recorder), schemata.EnvRecord+"="+file), Args: gotool.Selection{}.Args(),
+		Timeout: u.limit(u.recorder, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+	}, r.parts(u, nil), 0)
+	release()
+	if err != nil {
+		return err
+	}
+	if !res.Passed {
+		r.note(u, "%s: the suite did not pass with the recorder; every survivor runs the whole suite", u.pkg.ImportPath)
+		return nil
+	}
+	b, err := os.ReadFile(file) // #nosec G304 -- the file is inside gomagi's work directory.
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("read the record: %w", err)
+	}
+	changed := map[int]bool{}
+	for line := range strings.Lines(string(b)) {
+		id, err := strconv.Atoi(strings.TrimSpace(line))
+		if err != nil || id <= 0 {
+			return fmt.Errorf("read the record: %q is no mutant ID", line)
+		}
+		changed[id] = true
+	}
+	u.recorded, u.changed = true, changed
+	return nil
+}
+
+// unchanged reports whether the recorder ran and never noted mutant id.
+func (u *unit) unchanged(id int) bool {
+	return u.recorded && !u.changed[id]
 }
 
 // noteFallback names each line of the rewritten sources the compiler
@@ -1739,8 +1855,23 @@ func (r *runner) passTogether(ctx context.Context, u *unit, g []int) (bool, erro
 // without a mutant: a test that reads what a covering test left behind sees
 // the mutant's effect only after that test ran. jumped tells that check left
 // covering tests to the suite, whose kill then need not be the suite's own.
+// A mutant of the shared binary that the recorder never noted keeps res
+// without the run.
 func (r *runner) confirm(ctx context.Context, u *unit, j job, res Mutant, bin string, env []string, jumped bool) (Mutant, error) {
 	_, skip := r.withoutApart(u, j)
+	if bin == u.bin && len(skip) == 0 {
+		// The suite the recorder ran is this one, and until an operator
+		// gives another value a mutant runs as the original does: the
+		// suite passes with it as it passed without it.
+		unchanged, err := r.unchangedSurvivor(ctx, u, j)
+		if err != nil {
+			return res, err
+		}
+		if unchanged {
+			r.unchanged.Add(1)
+			return res, nil
+		}
+	}
 	suite, err := r.suite(ctx, u, j, bin, append(slices.Clone(env), overlayEnv(bin)...), skip)
 	if err != nil {
 		return res, err
