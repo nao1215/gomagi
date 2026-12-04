@@ -255,9 +255,10 @@ scenarios:
       - fixture: {path: ops/ops_test.go, from: ../../testdata/ops/ops_test.go}
       # A self-assignment keeps its inverted mutant without its removal.
       - run:
+          # Its separate builds have run past two minutes on a loaded Windows runner.
           command: ${env:GOMAGI} run --workers 2 --verify 20 --exclude-mutators remove-self-assignments,invert-bitwise --output report.json .
           cwd: ops
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stderr:
