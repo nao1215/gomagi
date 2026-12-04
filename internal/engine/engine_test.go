@@ -939,8 +939,10 @@ echo PASS`)
 // open a local port, because the suites beside it had used them all, and
 // the repeats failed the same way. A kill that only unsure tests make
 // counts when those tests pass without the mutant at that time; while they
-// fail without it too, the run waits and starts again, and an error says
-// so when they never pass.
+// fail without it too, the run waits and starts again. When they never
+// pass, as samber/lo's TestSynchronize did on a busy macOS runner, they no
+// longer run and the run starts again without them; an error says so only
+// when no test is left to set aside.
 func TestMutantRunChecksAnUnsureKillWithoutTheMutant(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
@@ -950,20 +952,21 @@ func TestMutantRunChecksAnUnsureKillWithoutTheMutant(t *testing.T) { //nolint:tp
 		fails  string // the runs, counted from 1, that fail; "all" for every run
 		test   string
 		passed bool
-		err    bool
+		broken bool
 		log    string // m for a run with the mutant, c for one without
 	}{
 		{"an unsure kill counts when its test passes without the mutant", "1 2 3", "TestElsewhere", false, false, "m m m c"},
 		// The second run without the mutant is the first run's tests, which
 		// passed without one; here they are the same test.
 		{"an unsure kill whose test fails without the mutant too runs again", "1 2 3 4 5", "TestElsewhere", true, false, "m m m c c m"},
-		{"a test that keeps failing without the mutant is an error", "all", "TestElsewhere", false, true, "m m m c c m m m c c m m m c c m m m c c"},
+		{"a test that keeps failing without the mutant no longer runs", "all", "TestElsewhere", true, true, "m m m c c m m m c c m m m c c m m m c c m"},
 		{"a kill by a test that reaches the site needs no run without the mutant", "1 2 3", "TestSteady", false, false, "m m"},
 	}
 	bins := make([]string, len(cases))
 	for i, c := range cases {
 		bins[i] = writeScript(t, `n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count
 if [ -n "$GOMAGI_ACTIVE" ]; then echo m >> log; else echo c >> log; fi
+case "$*" in *-test.skip*) echo PASS; exit 0;; esac
 for f in `+c.fails+`; do if [ "$f" = all ] || [ "$f" = "$n" ]; then echo "--- FAIL: `+c.test+` (0.00s)"; echo FAIL; exit 1; fi; done
 echo PASS`)
 	}
@@ -976,26 +979,46 @@ echo PASS`)
 			r.pauses = []time.Duration{0, 0, 0}
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, bin: bins[i], tests: []string{"TestSteady", "TestElsewhere"}, covering: [][]int{{0}}}
 			res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bins[i], Dir: dir, Env: []string{schemata.EnvActive + "=1"}, Timeout: 10 * time.Second}, share, job{})
-			if (err != nil) != c.err {
-				t.Fatalf("error %v, want one: %t", err, c.err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if broken := slices.Equal(u.broken, []string{c.test}); broken != c.broken {
+				t.Errorf("broken %v, want %s set aside: %t", u.broken, c.test, c.broken)
 			}
 			b, readErr := os.ReadFile(filepath.Join(dir, "log")) // #nosec G304 -- the file is in this test's temporary directory.
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
-			if log := strings.Join(strings.Fields(string(b)), " "); log != c.log || (err == nil && res.Passed != c.passed) {
+			if log := strings.Join(strings.Fields(string(b)), " "); log != c.log || res.Passed != c.passed {
 				t.Errorf("passed %t after %q, want %t after %q", res.Passed, log, c.passed, c.log)
 			}
 			// Each pair of runs without the mutant that fail is a wait but
-			// the last, after which the error comes.
+			// the last, after which the test no longer runs.
 			want := int64(strings.Count(c.log, "c c"))
-			if c.err {
+			if c.broken {
 				want--
 			}
 			if waited := r.waited.Load(); waited != want {
 				t.Errorf("waited %d times, want %d", waited, want)
 			}
 		})
+	}
+}
+
+func TestSkipBrokenAddsToTheSkippedTests(t *testing.T) {
+	t.Parallel()
+	u := &unit{}
+	if got := u.skipBroken([]string{"-test.count=1"}); !slices.Equal(got, []string{"-test.count=1"}) {
+		t.Errorf("no broken test: %q", got)
+	}
+	if !u.markBroken([]string{"TestA/sub", "TestA"}) || u.markBroken([]string{"TestA"}) {
+		t.Errorf("TestA is new once only: %v", u.broken)
+	}
+	if got := u.skipBroken([]string{"-test.count=1"}); !slices.Equal(got, []string{"-test.count=1", "-test.skip", "^(TestA)$"}) {
+		t.Errorf("one broken test: %q", got)
+	}
+	if got := u.skipBroken([]string{"-test.skip", "^(TestB)$", "-test.failfast"}); !slices.Equal(got, []string{"-test.skip", "^(TestB)$|^(TestA)$", "-test.failfast"}) {
+		t.Errorf("a skip already given: %q", got)
 	}
 }
 

@@ -12,6 +12,10 @@ All notable changes to this project are documented in this file. The format is b
 
 - `--whole-suite` runs the whole suite for every mutant the covering tests let live, in every package.
 
+### Fixed
+
+- A test that keeps failing without a mutant while mutants run, as a test of elapsed time does on a busy machine, no longer stops the package with an error: it stops running, the other tests decide the mutants, and the progress names it. samber/lo's `TestSynchronize` stopped the run this way on a macOS runner.
+
 ## [0.3.0] - 2026-12-03
 
 ### Changed
