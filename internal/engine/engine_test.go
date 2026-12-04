@@ -2475,3 +2475,82 @@ func TestSuiteRunSelectsTheStarters(t *testing.T) {
 		})
 	}
 }
+
+func TestMedianRun(t *testing.T) {
+	t.Parallel()
+	ms := time.Millisecond
+	cases := []struct {
+		name     string
+		duration []time.Duration
+		excluded []bool
+		want     time.Duration
+	}{
+		{"the middle of the runs", []time.Duration{18 * ms, 17 * ms, 20 * ms}, []bool{false, false, false}, 18 * ms},
+		{"one slow test does not move it", []time.Duration{12 * ms, 12 * ms, 5000 * ms}, []bool{false, false, false}, 12 * ms},
+		{"an excluded test does not count", []time.Duration{12 * ms, 500 * ms, 500 * ms}, []bool{false, true, true}, 12 * ms},
+		{"no test that ran", []time.Duration{0, 0}, []bool{false, false}, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := medianRun(c.duration, c.excluded); got != c.want {
+				t.Errorf("medianRun = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCanServe(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		files map[string]string
+		want  bool
+	}{
+		{"tests without a TestMain", map[string]string{"p_test.go": "package p\n\nfunc TestA(t *testing.T) {}\n"}, true},
+		{"a TestMain of the package's own", map[string]string{"p_test.go": "package p\n", "main_test.go": "package p\n\nfunc TestMain(m *testing.M) {}\n"}, false},
+		{"a TestMain in the external test package", map[string]string{"x_test.go": "package p_test\n\nfunc TestMain(m *testing.M) {}\n"}, false},
+		{"no test file", map[string]string{"p.go": "package p\n"}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if runtime.GOOS == "windows" {
+				t.Skip("Windows never serves")
+			}
+			dir := t.TempDir()
+			for name, content := range c.files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := canServe(dir); got != c.want {
+				t.Errorf("canServe = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestResidentsStopServingWhenItCostsMore(t *testing.T) {
+	t.Parallel()
+	ms := time.Millisecond
+	rs := residents{start: gotool.Run{Bin: "p.test"}}
+	for range serveTrial - 1 {
+		rs.account(20*ms, 30*ms, false)
+	}
+	if rs.start.Bin == "" {
+		t.Fatal("serving stopped before the trial ended")
+	}
+	rs.account(20*ms, 2*ms, true)
+	if rs.start.Bin != "" {
+		t.Errorf("serving goes on with a balance of %v", rs.saved)
+	}
+	paying := residents{start: gotool.Run{Bin: "p.test"}}
+	for range 2 * serveTrial {
+		paying.account(20*ms, 2*ms, true)
+		paying.account(20*ms, 2*ms, false)
+	}
+	if paying.start.Bin == "" {
+		t.Errorf("serving stopped with a balance of %v", paying.saved)
+	}
+}

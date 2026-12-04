@@ -1,0 +1,150 @@
+package gotool
+
+import (
+	"context"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+	"time"
+)
+
+// servingMain is a TestMain that serves as schemata.ServeFile's does,
+// without the mutant runtime: its runs end with 0 hits.
+const servingMain = `package p
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestMain(m *testing.M) {
+	token := os.Getenv("SERVE")
+	flag.Parse()
+	in := bufio.NewReader(os.NewFile(3, "requests"))
+	out := os.Stdout
+	for {
+		line, err := in.ReadBytes('\n')
+		if err != nil {
+			os.Exit(0)
+		}
+		var req struct{ Test string; Set, Unset []string }
+		if err := json.Unmarshal(line, &req); err != nil {
+			os.Exit(2)
+		}
+		for _, k := range req.Unset {
+			os.Unsetenv(k)
+		}
+		for _, kv := range req.Set {
+			k, v, _ := strings.Cut(kv, "=")
+			os.Setenv(k, v)
+		}
+		flag.Set("test.run", "^"+regexp.QuoteMeta(req.Test)+"$")
+		code := m.Run()
+		fmt.Fprintf(out, "\n%s %d 0\n", token, code)
+	}
+}
+`
+
+const servedTests = `package p
+
+import (
+	"io"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestPass(t *testing.T) { t.Log("passing") }
+
+func TestFail(t *testing.T) { t.Fatal("failing") }
+
+func TestEnv(t *testing.T) {
+	if os.Getenv("X") != "1" {
+		t.Fatal("X is not 1")
+	}
+}
+
+func TestStdin(t *testing.T) {
+	if b, err := io.ReadAll(os.Stdin); err != nil || len(b) != 0 {
+		t.Fatalf("standard input held %q, %v", b, err)
+	}
+}
+
+func TestPanic(t *testing.T) { panic("boom") }
+
+func TestSleep(t *testing.T) { time.Sleep(time.Minute) }
+`
+
+// TestWorkerRunsOneTestPerRequest drives a serving binary through passing,
+// failing and environment-dependent runs, then through a panic and a run
+// out of time, each of which ends the process.
+func TestWorkerRunsOneTestPerRequest(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("a process started on Windows cannot inherit descriptor 3")
+	}
+	dir := writeTree(t, map[string]string{
+		"go.mod":       "module example.com/p\n\ngo 1.26\n",
+		"p.go":         "package p\n",
+		"main_test.go": servingMain,
+		"p_test.go":    servedTests,
+	})
+	bin := filepath.Join(t.TempDir(), "p.test")
+	if err := BuildTest(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/p", Output: bin}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	start := func() *Worker {
+		w, err := StartWorker(ctx, Run{Bin: bin, Dir: dir, Args: []string{"-test.count=1"}, TempRoot: t.TempDir()}, "SERVE")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := w.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		return w
+	}
+	w := start()
+	steps := []struct {
+		req    WorkerRequest
+		passed bool
+		failed []string
+	}{
+		{WorkerRequest{Test: "TestPass"}, true, nil},
+		{WorkerRequest{Test: "TestFail"}, false, []string{"TestFail"}},
+		{WorkerRequest{Test: "TestPass"}, true, nil},
+		{WorkerRequest{Test: "TestEnv"}, false, []string{"TestEnv"}},
+		{WorkerRequest{Test: "TestEnv", Set: []string{"X=1"}}, true, nil},
+		{WorkerRequest{Test: "TestEnv", Unset: []string{"X"}}, false, []string{"TestEnv"}},
+		{WorkerRequest{Test: "TestStdin"}, true, nil},
+	}
+	for _, s := range steps {
+		res, _, alive, err := w.Run(ctx, s.req, time.Minute)
+		if err != nil || !alive {
+			t.Fatalf("%+v: alive %v, %v\n%s", s.req, alive, err, res.Output)
+		}
+		if res.Passed != s.passed || !slices.Equal(res.Failed, s.failed) {
+			t.Errorf("%+v: passed %v, failed %v; want %v, %v\n%s", s.req, res.Passed, res.Failed, s.passed, s.failed, res.Output)
+		}
+	}
+	if w.Runs() != len(steps) {
+		t.Errorf("%d runs, want %d", w.Runs(), len(steps))
+	}
+	res, _, alive, err := w.Run(ctx, WorkerRequest{Test: "TestPanic"}, time.Minute)
+	if err != nil || alive || res.Passed || res.TimedOut {
+		t.Errorf("a panic: alive %v, passed %v, timed out %v, %v", alive, res.Passed, res.TimedOut, err)
+	}
+	res, _, alive, err = start().Run(ctx, WorkerRequest{Test: "TestSleep"}, 200*time.Millisecond)
+	if err != nil || alive || !res.TimedOut {
+		t.Errorf("a run out of time: alive %v, timed out %v, %v", alive, res.TimedOut, err)
+	}
+}
