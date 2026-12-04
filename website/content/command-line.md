@@ -38,7 +38,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 
 ### --covering-only and --whole-suite
 
-The coverage of a test misses what a process it starts does, such as its own binary run again or a command it builds with `go build`. Each such process leaves a note as it starts, so gomagi knows the tests that start one and runs them for every mutant, beside the tests whose coverage reaches it. A mutant those tests let live is reported at once. Only in a package whose suite starts such a process that no test starts alone, or with a test that fails or skips when it runs alone, does a survivor run against the whole suite of its package, in the usual order, first.
+The coverage of a test misses what a process it starts does, such as its own binary run again or a command it builds with `go build`. Each such process leaves a note as it starts, so gomagi knows the tests that start one, and a mutant the tests covering its line let live runs those tests before it is reported as lived. Only in a package whose suite starts such a process that no test starts alone, or with a test that fails or skips when it runs alone, does a survivor run against the whole suite of its package, in the usual order, first.
 
 `--whole-suite` runs the whole suite for every survivor in every package. It also catches a kill by a test that reads state a covering test left behind, which no package measured for [Compare](../compare/) had, at the cost of one suite run per survivor. `--covering-only` never runs it, not even where tests start processes.
 
