@@ -1,4 +1,4 @@
-| Feature | gomagi | gremlins 0.6.0 | go-mutesting 2.10.46 | ooze 0.2.0 | StrykerJS 10.1.1 | PIT 1.30.2 | cargo-mutants 27.1.0 | mutmut 3.8.0 |
+| Feature | gomagi | gremlins 0.7.0 | go-mutesting 2.10.46 | ooze 0.2.0 | StrykerJS 10.1.1 | PIT 1.30.2 | cargo-mutants 27.1.0 | mutmut 3.8.0 |
 |---|---|---|---|---|---|---|---|---|
 | Builds once for all mutants instead of once per mutant | yes [^const] | no | no | no | yes | yes [^pit] | no | yes |
 | Runs only the tests that reach the mutant | yes | no | yes | no | yes | yes | no | yes |
@@ -10,7 +10,7 @@
 | HTML report | yes | no | yes | no | yes | yes | no | no |
 | JSON or XML report | yes | yes | yes | no | yes | yes | yes | partial [^counts] |
 | Names the tests that killed each mutant | yes | no | no | no | yes | yes | no | no |
-| Excludes code with a source comment or attribute | yes | no | yes | no | yes | yes | yes | yes |
+| Excludes code with a source comment or attribute | yes | yes | yes | no | yes | yes | yes | yes |
 | Fails below a mutation score | yes | yes | yes | yes | yes | yes | partial [^missed] | no |
 | Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
 | Undoes files the mutants wrote into the project | yes [^guard] | partial [^copy] | no | partial [^copy] | partial [^copy] | no | partial [^copy] | partial [^copy] |
@@ -26,4 +26,4 @@
 [^missed]: cargo-mutants exits 2 when any mutant is missed; it has no score threshold.
 [^copy]: The tool runs in a copy of the project and deletes the copy, so files written outside the copy, or through a symlink of ooze, stay.
 
-Checked against each tool's documentation, CLI help or source at the version in the header, on 2026-11-30. go-mutesting is the jonbaldie fork, which continues avito-tech/go-mutesting.
+Checked against each tool's documentation, CLI help or source at the version in the header, on 2026-11-30, and gremlins again at 0.7.0 on 2026-12-05. go-mutesting is the jonbaldie fork, which continues avito-tech/go-mutesting.

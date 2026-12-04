@@ -59,8 +59,8 @@ label() {
 	case "$1" in
 	gomagi) echo "gomagi $gomagi_version" ;;
 	gomagi-covering-only) echo "gomagi $gomagi_version \`--covering-only\`" ;;
-	gremlins) echo "gremlins 0.6.0" ;;
-	gremlins-timeout-10) echo "gremlins 0.6.0 with --timeout-coefficient 10" ;;
+	gremlins) echo "gremlins 0.7.0" ;;
+	gremlins-timeout-10) echo "gremlins 0.7.0 with --timeout-coefficient 10" ;;
 	mutesting-v2) echo "go-mutesting 2.10.46" ;;
 	mutesting-v2-per-test) echo "go-mutesting 2.10.46 with --per-test" ;;
 	esac

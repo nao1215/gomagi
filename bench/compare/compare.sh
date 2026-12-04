@@ -20,7 +20,7 @@ mkdir -p "$work/tools" "$work/src" "$work/runs"
 
 # Tools at fixed versions. go-mutesting is the jonbaldie fork, which
 # continues avito-tech/go-mutesting.
-GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.6.0
+GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
 GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
 (cd "$root" && go build -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
