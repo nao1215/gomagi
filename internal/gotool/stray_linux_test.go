@@ -81,6 +81,18 @@ func TestStraysListsTheMarkedProcessesFromFirstOn(t *testing.T) {
 			t.Error(err)
 		}
 	})
+	// The parent may go on before the new program's environment is in
+	// place, and /proc then shows it empty.
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		env, err := os.ReadFile("/proc/" + strconv.Itoa(p.Pid) + "/environ")
+		if err == nil && strings.Contains(string(env), marker) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the environment of %d never showed the marker: %q, %v", p.Pid, env, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	cases := []struct {
 		name  string
 		first int
