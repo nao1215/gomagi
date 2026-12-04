@@ -113,6 +113,12 @@ type Options struct {
 	// without running the whole suite. It is faster and can miss a kill by a
 	// test whose coverage was not recorded, such as a child process.
 	SkipSuite bool
+	// WholeSuite runs the whole suite for every mutant the covering tests
+	// let live. Without it, and without SkipSuite, only a package whose
+	// tests start a process that holds it, or whose tests do not all run
+	// alone, does: elsewhere the covering tests are every test that can
+	// reach the mutant.
+	WholeSuite bool
 	// Matrix runs every covering test of a mutant instead of stopping at the
 	// first failure, so KilledBy lists every test that kills it.
 	Matrix bool
@@ -458,7 +464,19 @@ type unit struct {
 	// skippedAlone reports that a test skipped something when it ran alone
 	// for its coverage.
 	skippedAlone bool
-	covering     [][]int
+	// started reports that a test started a process holding the package,
+	// whose coverage the profiles may miss. wholeSuite, set once the tests
+	// are measured, says whether a survivor of the covering tests runs the
+	// whole suite: when such a process ran, when some test runs only in the
+	// whole suite, or when the options ask for it.
+	started    bool
+	wholeSuite bool
+	// starter marks the tests that start such a process when they run
+	// alone, and starters lists them: a survivor of the covering tests runs
+	// them in place of the whole suite.
+	starter  []bool
+	starters []int
+	covering [][]int
 	// logInputs has every test process log what it reads, when the cache
 	// is on. inputs gathers what all of them read; inputsLost is set when
 	// a log could not be read, and then the result is not stored.
@@ -581,17 +599,10 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	// The rewriting keeps every line in place, so the unmodified package
 	// built with coverage tells which lines each test runs. It builds while
 	// the rewritten package compiles.
-	// The coverage build has a directory of its own, since it takes the
-	// same file name as the shared binary, the one go test gives it.
-	coverDir := filepath.Join(u.work, "cover")
-	if err := os.MkdirAll(coverDir, 0o750); err != nil {
-		return res, fmt.Errorf("create coverage build directory: %w", err)
+	coverErr, err := r.buildCover(ctx, u)
+	if err != nil {
+		return res, err
 	}
-	u.coverBin = gotool.TestBinary(coverDir, p.ImportPath)
-	coverErr := make(chan error, 1)
-	go func() {
-		coverErr <- u.build(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true})
-	}()
 	sharedErr := r.buildShared(ctx, u)
 	if err := <-coverErr; err != nil {
 		// The package does not build even without mutants; the rewritten
@@ -618,6 +629,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 		return res, err
 	}
 	res.Coverage = time.Since(start)
+	r.decideSuite(u)
 	res.Tests = len(u.tests)
 	res.TestNames = u.tests
 	rebuilt := 0
@@ -730,6 +742,32 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 		r.noteFallback(u, be.Errors)
 	}
 	return errors.New("the rewritten package still does not compile after moving the failing sites")
+}
+
+// buildCover starts the coverage build of u and returns where its error
+// arrives. It has a directory of its own, since it takes the same file name
+// as the shared binary, the one go test gives it.
+func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) {
+	dir := filepath.Join(u.work, "cover")
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return nil, fmt.Errorf("create coverage build directory: %w", err)
+	}
+	u.coverBin = gotool.TestBinary(dir, u.pkg.ImportPath)
+	o := gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true}
+	done := make(chan error, 1)
+	go func() {
+		done <- u.build(ctx, o)
+	}()
+	return done, nil
+}
+
+// decideSuite sets whether a survivor of u's covering tests runs the whole
+// suite, once the tests are measured.
+func (r *runner) decideSuite(u *unit) {
+	u.wholeSuite = !r.opts.SkipSuite && (r.opts.WholeSuite || u.started || u.skippedAlone || slices.Contains(u.excluded, true))
+	if u.started && u.wholeSuite && !r.opts.WholeSuite {
+		r.note(u, "%s: the suite starts a process that runs the package and no test does alone; every survivor runs the whole suite", u.pkg.ImportPath)
+	}
 }
 
 func writeRewrite(u *unit) (gotool.Overlay, error) {
@@ -939,6 +977,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	u.duration = make([]time.Duration, len(tests))
 	u.cpu = make([]time.Duration, len(tests))
 	u.excluded = make([]bool, len(tests))
+	u.starter = make([]bool, len(tests))
 	u.covering = make([][]int, len(u.sites))
 	u.runs = make([]int64, len(u.sites))
 	// A test that runs its own binary again starts the instrumented binary,
@@ -991,6 +1030,10 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err := r.checkApart(ctx, u); err != nil {
 		return err
 	}
+	if err := r.findStarters(ctx, u); err != nil {
+		return err
+	}
+	u.setStarters()
 	for s := range u.covering {
 		sort.Slice(u.covering[s], func(a, b int) bool {
 			return u.duration[u.covering[s][a]] < u.duration[u.covering[s][b]]
@@ -1170,8 +1213,18 @@ func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex) (gotool.
 	for try := range baselineTries {
 		alone := try > 0
 		release := r.hold(alone)
-		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}, share, 0)
+		starts, err := startsFile(u, "suite-"+strconv.Itoa(try))
+		if err != nil {
+			return gotool.Result{}, err
+		}
+		env := append(overlayEnv(u.bin), schemata.EnvChildLog+"="+starts)
+		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}, share, 0)
 		release()
+		if err == nil && full.Passed {
+			mu.Lock()
+			u.started = startedOthers(starts)
+			mu.Unlock()
+		}
 		switch {
 		case err != nil:
 			return full, err
@@ -1194,6 +1247,81 @@ func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex) (gotool.
 	}
 	slices.Sort(failed)
 	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
+}
+
+// startsFile returns the path of a new note of started processes in u's
+// work directory, removing one an earlier run of the same name left.
+func startsFile(u *unit, name string) (string, error) {
+	path := filepath.Join(u.work, "starts-"+name)
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return path, nil
+}
+
+// findStarters, when the whole suite started a process that holds the
+// package, runs each test that runs alone once more without a mutant to
+// tell which ones start such a process.
+func (r *runner) findStarters(ctx context.Context, u *unit) error {
+	if !u.started || r.opts.SkipSuite || r.opts.WholeSuite {
+		return nil
+	}
+	return parallel(ctx, r.opts.Workers, len(u.tests), func(_, i int) error {
+		if u.excluded[i] {
+			return nil
+		}
+		starts, err := startsFile(u, "test-"+strconv.Itoa(i))
+		if err != nil {
+			return err
+		}
+		env := append(overlayEnv(u.bin), schemata.EnvChildLog+"="+starts)
+		release := r.hold(false)
+		res, err := u.execute(ctx, gotool.Run{
+			Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Only: u.tests[i : i+1]}.Args(),
+			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		}, share, 0)
+		release()
+		if err != nil {
+			return err
+		}
+		// Each test writes only its own entry, so no lock is needed.
+		u.starter[i] = res.Passed && startedOthers(starts)
+		return nil
+	})
+}
+
+// setStarters collects the tests that start a process holding the package
+// when they run alone: the profiles miss what that process runs, so they
+// run for every survivor of the covering tests in place of the whole suite.
+// The processes the suite started are then accounted for, unless the suite
+// started one that no test started alone.
+func (u *unit) setStarters() {
+	for i, started := range u.starter {
+		if started && !u.excluded[i] {
+			u.starters = append(u.starters, i)
+		}
+	}
+	if len(u.starters) > 0 {
+		u.started = false
+	}
+}
+
+// startedOthers reports whether the file a run of the shared binary named
+// in schemata.EnvChildLog holds a parent other than gomagi: a process the
+// tests started ran the package. A file that cannot be read counts as one,
+// which only costs whole-suite runs.
+func startedOthers(path string) bool {
+	b, err := os.ReadFile(path) // #nosec G304 -- the file is inside gomagi's work directory.
+	if err != nil {
+		return true
+	}
+	self := strconv.Itoa(os.Getpid())
+	for line := range strings.Lines(string(b)) {
+		if strings.TrimSpace(line) != self {
+			return true
+		}
+	}
+	return false
 }
 
 // sortBaseline marks the tests that failed beside other processes and
@@ -1822,7 +1950,7 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 		groups = batches(covering, u.duration)
 	}
 	ran := len(groups)
-	if !r.opts.Matrix && !r.opts.SkipSuite {
+	if !r.opts.Matrix && u.wholeSuite {
 		ran = u.suiteFrom(groups)
 	}
 	// A test that builds the package with the go command, as a test of a
@@ -1838,7 +1966,7 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 			return res, false, false, err
 		}
 	}
-	return res, !r.opts.SkipSuite, ran < len(groups), nil
+	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
 }
 
 // covering runs the tests g against bin and reports whether that decided
@@ -2070,6 +2198,13 @@ func (r *runner) suite(ctx context.Context, u *unit, j job, bin string, env, ski
 // the package for: none when the colliding tests are skipped, every one
 // otherwise.
 func (r *runner) suiteRun(u *unit, bin string, env, skip []string) (gotool.Run, []int) {
+	if !u.wholeSuite && len(u.starters) > 0 {
+		names, took := u.names(u.starters)
+		return gotool.Run{
+			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+			Args: gotool.Selection{Only: names, Skip: skip, FailFast: true}.Args(),
+		}, u.starters
+	}
 	indexes := []int(nil)
 	if skip != nil {
 		indexes = []int{}
@@ -2107,7 +2242,7 @@ func (r *runner) apartFor(u *unit, j job) []int {
 	if r.opts.Matrix || len(u.apart) == 0 {
 		return nil
 	}
-	if !r.opts.SkipSuite {
+	if u.wholeSuite {
 		return u.apart
 	}
 	return slices.DeleteFunc(slices.Clone(u.apart), func(i int) bool { return !slices.Contains(u.covering[j.site], i) })
@@ -2138,8 +2273,14 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 	}
 	env = append(env, overlayEnv(bin)...)
 	whole, _ := r.suiteRun(u, bin, env, nil)
-	if r.opts.SkipSuite {
-		names, took := u.names(u.covering[j.site])
+	if !u.wholeSuite {
+		tests := slices.Clone(u.covering[j.site])
+		for _, i := range u.starters {
+			if !slices.Contains(tests, i) {
+				tests = append(tests, i)
+			}
+		}
+		names, took := u.names(tests)
 		whole.Timeout, whole.Args = u.limit(bin, took), gotool.Selection{Only: names, FailFast: true}.Args()
 	}
 	release := r.hold(true)

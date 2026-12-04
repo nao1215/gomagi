@@ -48,9 +48,9 @@ func TestRecorderDeclaresEveryHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	have := declared(string(recorder))
-	// These belong to the guards of the active mutant, which the recorder
-	// has none of.
-	own := []string{"_gomagiNoLimit", "_gomagiEnv", "_gomagiPick", "_gomagiStop", "_gomagiArm", "_gomagiAfterGC", "_gomagiHeld"}
+	// These belong to the guards of the active mutant and to the note of a
+	// started process, which the recorder has none of.
+	own := []string{"_gomagiNoLimit", "_gomagiEnv", "_gomagiPick", "_gomagiStop", "_gomagiArm", "_gomagiAfterGC", "_gomagiHeld", "_gomagiNoteStart"}
 	for _, name := range declared(string(runtime)) {
 		if !slices.Contains(have, name) && !slices.Contains(own, name) {
 			t.Errorf("the recorder does not declare %s", name)

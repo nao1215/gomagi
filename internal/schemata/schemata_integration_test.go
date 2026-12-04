@@ -659,7 +659,7 @@ func main() {
 	for line := range strings.Lines(string(out)) {
 		// The functions that start the guards and stop the process run once
 		// per process, not per operator.
-		if strings.Contains(line, "cannot inline _gomagi") && !slices.ContainsFunc([]string{"_gomagiEnv:", "_gomagiNoLimit:", "_gomagiStop:", "_gomagiHeld:", "_gomagiEndless.Error:", "_gomagiArm:", "_gomagiAfterGC:"}, func(f string) bool { return strings.Contains(line, f) }) {
+		if strings.Contains(line, "cannot inline _gomagi") && !slices.ContainsFunc([]string{"_gomagiEnv:", "_gomagiNoLimit:", "_gomagiStop:", "_gomagiHeld:", "_gomagiEndless.Error:", "_gomagiNoteStart:", "_gomagiArm:", "_gomagiAfterGC:"}, func(f string) bool { return strings.Contains(line, f) }) {
 			t.Errorf("%s", strings.TrimSpace(line))
 		}
 		if strings.Contains(line, "can inline _gomagi") {

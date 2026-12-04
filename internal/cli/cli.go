@@ -61,8 +61,11 @@ tests whose coverage reaches it.
   --workers N               test binaries run at the same time (default: half the CPUs); on Linux,
                             ones whose tests mostly wait count as a part of one, up to 8 per worker
   --covering-only           report a mutant the covering tests let live as lived without running the
-                            whole suite; faster, but misses kills by tests whose coverage is not
-                            recorded, such as tests that run a built binary
+                            whole suite, even in a package whose tests start processes that run it;
+                            faster there, but misses kills by those processes
+  --whole-suite             run the whole suite for every mutant the covering tests let live; by
+                            default only a package whose tests start processes that run it, whose
+                            coverage the profile may miss, does
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
   --exclude REGEXP          leave out the files whose path relative to this directory, with slashes,
                             the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
@@ -115,6 +118,7 @@ type runFlags struct {
 	memory       uint64
 	verify       int
 	coveringOnly bool
+	wholeSuite   bool
 	diff         string
 	matrix       bool
 	shard        string
@@ -144,6 +148,7 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.Float64Var(&f.minScore, "min-score", 0, "")
 	fs.Float64Var(&f.minCoverage, "min-coverage", 0, "")
 	fs.BoolVar(&f.coveringOnly, "covering-only", false, "")
+	fs.BoolVar(&f.wholeSuite, "whole-suite", false, "")
 	fs.StringVar(&f.diff, "diff", "", "")
 	fs.BoolVar(&f.matrix, "matrix", false, "")
 	fs.IntVar(&f.verify, "verify", 0, "")
@@ -183,15 +188,27 @@ func parseRun(args []string) (*runFlags, error) {
 		}
 		rest := fs.Args()
 		if len(rest) == 0 {
-			return f, nil
+			break
 		}
 		if len(rest) < len(args) && args[len(args)-len(rest)-1] == "--" {
 			f.patterns = append(f.patterns, rest...)
-			return f, nil
+			break
 		}
 		f.patterns = append(f.patterns, rest[0])
 		args = rest[1:]
 	}
+	if err := f.conflict(); err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// conflict rejects flags that ask for opposite things.
+func (f *runFlags) conflict() error {
+	if f.coveringOnly && f.wholeSuite {
+		return usageError("--covering-only and --whole-suite cannot be used together" + seeHelp)
+	}
+	return nil
 }
 
 // singleDash rejects a flag written with one dash, which the flag package
@@ -357,7 +374,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 	opts := engine.Options{
 		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), Observer: observer,
-		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, Matrix: f.matrix,
+		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, WholeSuite: f.wholeSuite, Matrix: f.matrix,
 		Disable: f.mutators,
 	}
 	if f.diff != "" {

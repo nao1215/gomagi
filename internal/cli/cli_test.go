@@ -39,6 +39,8 @@ func TestRunCommands(t *testing.T) {
 		{"a single-dash flag", []string{"run", "-workers", "2"}, ExitUsage, "", "gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help\n"},
 		{"a single-dash flag after -h", []string{"run", "-h", "-workers", "2"}, ExitUsage, "", "gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help\n"},
 		{"a flag without its value", []string{"run", "--workers"}, ExitUsage, "", "gomagi: --workers needs a value; see gomagi --help\n"},
+		{"opposite suite flags", []string{"run", "--covering-only", "--whole-suite"}, ExitUsage, "", "gomagi: --covering-only and --whole-suite cannot be used together; see gomagi --help\n"},
+		{"opposite suite flags before --", []string{"run", "--whole-suite", "--covering-only", "--", "."}, ExitUsage, "", "gomagi: --covering-only and --whole-suite cannot be used together; see gomagi --help\n"},
 		{"a flag with an invalid value", []string{"run", "--workers=many"}, ExitUsage, "", "gomagi: --workers has an invalid value; see gomagi --help\n"},
 		{"a value given to a switch", []string{"run", "--matrix=yes"}, ExitUsage, "", "gomagi: --matrix has an invalid value; see gomagi --help\n"},
 		{"run --help", []string{"run", "--help"}, ExitOK, "  --covering-only", ""},

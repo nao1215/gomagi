@@ -1,6 +1,6 @@
 # gomagi
 
-gomagi runs mutation testing on Go packages. It exists to make mutation testing fast enough to run in every pull request: one test binary per package holds every mutant behind a run-time switch, each mutant runs only the tests whose coverage reaches it, and a mutant those tests let live is run against the whole suite before it is reported. Mutants that cannot be switched at run time are compiled one at a time, the way gremlins does it, and `--verify` compiles a sample of switched mutants that way too to prove the shared binary gives the same outcome.
+gomagi runs mutation testing on Go packages. It exists to make mutation testing fast enough to run in every pull request: one test binary per package holds every mutant behind a run-time switch, each mutant runs only the tests whose coverage reaches it, and in a package whose tests start processes that run it, whose coverage the profiles miss, a mutant those tests let live is run against the whole suite before it is reported. Mutants that cannot be switched at run time are compiled one at a time, the way gremlins does it, and `--verify` compiles a sample of switched mutants that way too to prove the shared binary gives the same outcome.
 
 ## Architecture
 

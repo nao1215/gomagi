@@ -79,7 +79,7 @@ func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 func metamorphic(t *testing.T, fixture string) {
 	t.Helper()
 	t.Parallel()
-	opts := []Options{{}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}}
+	opts := []Options{{}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}, {WholeSuite: true}}
 	got := make([]map[string]Status, len(opts))
 	errs := make([]error, len(opts))
 	var wg sync.WaitGroup
@@ -90,21 +90,27 @@ func metamorphic(t *testing.T, fixture string) {
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
-	first, second, one, four, covering, odd := got[0], got[1], got[2], got[3], got[4], got[5]
+	first, second, one, four, covering, odd, whole := got[0], got[1], got[2], got[3], got[4], got[5], got[6]
 	if !maps.Equal(first, second) {
 		t.Errorf("the first run gives\n%v\nthe second gives\n%v", first, second)
 	}
 	if !maps.Equal(one, four) {
 		t.Errorf("--workers 1 gives\n%v\n--workers 4 gives\n%v", one, four)
 	}
-	// --covering-only skips the whole-suite check, so it can only turn a
-	// kill into a survivor.
-	if len(first) != len(covering) {
-		t.Fatalf("%d mutants with the whole suite, %d with --covering-only", len(first), len(covering))
+	// --covering-only skips the whole-suite check, and --whole-suite runs
+	// it for every survivor, so each can only turn a kill of the default
+	// into a survivor, or a survivor into a kill.
+	if len(first) != len(covering) || len(first) != len(whole) {
+		t.Fatalf("%d mutants by default, %d with --covering-only, %d with --whole-suite", len(first), len(covering), len(whole))
 	}
 	for m, c := range covering {
-		if w := first[m]; c != w && (c != Lived || w != Killed) {
-			t.Errorf("%s: %s with --covering-only, %s with the whole suite", m, c, w)
+		if d := first[m]; c != d && (c != Lived || d != Killed) {
+			t.Errorf("%s: %s with --covering-only, %s by default", m, c, d)
+		}
+	}
+	for m, w := range whole {
+		if d := first[m]; w != d && (d != Lived || w != Killed) {
+			t.Errorf("%s: %s with --whole-suite, %s by default", m, w, d)
 		}
 	}
 	// Whatever lines --diff keeps, their mutants end as in a run of every
