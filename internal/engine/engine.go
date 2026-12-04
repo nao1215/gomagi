@@ -2066,19 +2066,47 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 	// command often does, gets the same sources as bin: the switched ones
 	// with the active mutant in its environment, or the one mutant.
 	env = append(slices.Clone(env), overlayEnv(bin)...)
-	for _, g := range groups[:ran] {
+	// A batch that passed in a serving process runs again in a process of
+	// its own only when no later batch kills the mutant.
+	decided, served, err := r.batches(ctx, u, j, &res, groups[:ran], bin, env, true)
+	if err != nil || decided {
+		return res, false, false, err
+	}
+	if decided, _, err := r.batches(ctx, u, j, &res, served, bin, env, false); err != nil || decided {
+		return res, false, false, err
+	}
+	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
+}
+
+// batches runs the covering tests of j by groups, in order, until one
+// decides the mutant. With provisional set, a pass in a serving process
+// counts as a pass, and batches returns the groups that passed so.
+func (r *runner) batches(ctx context.Context, u *unit, j job, res *Mutant, groups [][]int, bin string, env []string, provisional bool) (bool, [][]int, error) {
+	var served [][]int
+	for _, g := range groups {
 		if len(g) == 0 {
 			continue
 		}
-		decided, err := r.covering(ctx, u, &res, g, bin, env)
-		if decided && err == nil && res.Status == Killed {
+		mark := false
+		runCtx := ctx
+		if provisional {
+			runCtx = provisionally(ctx, &mark)
+		}
+		decided, err := r.covering(runCtx, u, res, g, bin, env)
+		if err != nil {
+			return false, nil, err
+		}
+		if decided && res.Status == Killed {
 			u.noteKiller(j.site, res.KilledBy)
 		}
-		if err != nil || decided {
-			return res, false, false, err
+		if decided {
+			return true, nil, nil
+		}
+		if mark {
+			served = append(served, g)
 		}
 	}
-	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
+	return false, served, nil
 }
 
 // covering runs the tests g against bin and reports whether that decided

@@ -50,7 +50,7 @@ Every run has exactly one mutant active: two active mutants can hide each other.
 A test that takes a few milliseconds spends most of its run starting the process and initializing the package. When three empty starts of the shared binary cost at least 60% of a test's median run, and no test file of the package declares `TestMain`, the binary gets one more test file whose `TestMain` keeps it running and runs one top-level test per request, so the covering tests of a mutant run without a start. Windows starts a process for every run.
 
 - A run is decided there only when a test fails. The failing test then runs once more in the same process without the mutant; when it fails again, an earlier run left the process broken, and the run starts a fresh process.
-- A run whose tests all pass starts a fresh process too, so a test that passed on state an earlier run left behind, such as a `sync.Once` that ran without the mutant, never lets a mutant live.
+- A batch whose tests all pass there runs again in a fresh process once every batch has passed, so a test that passed on state an earlier run left behind, such as a `sync.Once` that ran without the mutant, never lets a mutant live. A mutant a later batch kills skips that run.
 - A process that ends decides the run only by the mutant's endless loop or the time running out. A panic or an exit may come from a goroutine an earlier run left behind.
 - A run that takes longer than twice a test's median run starts a process of its own, and a package stops keeping binaries running once a hundred runs show that it costs more time than it saves.
 

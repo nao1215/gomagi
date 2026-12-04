@@ -194,10 +194,37 @@ func (u *unit) residentRun(ctx context.Context, run gotool.Run) (gotool.Result, 
 	}
 	start := time.Now()
 	res, decided, err := u.serve(ctx, run)
+	if mark := provisional(ctx); err == nil && !decided && res.Passed && mark != nil {
+		// The caller confirms the pass in a process of its own later,
+		// and only when no later run kills the mutant.
+		*mark, decided = true, true
+	}
 	if err == nil {
 		u.residents.account(alone, time.Since(start), decided)
 	}
 	return res, decided, err
+}
+
+// provisionalKey holds, in a context whose runs may end with a pass in a
+// serving process that a process of their own has not confirmed, the flag
+// such a pass sets.
+type provisionalKey struct{}
+
+// provisionally returns ctx with the passes of serving processes
+// provisional: each sets *mark. check takes them, and runs the passed
+// tests again in a process of their own when the mutant lives through
+// every batch.
+func provisionally(ctx context.Context, mark *bool) context.Context {
+	return context.WithValue(ctx, provisionalKey{}, mark)
+}
+
+// provisional returns the flag a provisional pass sets, or nil when ctx
+// takes none.
+func provisional(ctx context.Context) *bool {
+	if mark, ok := ctx.Value(provisionalKey{}).(*bool); ok {
+		return mark
+	}
+	return nil
 }
 
 // alone estimates how long run's tests take in a process of their own: one
@@ -255,7 +282,7 @@ func (u *unit) serve(ctx context.Context, run gotool.Run) (gotool.Result, bool, 
 		return res, true, nil
 	}
 	keep = true
-	return gotool.Result{}, false, nil
+	return gotool.Result{Passed: true, Elapsed: spent, Output: out}, false, nil
 }
 
 // run runs test in the serving process with env set and the variables the
