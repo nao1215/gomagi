@@ -18,6 +18,12 @@ const (
 	// EnvMemoryLimit caps the memory the Go runtime may hold, in bytes,
 	// before the process stops itself.
 	EnvMemoryLimit = "GOMAGI_MEMORY_LIMIT"
+	// EnvChildLog names a file every process that holds the rewritten
+	// package adds its parent's process ID to as it starts. The test
+	// process itself adds gomagi's; any other ID shows that a test started
+	// a process that runs the package, such as its own binary again or a
+	// command it built.
+	EnvChildLog = "GOMAGI_CHILDLOG"
 )
 
 // Exit codes a rewritten test binary uses to stop itself. They are outside
@@ -40,6 +46,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 		return nil, err
 	}
 	fmt.Fprintf(b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory)
+	fmt.Fprintf(b, noteCore, EnvChildLog)
 	for _, h := range binaryHelpers {
 		fmt.Fprintf(b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
 	}
@@ -97,6 +104,29 @@ var runtimeImports = []string{
 	`_gomagiRuntime "runtime"`,
 	`_gomagiAtomic "sync/atomic"`,
 }
+
+// noteCore is the note of a started process.
+const noteCore = `
+// A process that starts with the package adds its parent's process ID to
+// the file the environment names, so gomagi can tell the tests that start
+// processes running the package from those that do not.
+func init() {
+	if path := _gomagiOS.Getenv(%[1]q); path != "" {
+		_gomagiNoteStart(path)
+	}
+}
+
+// _gomagiNoteStart appends the parent's process ID to path. It reports
+// nothing: a lost line only makes gomagi run more tests, never fewer.
+func _gomagiNoteStart(path string) {
+	f, err := _gomagiOS.OpenFile(path, _gomagiOS.O_APPEND|_gomagiOS.O_CREATE|_gomagiOS.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteString(_gomagiStrconv.Itoa(_gomagiOS.Getppid()) + "\n")
+	_ = f.Close()
+}
+`
 
 // runtimeCore holds the switch, the guards and the helpers whose shape is
 // unlike the generated families.

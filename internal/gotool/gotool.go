@@ -436,8 +436,9 @@ func settle(res Result, bin string, cmd *exec.Cmd, err error, exceeded, stopped 
 
 // inherited returns the environment of gomagi without the variables that
 // would change what a test binary does behind gomagi's back: GOCOVERDIR
-// makes a cover-instrumented binary write coverage data, and an inherited
-// GOMAGI_ACTIVE would select a mutant.
+// makes a cover-instrumented binary write coverage data, an inherited
+// GOMAGI_ACTIVE would select a mutant, and an inherited GOMAGI_CHILDLOG
+// would have every run note the processes it starts.
 //
 // It also sets up pgregory.net/rapid, which a binary without rapid ignores.
 // RAPID_SHRINKTIME is zero: a failing property spends up to thirty seconds
@@ -454,7 +455,7 @@ func inherited() []string {
 	seeded := false
 	for _, kv := range os.Environ() {
 		switch {
-		case strings.HasPrefix(kv, "GOCOVERDIR="), strings.HasPrefix(kv, "GOMAGI_ACTIVE="),
+		case strings.HasPrefix(kv, "GOCOVERDIR="), strings.HasPrefix(kv, "GOMAGI_ACTIVE="), strings.HasPrefix(kv, "GOMAGI_CHILDLOG="),
 			strings.HasPrefix(kv, "RAPID_SHRINKTIME="), strings.HasPrefix(kv, "RAPID_NOFAILFILE="):
 			continue
 		case strings.HasPrefix(kv, "RAPID_SEED="):

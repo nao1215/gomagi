@@ -133,63 +133,67 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// noVerify leaves out --verify, whose separate builds wait out
 		// the time limit of every endless loop.
 		noVerify bool
+		// whole runs the whole suite for every survivor, as --whole-suite
+		// does: a kill through state another test left needs it, since no
+		// test of these fixtures starts a process.
+		whole bool
 	}{
 		// The whole-suite run of a lived mutant skipped the covering tests,
 		// and a test that passes only after one of them then failed without
 		// the mutant's help.
-		{"dependent", map[string]Status{"15:33 ARITHMETIC_BASE": Lived}, false},
+		{"dependent", map[string]Status{"15:33 ARITHMETIC_BASE": Lived}, false, true},
 		// The condition and the post statement of a for loop lie in the
 		// block that starts the loop, which runs once per call, so a loop of
 		// millions of iterations stopped itself as endless with a mutant
 		// that only adds one.
-		{"longloop", map[string]Status{"9:16 CONDITIONALS_BOUNDARY": Lived, "9:16 CONDITIONALS_NEGATION": Killed, "9:22 INCREMENT_DECREMENT": TimedOut}, true},
+		{"longloop", map[string]Status{"9:16 CONDITIONALS_BOUNDARY": Lived, "9:16 CONDITIONALS_NEGATION": Killed, "9:22 INCREMENT_DECREMENT": TimedOut}, true, false},
 		// A test that builds the command with go build built the original
 		// sources, so a mutant only that test detects lived.
-		{"builds", map[string]Status{"13:35 ARITHMETIC_BASE": Killed}, false},
+		{"builds", map[string]Status{"13:35 ARITHMETIC_BASE": Killed}, false, false},
 		// A separate build swapped the operator token alone, so the inner
 		// && of a && b && c became a || b && c, which groups as
 		// a || (b && c), and --verify reported a mismatch.
-		{"chain", map[string]Status{"22:11 INVERT_LOGICAL": Lived}, false},
+		{"chain", map[string]Status{"22:11 INVERT_LOGICAL": Lived}, false, false},
 		// The rewritten files call generic helpers, which a module that
 		// declares go 1.16 could not compile.
-		{"oldgo", map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}, false},
+		{"oldgo", map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}, false, false},
 		// A coverage profile does not record the initializer of a package
 		// variable, which runs before any test, so its mutants were
 		// reported as not covered.
-		{"initvar", map[string]Status{"6:15 ARITHMETIC_BASE": Killed, "9:41 ARITHMETIC_BASE": Killed}, false},
+		{"initvar", map[string]Status{"6:15 ARITHMETIC_BASE": Killed, "9:41 ARITHMETIC_BASE": Killed}, false, false},
 		// The whole-suite run skipped the covering tests, so a test that
 		// reads what a covering test left saw nothing and the mutant lived.
-		{"state", map[string]Status{"9:24 ARITHMETIC_BASE": Killed}, false},
+		{"state", map[string]Status{"9:24 ARITHMETIC_BASE": Killed}, false, true},
 		// Each test ran once while it was measured, so a test that holds a
 		// fixed resource never met a copy of itself until two mutants ran it
 		// at once, and the one that lost was counted as killed.
-		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}, false},
+		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}, false, false},
 		// Triple runs only in a child process of the test, whose coverage
 		// went to a directory no one read, so its mutant was not covered.
-		{"childonly", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
+		{"childonly", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false, false},
 		// Half runs only in a test that fails alone, whose coverage was
 		// dropped, so its mutant was not covered though the suite kills it.
-		{"afteronly", map[string]Status{"15:11 ARITHMETIC_BASE": Killed}, false},
+		{"afteronly", map[string]Status{"15:11 ARITHMETIC_BASE": Killed}, false, false},
 		// TestOpen collides and was set apart, so the suite ran without it
 		// and TestDouble, which needs it first, killed every mutant.
 		// The helpers used to reach the go command as a file of their own,
 		// which a test that reads the files go list names, as go/packages
 		// does, could not find, so the package failed before any mutation.
-		{"golist", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false},
-		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false},
+		{"golist", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false, false},
+		{"apartdep", map[string]Status{"20:11 ARITHMETIC_BASE": Lived}, false, false},
 		// TestOpen collides and is set apart, and it checks what TestStore
 		// kept. It used to run alone after the others, in a process where
 		// nothing was kept, so the mutant of Zero lived.
-		{"apartstate", map[string]Status{"11:11 ARITHMETIC_BASE": Killed}, false},
+		{"apartstate", map[string]Status{"11:11 ARITHMETIC_BASE": Killed}, false, true},
 		// TestUse skips alone, so its coverage alone held nothing and the
 		// mutant of Triple was not covered, though the suite kills it.
-		{"skipalone", map[string]Status{"16:11 ARITHMETIC_BASE": Killed}, false},
+		{"skipalone", map[string]Status{"16:11 ARITHMETIC_BASE": Killed}, false, false},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
 			t.Parallel()
 			got := map[string]Status{}
-			o := Options{Verify: 100}
+			o := Options{Verify: 100, WholeSuite: c.whole}
 			if c.noVerify {
 				o.Verify = 0
 			}
@@ -1312,13 +1316,14 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 }
 
 // TestRunJudgesEachMutantAlone: two mutants that cancel each other out pass
-// the whole suite together. Mutants used to run the suite in groups, and a
+// the whole suite together, which only --whole-suite runs for them, as no
+// test starts a process. Mutants used to run the suite in groups, and a
 // group that passed let both live though the suite kills each alone.
 func TestRunJudgesEachMutantAlone(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "cancel")
 	var progress notes
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress})
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress, WholeSuite: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1605,7 +1610,7 @@ func TestApartFor(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			u := &unit{apart: c.apart, covering: [][]int{{0, 1}}}
+			u := &unit{apart: c.apart, covering: [][]int{{0, 1}}, wholeSuite: !c.opts.SkipSuite}
 			if got := newRunner(c.opts, "", 1).apartFor(u, job{site: 0}); !slices.Equal(got, c.want) {
 				t.Errorf("apartFor = %v, want %v", got, c.want)
 			}
@@ -1722,7 +1727,7 @@ func scriptUnit(bin string, tests []string, covering ...[]int) *unit {
 		tests: tests, duration: make([]time.Duration, len(tests)), cpu: make([]time.Duration, len(tests)),
 		collides: make([]bool, len(tests)), excluded: make([]bool, len(tests)),
 		sites: make([]mutant.Site, len(covering)), covering: covering, reach: make([]bool, len(covering)), runs: make([]int64, len(covering)),
-		full: time.Second,
+		full: time.Second, wholeSuite: true,
 	}
 	for i := range u.duration {
 		u.duration[i] = time.Millisecond
@@ -2001,6 +2006,7 @@ func TestDoReportsAMutantTheCoveringTestsDecide(t *testing.T) {
 	}
 	u := scriptUnit(mutantScript(t, ""), []string{"TestA"}, []int{0})
 	u.sites[0].Mutants = []mutant.Mutant{{ID: 1}}
+	u.wholeSuite = false
 	var progress record
 	s := &schedule{r: newRunner(Options{SkipSuite: true, Observer: &progress}, "", 1), u: u, jobs: []job{{site: 0, m: mutant.Mutant{ID: 1}}}, out: make([]Mutant, 1), jumped: make([]bool, 1), reported: make([]bool, 1)}
 	if err := s.run(context.Background()); err != nil {
@@ -2350,5 +2356,97 @@ func TestJobsListsTheResultsTakenFromTheCache(t *testing.T) {
 	}
 	if len(reused) != 1 || reused[0].ID != 2 {
 		t.Errorf("reused %v, want mutant 2 only", reused)
+	}
+}
+
+// TestStartedOthers: the test process notes gomagi as its parent, and any
+// other parent is a process the tests started. A note that cannot be read
+// counts as one, which costs only whole-suite runs.
+func TestStartedOthers(t *testing.T) {
+	t.Parallel()
+	self := strconv.Itoa(os.Getpid())
+	cases := []struct {
+		name    string
+		content *string
+		want    bool
+	}{
+		{"no file", nil, true},
+		{"only the test process", new(self + "\n"), false},
+		{"the test process twice", new(self + "\n" + self + "\n"), false},
+		{"a child of the test", new(self + "\n" + "1\n"), true},
+		{"a line without its end", new(self), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "starts")
+			if c.content != nil {
+				if err := os.WriteFile(path, []byte(*c.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := startedOthers(path); got != c.want {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestSetStartersReplacesTheSuite: the tests that start a process holding
+// the package while they run alone run for a survivor in place of the
+// whole suite, and then account for the processes the suite started; a
+// test that runs only in the whole suite is left to it.
+func TestSetStartersReplacesTheSuite(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name         string
+		starter      []bool
+		excluded     []bool
+		started      bool
+		wantStarters []int
+		wantStarted  bool
+	}{
+		{"no starter", []bool{false, false}, []bool{false, false}, false, nil, false},
+		{"the suite started what no test did alone", []bool{false, false}, []bool{false, false}, true, nil, true},
+		{"a starter accounts for the suite", []bool{false, true}, []bool{false, false}, true, []int{1}, false},
+		{"an excluded starter is left to the suite", []bool{false, true}, []bool{false, true}, true, nil, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{starter: c.starter, excluded: c.excluded, started: c.started}
+			u.setStarters()
+			if !slices.Equal(u.starters, c.wantStarters) || u.started != c.wantStarted {
+				t.Errorf("starters %v, started %v; want %v, %v", u.starters, u.started, c.wantStarters, c.wantStarted)
+			}
+		})
+	}
+}
+
+// TestSuiteRunSelectsTheStarters: a survivor runs the whole suite only when
+// the package needs it, and otherwise only the tests that start a process
+// holding the package.
+func TestSuiteRunSelectsTheStarters(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name     string
+		whole    bool
+		starters []int
+		want     []string
+	}{
+		{"the whole suite", true, nil, []string{"-test.count=1", "-test.failfast"}},
+		{"the whole suite even with starters", true, []int{1}, []string{"-test.count=1", "-test.failfast"}},
+		{"only the starters", false, []int{1}, []string{"-test.count=1", "-test.run", "^(TestB)$", "-test.failfast"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit("/bin/true", []string{"TestA", "TestB"}, []int{0})
+			u.wholeSuite, u.starters = c.whole, c.starters
+			run, _ := newRunner(Options{}, "", 1).suiteRun(u, u.bin, nil, nil)
+			if !slices.Equal(run.Args, c.want) {
+				t.Errorf("args %q, want %q", run.Args, c.want)
+			}
+		})
 	}
 }

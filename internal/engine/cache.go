@@ -33,8 +33,8 @@ import (
 func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.Site) (string, error) {
 	h := sha256.New()
 	keyLine(h, "gomagi %s\n", r.self)
-	keyLine(h, "options tags=%q covering-only=%t matrix=%t verify=%d memory=%d\n",
-		r.opts.Tags, r.opts.SkipSuite, r.opts.Matrix, r.opts.Verify, r.opts.MemoryLimit)
+	keyLine(h, "options tags=%q covering-only=%t whole-suite=%t matrix=%t verify=%d memory=%d\n",
+		r.opts.Tags, r.opts.SkipSuite, r.opts.WholeSuite, r.opts.Matrix, r.opts.Verify, r.opts.MemoryLimit)
 	env, err := gotool.Env(ctx, p.ModuleDir)
 	if err != nil {
 		return "", err

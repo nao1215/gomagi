@@ -27,7 +27,7 @@ type testInputs struct {
 // runEnv are the environment variables gomagi sets for each test process,
 // with values of its own, such as a new temporary directory per run. Their
 // values say nothing about the user's environment.
-var runEnv = []string{"TMPDIR", "TMP", "TEMP", "PWD", "GOCOVERDIR", "GOFLAGS", "GOMAGI_ACTIVE", "GOMAGI_HIT_LIMIT", "GOMAGI_MEMORY_LIMIT"}
+var runEnv = []string{"TMPDIR", "TMP", "TEMP", "PWD", "GOCOVERDIR", "GOFLAGS", "GOMAGI_ACTIVE", "GOMAGI_HIT_LIMIT", "GOMAGI_MEMORY_LIMIT", "GOMAGI_CHILDLOG"}
 
 // add records what log names, keeping the paths inside moduleDir: paths
 // outside it, such as the temporary directory, are left out, as go test
