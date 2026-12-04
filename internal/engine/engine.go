@@ -1529,14 +1529,18 @@ func (u *unit) isFlaky(name string) bool {
 // is set apart, and each kill would otherwise cost three runs. So is a
 // test that never reached site when it ran alone: it can fail because the
 // mutant changed what an earlier test left behind, which repeats, or by
-// chance, as gorilla/websocket's proxy tests do on a busy machine.
+// chance, as gorilla/websocket's proxy tests do on a busy machine. A test
+// that starts a process holding the package is not: that process reaches
+// what its profile does not show, as mvdan.cc/gofumpt's
+// TestWithLowOpenFileLimit does, and each of its kills cost three runs and
+// two more without the mutant.
 func (u *unit) onlyUnsure(res gotool.Result, site int) bool {
 	if !failedByTests(res) {
 		return false
 	}
 	return !slices.ContainsFunc(res.Failed, func(name string) bool {
 		i := slices.Index(u.tests, name)
-		if i >= 0 && site >= 0 && !slices.Contains(u.covering[site], i) {
+		if i >= 0 && site >= 0 && !slices.Contains(u.covering[site], i) && !slices.Contains(u.starters, i) {
 			return false
 		}
 		return !u.isFlaky(name) && (i < 0 || !slices.Contains(u.apart, i))

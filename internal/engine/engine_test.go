@@ -1563,22 +1563,24 @@ func TestOnlyUnsure(t *testing.T) {
 		name     string
 		covering []int
 		apart    []int
+		starters []int
 		failed   []string
 		site     int
 		want     bool
 	}{
-		{"a test that reaches the site is sure", []int{0, 1}, nil, []string{"TestA"}, 0, false},
-		{"the first test, which does not reach the site, is unsure", []int{1}, nil, []string{"TestA"}, 0, true},
-		{"the first test set apart is unsure", []int{0, 1}, []int{0}, []string{"TestA"}, 0, true},
-		{"a flaky test is unsure", []int{0, 1, 2}, nil, []string{"TestC"}, 0, true},
-		{"a sure test among unsure ones makes the failure sure", []int{0, 1, 2}, nil, []string{"TestB", "TestC"}, 0, false},
-		{"a test the package does not list is sure", nil, nil, []string{"TestX"}, 0, false},
-		{"without a site every test reaches it", nil, nil, []string{"TestA"}, -1, false},
+		{"a test that reaches the site is sure", []int{0, 1}, nil, nil, []string{"TestA"}, 0, false},
+		{"the first test, which does not reach the site, is unsure", []int{1}, nil, nil, []string{"TestA"}, 0, true},
+		{"the first test set apart is unsure", []int{0, 1}, []int{0}, nil, []string{"TestA"}, 0, true},
+		{"a flaky test is unsure", []int{0, 1, 2}, nil, nil, []string{"TestC"}, 0, true},
+		{"a sure test among unsure ones makes the failure sure", []int{0, 1, 2}, nil, nil, []string{"TestB", "TestC"}, 0, false},
+		{"a test the package does not list is sure", nil, nil, nil, []string{"TestX"}, 0, false},
+		{"without a site every test reaches it", nil, nil, nil, []string{"TestA"}, -1, false},
+		{"a test that starts a process holding the package is sure", []int{1}, nil, []int{0}, []string{"TestA"}, 0, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			u := &unit{tests: []string{"TestA", "TestB", "TestC"}, covering: [][]int{c.covering}, apart: c.apart, flaky: []string{"TestC"}}
+			u := &unit{tests: []string{"TestA", "TestB", "TestC"}, covering: [][]int{c.covering}, apart: c.apart, starters: c.starters, flaky: []string{"TestC"}}
 			if got := u.onlyUnsure(gotool.Result{ExitCode: 1, Failed: c.failed}, c.site); got != c.want {
 				t.Errorf("onlyUnsure(%v) = %t, want %t", c.failed, got, c.want)
 			}
