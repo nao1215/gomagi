@@ -150,17 +150,20 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 	cases := []struct {
 		fixture        string
 		builds, starts int
+		// fresh bounds the starts where every run starts a process, as on
+		// Windows.
+		fresh int
 	}{
 		// Measured 2026-12-04, after the test binaries began to serve the
-		// covering runs, which these runs force whatever the start costs on
-		// the machine, and three empty starts measure that start: calc 3 builds and 24
-		// to 28 runs (60 to 64 before), grouped 3 and 25 (22 before), whose
-		// few runs do not repay the three, ops 3 and 24 (62 before). The
-		// bounds leave a tenth for the noise of an endless-loop mutant and
-		// the scheduling.
-		{"calc", 3, 31},
-		{"grouped", 3, 28},
-		{"ops", 3, 27},
+		// covering runs, which these runs force whatever the start costs
+		// on the machine, and three empty starts measure that start: calc
+		// 3 builds and 24 to 28 runs, grouped 3 and 25, whose few runs do
+		// not repay the three, ops 3 and 24. With a process for every run
+		// they start 60 to 65, 22 and 62 to 63. The bounds leave a tenth
+		// for the noise of an endless-loop mutant and the scheduling.
+		{"calc", 3, 31, 72},
+		{"grouped", 3, 28, 28},
+		{"ops", 3, 27, 70},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
@@ -171,8 +174,12 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("%s: %d builds, %d test runs", c.fixture, pkgs[0].Builds, pkgs[0].Runs)
-			if pkgs[0].Builds > c.builds || pkgs[0].Runs > c.starts {
-				t.Errorf("%d builds and %d test runs, want at most %d and %d", pkgs[0].Builds, pkgs[0].Runs, c.builds, c.starts)
+			starts := c.starts
+			if runtime.GOOS == "windows" {
+				starts = c.fresh
+			}
+			if pkgs[0].Builds > c.builds || pkgs[0].Runs > starts {
+				t.Errorf("%d builds and %d test runs, want at most %d and %d", pkgs[0].Builds, pkgs[0].Runs, c.builds, starts)
 			}
 		})
 	}
