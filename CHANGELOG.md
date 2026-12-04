@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- A kill by a test that starts a process holding the package counts as soon as it repeats once, as a kill by a test that reaches the mutant does. It ran twice more and twice without the mutant, as a failure of a test that never reached the mutant does. mvdan.cc/gofumpt went from 24s to 22s with `--workers 4`.
 - A mutant the covering tests let live no longer runs the whole suite by default. The suite used to catch what the profiles miss, the code a process started by a test runs, such as the test binary run again or a command built with `go build`. Now every process that holds the rewritten package notes its parent as it starts; when the first run of the suite shows one, each test runs alone once more, and a survivor runs only the tests that start one in place of the whole suite. A package whose suite starts such a process that no test starts alone, or with a test that fails or skips alone, still runs the whole suite for a survivor. `--whole-suite` runs it for every survivor, as before, which also catches a kill by a test that reads state a covering test left behind. With `--workers 4`, disintegration/imaging went from 46s to 25s, samber/lo from 75s to 31s, and nao1215/sqly's shell package from 102s to 29s, with the same kills apart from one mutant that depends on map iteration order.
 
 ### Added
