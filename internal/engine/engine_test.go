@@ -2554,3 +2554,72 @@ func TestResidentsStopServingWhenItCostsMore(t *testing.T) {
 		t.Errorf("serving stopped with a balance of %v", paying.saved)
 	}
 }
+
+func TestPromote(t *testing.T) {
+	t.Parallel()
+	ms := time.Millisecond
+	duration := []time.Duration{2 * ms, 3 * ms, 4 * ms, 10 * ms, 40 * ms}
+	groups := [][]int{{0}, {1}, {2, 3}, {4}}
+	cases := []struct {
+		name   string
+		killer int
+		want   [][]int
+	}{
+		{"no killer keeps the batches", -1, groups},
+		{"a killer in the first batch stays", 0, groups},
+		{"a killer faster than the batches before it runs first", 2, [][]int{{2}, {0}, {1}, {3}, {4}}},
+		{"a killer slower than the batches before it stays", 4, groups},
+		{"a killer no batch holds changes nothing", 7, groups},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := promote(groups, c.killer, duration); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("promote = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestSpreadRunsTheFirstMutantOfEveryLineFirst(t *testing.T) {
+	t.Parallel()
+	u := &unit{sites: []mutant.Site{{File: "a.go", Line: 1}, {File: "a.go", Line: 2}, {File: "b.go", Line: 1}}}
+	in := []job{{site: 0, m: mutant.Mutant{ID: 1}}, {site: 0, m: mutant.Mutant{ID: 2}}, {site: 1, m: mutant.Mutant{ID: 3}}, {site: 1, m: mutant.Mutant{ID: 4}}, {site: 2, m: mutant.Mutant{ID: 5}}}
+	var got []int
+	for _, j := range spread(u, in) {
+		got = append(got, j.m.ID)
+	}
+	if want := []int{1, 3, 5, 2, 4}; !slices.Equal(got, want) {
+		t.Errorf("spread ran %v, want %v", got, want)
+	}
+}
+
+func TestKillerOfPrefersTheLineToTheFunction(t *testing.T) {
+	t.Parallel()
+	u := &unit{tests: []string{"TestA", "TestB", "TestC"}, sites: []mutant.Site{
+		{File: "a.go", Line: 3, Func: [2]int{10, 90}},
+		{File: "a.go", Line: 4, Func: [2]int{10, 90}},
+		{File: "a.go", Line: 5, Func: [2]int{10, 90}},
+	}}
+	if k := u.killerOf(0, []int{0, 1, 2}); k != -1 {
+		t.Fatalf("killerOf before any kill = %d", k)
+	}
+	u.noteKiller(0, []string{"TestB"})
+	u.noteKiller(1, []string{"TestC"})
+	cases := []struct {
+		site     int
+		covering []int
+		want     int
+	}{
+		{0, []int{0, 1, 2}, 1},
+		{1, []int{0, 1, 2}, 2},
+		{2, []int{0, 1, 2}, 2},
+		{0, []int{0, 2}, 2},
+		{2, []int{0}, -1},
+	}
+	for _, c := range cases {
+		if got := u.killerOf(c.site, c.covering); got != c.want {
+			t.Errorf("killerOf(%d, %v) = %d, want %d", c.site, c.covering, got, c.want)
+		}
+	}
+}

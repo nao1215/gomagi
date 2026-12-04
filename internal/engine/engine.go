@@ -529,6 +529,10 @@ type unit struct {
 	// whether they pass in one process without a mutant.
 	togetherMu sync.Mutex
 	together   map[string]bool
+	// killers holds, by the file and line of a site, the test that last
+	// killed one of its mutants.
+	killersMu sync.Mutex
+	killers   map[string]int
 	// serving reports that the shared binary can keep running and serve
 	// runs, which residents holds.
 	serving   bool
@@ -1813,7 +1817,32 @@ func jobs(u *unit) ([]job, []Mutant, []Mutant) {
 			}
 		}
 	}
-	return out, results, reused
+	return spread(u, out), results, reused
+}
+
+// spread orders jobs so the first mutant of every line runs before the
+// second of any: the mutants of a line mostly fall to the same test, which
+// then runs first for the later ones, and jobs side by side would all start
+// before the first of them found it. Spreading the mutants of a function
+// apart instead slowed go-playground/validator by a sixth.
+func spread(u *unit, jobs []job) []job {
+	nth := map[string]int{}
+	rank := make(map[int]int, len(jobs))
+	for k, j := range jobs {
+		key := lineKey(u.sites[j.site])
+		rank[k] = nth[key]
+		nth[key]++
+	}
+	order := make([]int, len(jobs))
+	for k := range order {
+		order[k] = k
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return rank[a] - rank[b] })
+	out := make([]job, len(jobs))
+	for k, o := range order {
+		out[k] = jobs[o]
+	}
+	return out
 }
 
 // first runs j as far as it goes on its own: a separately compiled mutant
@@ -2024,8 +2053,10 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 	groups := [][]int{covering}
 	if !r.opts.Matrix {
 		// A test binary runs the tests -test.run selects in source order,
-		// so the order by duration needs separate runs.
-		groups = batches(covering, u.duration)
+		// so the order by duration needs separate runs. A test that killed
+		// another mutant of the line runs first, alone: the mutants of a
+		// line mostly fall to the same test.
+		groups = promote(batches(covering, u.duration), u.killerOf(j.site, covering), u.duration)
 	}
 	ran := len(groups)
 	if !r.opts.Matrix && u.wholeSuite {
@@ -2040,6 +2071,9 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 			continue
 		}
 		decided, err := r.covering(ctx, u, &res, g, bin, env)
+		if decided && err == nil && res.Status == Killed {
+			u.noteKiller(j.site, res.KilledBy)
+		}
 		if err != nil || decided {
 			return res, false, false, err
 		}
@@ -2373,6 +2407,74 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 	}
 	return nil
 }
+
+// promote moves killer from its batch into a run of its own before the
+// first batch, when it takes less time than the batches before its own: a
+// kill there saves them, and a miss costs no more than they would.
+func promote(groups [][]int, killer int, duration []time.Duration) [][]int {
+	if killer < 0 {
+		return groups
+	}
+	var before time.Duration
+	for b, g := range groups {
+		if !slices.Contains(g, killer) {
+			for _, i := range g {
+				before += duration[i]
+			}
+			continue
+		}
+		if b == 0 || duration[killer] >= before {
+			return groups
+		}
+		rest := slices.DeleteFunc(slices.Clone(g), func(i int) bool { return i == killer })
+		out := append([][]int{{killer}}, groups[:b]...)
+		if len(rest) > 0 {
+			out = append(out, rest)
+		}
+		return append(out, groups[b+1:]...)
+	}
+	return groups
+}
+
+// killerOf returns the test of covering that last killed a mutant on the
+// line of site, or else in its function, or -1.
+func (u *unit) killerOf(site int, covering []int) int {
+	if site < 0 {
+		return -1
+	}
+	u.killersMu.Lock()
+	defer u.killersMu.Unlock()
+	for _, key := range []string{lineKey(u.sites[site]), funcKey(u.sites[site])} {
+		if k, ok := u.killers[key]; ok && slices.Contains(covering, k) {
+			return k
+		}
+	}
+	return -1
+}
+
+// noteKiller records the first test of killedBy as the killer of the line
+// and the function of site.
+func (u *unit) noteKiller(site int, killedBy []string) {
+	if site < 0 || len(killedBy) == 0 {
+		return
+	}
+	k := slices.Index(u.tests, killedBy[0])
+	if k < 0 {
+		return
+	}
+	u.killersMu.Lock()
+	defer u.killersMu.Unlock()
+	if u.killers == nil {
+		u.killers = map[string]int{}
+	}
+	u.killers[lineKey(u.sites[site])] = k
+	u.killers[funcKey(u.sites[site])] = k
+}
+
+// lineKey names the line of s, and funcKey the function that holds it.
+func lineKey(s mutant.Site) string { return s.File + ":" + strconv.Itoa(s.Line) }
+
+func funcKey(s mutant.Site) string { return s.File + "@" + strconv.Itoa(s.Func[0]) }
 
 // suiteFrom returns the index of the last of groups whose run, with the
 // runs after it, takes at least half as long as the whole suite; the suite
