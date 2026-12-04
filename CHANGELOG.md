@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
 ### Changed
 
 - A batch of covering tests that passes in a kept-running test binary runs again in a process of its own only when no later batch kills the mutant. It ran again at once, so a mutant that a later batch killed paid for every earlier batch twice. A package now keeps its test binary running once starting it costs 30% of a test's median run, down from 60%. With `--workers 4`, disintegration/imaging went from 21s to 19s, BurntSushi/toml from 5.0s to 4.6s and go-jose's command from 7.0s to 6.5s.
