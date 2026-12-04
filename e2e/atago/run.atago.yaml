@@ -31,6 +31,24 @@ scenarios:
               Mutant coverage: 92.59%
           stderr:
             contains: "example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests"
+            # No test of calc starts a process, so no survivor runs the
+            # whole suite and the recorder never runs.
+            not_contains: survivors never changed a value
+
+  - name: --whole-suite runs the suite for a survivor unless the recorder saw no change
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --whole-suite .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 22, Lived: 2, Not covered: 2"
+          stderr:
             # The two survivors compare values that are never equal in the
             # suite, so their boundary mutants change nothing there.
             matches: '(?m)^2 survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them$'
@@ -308,6 +326,18 @@ scenarios:
           stderr:
             equals: |
               gomagi: --shard must be K/N with K from 1 to N, not "3/2"
+
+  - name: --covering-only and --whole-suite together are a usage error
+    steps:
+      - run:
+          command: ${env:GOMAGI} run --covering-only --whole-suite .
+      - assert:
+          exit_code: 2
+          stdout:
+            empty: true
+          stderr:
+            equals: |
+              gomagi: --covering-only and --whole-suite cannot be used together; see gomagi --help
 
   - name: a flag written with one dash is a usage error
     steps:
