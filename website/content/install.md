@@ -17,6 +17,18 @@ go install github.com/nao1215/gomagi/cmd/gomagi@latest
 brew install --cask nao1215/tap/gomagi
 ```
 
+## With Scoop
+
+On Windows:
+
+```sh
+scoop bucket add nao1215 https://github.com/nao1215/scoop-bucket
+```
+
+```sh
+scoop install gomagi
+```
+
 ## From a release
 
 Each [release](https://github.com/nao1215/gomagi/releases) has archives for Linux, macOS and Windows on amd64 and arm64, and deb, rpm and apk packages. Every archive carries the license texts of the modules linked into the binary under `THIRD_PARTY_LICENSES`.
