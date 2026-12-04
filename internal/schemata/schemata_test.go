@@ -460,3 +460,34 @@ func TestIdentByte(t *testing.T) {
 		}
 	}
 }
+
+func TestServeMainRewritesOnlyATestMainThatRunsM(t *testing.T) {
+	t.Parallel()
+	const head = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n"
+	cases := []struct {
+		name string
+		src  string
+		want string // the rewritten TestMain body, or "" when it cannot serve
+	}{
+		{"os.Exit(m.Run())", head + "func TestMain(m *testing.M) {\n\tos.Exit(m.Run())\n}\n", "os.Exit(_gomagiServeRun(m))"},
+		{"setup and teardown", head + "func TestMain(t *testing.M) {\n\tsetup()\n\tcode := t.Run()\n\tteardown()\n\tos.Exit(code)\n}\n", "code := _gomagiServeRun(t)"},
+		{"m handed on", head + "func TestMain(m *testing.M) {\n\tsetClock()\n\tgoleak.VerifyTestMain(m, goleak.IgnoreCurrent())\n}\n", "goleak.VerifyTestMain(_gomagiServing(m), goleak.IgnoreCurrent())"},
+		{"m kept in a variable", head + "func TestMain(m *testing.M) {\n\tx := m\n\tos.Exit(x.Run())\n}\n", ""},
+		{"m.Run kept as a value", head + "func TestMain(m *testing.M) {\n\trun := m.Run\n\tos.Exit(run())\n}\n", ""},
+		{"no m.Run", head + "func TestMain(m *testing.M) {\n\tos.Exit(0)\n}\n", ""},
+		{"no TestMain", head + "func TestA(t *testing.T) {}\n", ""},
+		{"the external test package", "package p_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tos.Exit(m.Run())\n}\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok, err := ServeMain([]byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != (c.want != "") || ok && !strings.Contains(string(got), c.want) {
+				t.Errorf("ServeMain = %v:\n%s\nwant %q", ok, got, c.want)
+			}
+		})
+	}
+}

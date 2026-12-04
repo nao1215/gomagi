@@ -2,8 +2,11 @@ package schemata
 
 import (
 	"fmt"
+	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
+	"strings"
 )
 
 // EnvServe is the variable that, when it holds a token, keeps a test
@@ -17,14 +20,104 @@ const EnvServe = "GOMAGI_SERVE"
 
 // ServeFile returns a test file of the package of src, a source file of the
 // rewritten package, whose TestMain runs the tests as usual unless EnvServe
-// is set, and then serves requests. It needs the runtime WithRuntime adds,
-// and a package whose tests declare a TestMain of their own cannot take it.
-func ServeFile(src []byte) ([]byte, error) {
+// is set, and then serves requests. It needs the runtime WithRuntime adds.
+// With ownMain the file leaves TestMain out, for a package whose tests
+// declare one that ServeMain rewrote.
+func ServeFile(src []byte, ownMain bool) ([]byte, error) {
 	file, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly)
 	if err != nil {
 		return nil, fmt.Errorf("find the package clause: %w", err)
 	}
-	return fmt.Appendf(nil, serveCore, file.Name.Name, EnvServe, EnvActive, EnvHitLimit), nil
+	out := fmt.Appendf(nil, serveCore, file.Name.Name, EnvServe, EnvActive, EnvHitLimit)
+	if ownMain {
+		out = fmt.Appendf(out, serveValue, EnvServe)
+	} else {
+		out = append(out, serveMain...)
+	}
+	return out, nil
+}
+
+// ServeMain returns test, a test file of the package itself, with its
+// TestMain rewritten to serve: each m.Run() becomes the serving loop of
+// ServeFile, which runs m.Run() once as usual unless EnvServe is set, and
+// m handed to a function, as goleak.VerifyTestMain(m) takes it, becomes a
+// value whose Run method serves and then ends the process. The setup and
+// teardown around m.Run() run once, as without serving. It reports false
+// when test declares no TestMain, belongs to the external test package, or
+// uses m otherwise. A function that wants *testing.M itself rejects the
+// value, and the build fails in this file.
+func ServeMain(test []byte) ([]byte, bool, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", test, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, false, err
+	}
+	fn := testMainOf(file)
+	if fn == nil || strings.HasSuffix(file.Name.Name, "_test") || len(fn.Type.Params.List) != 1 || len(fn.Type.Params.List[0].Names) != 1 {
+		return nil, false, nil
+	}
+	m := fn.Type.Params.List[0].Names[0].Name
+	uses, ok := servingUses(fn.Body, m)
+	if !ok || len(uses) == 0 {
+		return nil, false, nil
+	}
+	out := slices.Clone(test)
+	for _, use := range slices.Backward(uses) {
+		start, end := fset.Position(use.Pos()).Offset, fset.Position(use.End()).Offset
+		with := "_gomagiServing(" + m + ")"
+		if _, run := use.(*ast.CallExpr); run {
+			with = "_gomagiServeRun(" + m + ")"
+		}
+		out = slices.Replace(out, start, end, []byte(with)...)
+	}
+	return out, true, nil
+}
+
+// testMainOf returns the TestMain file declares, or nil.
+func testMainOf(file *ast.File) *ast.FuncDecl {
+	for _, d := range file.Decls {
+		if f, ok := d.(*ast.FuncDecl); ok && f.Recv == nil && f.Name.Name == "TestMain" && f.Body != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+// servingUses returns, in order, the calls m.Run() in body and m where a
+// call takes it as an argument, and whether body names m nowhere else.
+func servingUses(body *ast.BlockStmt, m string) ([]ast.Node, bool) {
+	var uses []ast.Node
+	ok := true
+	ast.Inspect(body, func(n ast.Node) bool {
+		call, isCall := n.(*ast.CallExpr)
+		if isCall && isRunOf(call, m) {
+			uses = append(uses, call)
+			return false
+		}
+		if isCall {
+			for _, arg := range call.Args {
+				if id, isIdent := arg.(*ast.Ident); isIdent && id.Name == m {
+					uses = append(uses, id)
+				}
+			}
+		}
+		if id, isIdent := n.(*ast.Ident); isIdent && id.Name == m && !slices.Contains(uses, ast.Node(id)) {
+			ok = false
+		}
+		return ok
+	})
+	slices.SortFunc(uses, func(a, b ast.Node) int { return int(a.Pos() - b.Pos()) })
+	return uses, ok
+}
+
+// isRunOf reports whether call is m.Run().
+func isRunOf(call *ast.CallExpr, m string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || len(call.Args) != 0 || sel.Sel.Name != "Run" {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	return ok && x.Name == m
 }
 
 // serveCore is the serving test file. Each run selects its one test with
@@ -43,11 +136,13 @@ import (
 	_gomagiTesting "testing"
 )
 
-func TestMain(m *_gomagiTesting.M) {
+func _gomagiServeRun(m *_gomagiTesting.M) int {
 	token := _gomagiServeOS.Getenv(%[2]q)
 	if token == "" {
-		_gomagiServeOS.Exit(m.Run())
+		return m.Run()
 	}
+	// A test that starts its own binary again runs its tests as usual.
+	_ = _gomagiServeOS.Unsetenv(%[2]q)
 	_gomagiFlag.Parse()
 	// The requests come on descriptor 3, and the end of each run goes to
 	// the standard output as it was before any test ran: a test may read
@@ -57,7 +152,7 @@ func TestMain(m *_gomagiTesting.M) {
 	for {
 		line, err := in.ReadBytes('\n')
 		if err != nil {
-			_gomagiServeOS.Exit(0)
+			return 0
 		}
 		var req struct {
 			Test  string
@@ -82,5 +177,31 @@ func TestMain(m *_gomagiTesting.M) {
 		code := m.Run()
 		_gomagiFmt.Fprintf(out, "\n%%s %%d %%d\n", token, code, _gomagiHits.Load())
 	}
+}
+`
+
+// serveValue declares _gomagiServing, whose value serves the runs when a
+// function that took it in place of m calls its Run method. Once the
+// requests end it ends the process, leaving out what the function does
+// after m.Run(), such as looking for leaked goroutines.
+const serveValue = `
+type _gomagiServingM struct{ m *_gomagiTesting.M }
+
+func (s _gomagiServingM) Run() int {
+	serving := _gomagiServeOS.Getenv(%[1]q) != ""
+	code := _gomagiServeRun(s.m)
+	if serving {
+		_gomagiServeOS.Exit(code)
+	}
+	return code
+}
+
+func _gomagiServing(m *_gomagiTesting.M) _gomagiServingM { return _gomagiServingM{m} }
+`
+
+// serveMain is the TestMain of a package without one of its own.
+const serveMain = `
+func TestMain(m *_gomagiTesting.M) {
+	_gomagiServeOS.Exit(_gomagiServeRun(m))
 }
 `

@@ -2502,15 +2502,19 @@ func TestMedianRun(t *testing.T) {
 
 func TestCanServe(t *testing.T) {
 	t.Parallel()
+	const runs = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tos.Exit(m.Run())\n}\n"
 	cases := []struct {
 		name  string
 		files map[string]string
 		want  bool
+		main  string
 	}{
-		{"tests without a TestMain", map[string]string{"p_test.go": "package p\n\nfunc TestA(t *testing.T) {}\n"}, true},
-		{"a TestMain of the package's own", map[string]string{"p_test.go": "package p\n", "main_test.go": "package p\n\nfunc TestMain(m *testing.M) {}\n"}, false},
-		{"a TestMain in the external test package", map[string]string{"x_test.go": "package p_test\n\nfunc TestMain(m *testing.M) {}\n"}, false},
-		{"no test file", map[string]string{"p.go": "package p\n"}, false},
+		{"tests without a TestMain", map[string]string{"p_test.go": "package p\n\nfunc TestA(t *testing.T) {}\n"}, true, ""},
+		{"a TestMain that runs m.Run()", map[string]string{"p_test.go": "package p\n", "main_test.go": runs}, true, "main_test.go"},
+		{"a TestMain that hands m on", map[string]string{"p_test.go": "package p\n", "main_test.go": "package p\n\nfunc TestMain(m *testing.M) {\n\tgoleak.VerifyTestMain(m)\n}\n"}, true, "main_test.go"},
+		{"a TestMain that keeps m", map[string]string{"p_test.go": "package p\n", "main_test.go": "package p\n\nvar saved *testing.M\n\nfunc TestMain(m *testing.M) {\n\tsaved = m\n}\n"}, false, ""},
+		{"a TestMain in the external test package", map[string]string{"x_test.go": "package p_test\n\nfunc TestMain(m *testing.M) {\n\tos.Exit(m.Run())\n}\n"}, false, ""},
+		{"no test file", map[string]string{"p.go": "package p\n"}, false, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -2524,8 +2528,9 @@ func TestCanServe(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if got := canServe(dir); got != c.want {
-				t.Errorf("canServe = %v, want %v", got, c.want)
+			main, got := canServe(dir)
+			if got != c.want || (main == "") != (c.main == "") || main != "" && filepath.Base(main) != c.main {
+				t.Errorf("canServe = %q, %v, want %q, %v", main, got, c.main, c.want)
 			}
 		})
 	}
