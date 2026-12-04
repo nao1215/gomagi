@@ -540,6 +540,8 @@ type unit struct {
 	// serveBroken records that the package does not compile with the
 	// serving test file.
 	serveBroken bool
+	// serveMain names the test file whose TestMain was rewritten to serve.
+	serveMain string
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, index, rank int) (Package, error) {
@@ -2121,7 +2123,7 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		// --matrix runs every covering test, to see which kill.
 		Args:     gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
-		Resident: residentTests(r.opts.Matrix, selected),
+		Resident: residentTests(r.opts.Matrix, u, g),
 	}, r.parts(u, g), job{site: -1, m: mutant.Mutant{ID: res.ID}})
 	release()
 	if err != nil {

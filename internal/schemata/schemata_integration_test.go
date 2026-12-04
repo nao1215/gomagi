@@ -839,6 +839,30 @@ func main() {
 // that mutant alone, and a failing run does not stop the next.
 func TestServedRunsSwitchTheMutantPerRequest(t *testing.T) {
 	t.Parallel()
+	t.Run("with the serving TestMain", func(t *testing.T) {
+		t.Parallel()
+		checkServed(t, "", false)
+	})
+	// The package's own TestMain serves once ServeMain rewrote it, and
+	// what it does after m.Run() runs once the requests end.
+	t.Run("with a TestMain of the package's own", func(t *testing.T) {
+		t.Parallel()
+		checkServed(t, "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tcode := m.Run()\n\tfmt.Println(\"teardown\")\n\tos.Exit(code)\n}\n", true)
+	})
+	// A function that takes m, as goleak.VerifyTestMain does, serves
+	// through the value it gets instead, and the process ends with the
+	// requests, before what the function does after m.Run().
+	t.Run("with a TestMain that hands m on", func(t *testing.T) {
+		t.Parallel()
+		checkServed(t, "package p\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"testing\"\n)\n\ntype runner interface{ Run() int }\n\nfunc verify(m runner) {\n\tcode := m.Run()\n\tfmt.Println(\"teardown\")\n\tos.Exit(code)\n}\n\nfunc TestMain(m *testing.M) {\n\tverify(m)\n}\n", false)
+	})
+}
+
+// checkServed builds a test binary with the serving test file, and main as
+// the package's TestMain unless it is empty, and checks the runs it serves
+// and whether the TestMain went on after m.Run() once they ended.
+func checkServed(t *testing.T, main string, teardown bool) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("compiles a test binary")
 	}
@@ -865,12 +889,20 @@ func TestServedRunsSwitchTheMutantPerRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	serve, err := ServeFile([]byte(src))
+	serve, err := ServeFile([]byte(src), main != "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	files := map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.26\n"), "p.go": rewritten, "p_test.go": []byte(test), "serve_test.go": serve}
+	if main != "" {
+		served, ok, err := ServeMain([]byte(main))
+		if err != nil || !ok {
+			t.Fatalf("ServeMain = %v, %v", ok, err)
+		}
+		files["main_test.go"] = served
+	}
 	dir := t.TempDir()
-	for name, b := range map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.26\n"), "p.go": rewritten, "p_test.go": []byte(test), "serve_test.go": serve} {
+	for name, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -928,6 +960,13 @@ func TestServedRunsSwitchTheMutantPerRequest(t *testing.T) {
 	}
 	if err := reqW.Close(); err != nil {
 		t.Fatal(err)
+	}
+	var rest []string
+	for lines.Scan() {
+		rest = append(rest, lines.Text())
+	}
+	if slices.Contains(rest, "teardown") != teardown {
+		t.Errorf("after the requests the binary printed %q, want the teardown: %v", rest, teardown)
 	}
 	if err := cmd.Wait(); err != nil {
 		t.Errorf("the binary did not end when the requests ended: %v", err)

@@ -47,11 +47,12 @@ Every run has exactly one mutant active: two active mutants can hide each other.
 
 ## Test binaries kept running
 
-A test that takes a few milliseconds spends most of its run starting the process and initializing the package. When three empty starts of the shared binary cost at least 30% of a test's median run, and no test file of the package declares `TestMain`, the binary gets one more test file whose `TestMain` keeps it running and runs one top-level test per request, so the covering tests of a mutant run without a start. Windows starts a process for every run.
+A test that takes a few milliseconds spends most of its run starting the process and initializing the package. When three empty starts of the shared binary cost at least 30% of a test's median run, the binary gets one more test file whose `TestMain` keeps it running and runs one top-level test per request, so the covering tests of a mutant run without a start. A package with a `TestMain` of its own keeps it: each `m.Run()` in it serves the requests, and the setup and teardown around it run once. A function that takes `m`, as `goleak.VerifyTestMain(m)` does, gets a value whose `Run` serves and then ends the process, so the leak check runs only in fresh processes. A `TestMain` that uses `m` otherwise, or one in the external test package, keeps a process for every run, and so does Windows.
 
 - A run is decided there only when a test fails. The failing test then runs once more in the same process without the mutant; when it fails again, an earlier run left the process broken, and the run starts a fresh process.
 - A batch whose tests all pass there runs again in a fresh process once every batch has passed, so a test that passed on state an earlier run left behind, such as a `sync.Once` that ran without the mutant, never lets a mutant live. A mutant a later batch kills skips that run.
 - A process that ends decides the run only by the mutant's endless loop or the time running out. A panic or an exit may come from a goroutine an earlier run left behind.
+- The tests of a run go one at a time in source order, the order `-test.run` runs them in a process of its own.
 - A run that takes longer than twice a test's median run starts a process of its own, and a package stops keeping binaries running once a hundred runs show that it costs more time than it saves.
 
 With `--workers 4`, disintegration/imaging went from 31s to 25s and mvdan.cc/gofumpt from 23s to 20s.

@@ -108,33 +108,45 @@ const serveName = "zz_gomagi_serve_test.go"
 // testMain finds a TestMain declared in a test file.
 var testMain = regexp.MustCompile(`(?m)^func TestMain\(`)
 
-// canServe reports whether the package in dir can take the serving
-// TestMain: it has test files and none declares a TestMain of its own.
-func canServe(dir string) bool {
+// canServe reports whether the package in dir can take the serving test
+// file: it has test files, and a TestMain one of them declares, main, hands
+// its *testing.M only to m.Run(), which schemata.ServeMain rewrites.
+func canServe(dir string) (main string, ok bool) {
 	if runtime.GOOS == "windows" {
 		// The requests go on a descriptor of their own, which a process
 		// started on Windows cannot inherit.
-		return false
+		return "", false
 	}
 	tests, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil || len(tests) == 0 {
-		return false
+		return "", false
 	}
 	for _, path := range tests {
 		b, err := os.ReadFile(path) // #nosec G304 -- a test file of the package under test.
-		if err != nil || testMain.Match(b) {
-			return false
+		if err != nil {
+			return "", false
 		}
+		if !testMain.Match(b) {
+			continue
+		}
+		if _, ok, err := schemata.ServeMain(b); main != "" || err != nil || !ok {
+			return "", false
+		}
+		main = path
 	}
-	return true
+	return main, true
 }
 
-// addServe adds to overlay the serving test file of u's package when the
-// package can take it and has rewritten sources, which hold the runtime the
-// file uses.
+// addServe adds to overlay the serving test file of u's package, and its
+// TestMain rewritten to serve when it has one, when the package can take
+// them and has rewritten sources, which hold the runtime the file uses.
 func (r *runner) addServe(u *unit, overlay gotool.Overlay) error {
-	u.serving = false
-	if r.opts.noServe || u.serveBroken || len(overlay) == 0 || !canServe(u.pkg.Dir) {
+	u.serving, u.serveMain = false, ""
+	if r.opts.noServe || u.serveBroken || len(overlay) == 0 {
+		return nil
+	}
+	main, ok := canServe(u.pkg.Dir)
+	if !ok {
 		return nil
 	}
 	dir := filepath.Join(u.work, "src")
@@ -143,13 +155,29 @@ func (r *runner) addServe(u *unit, overlay gotool.Overlay) error {
 		src = s
 		break
 	}
-	file, err := schemata.ServeFile(src)
+	file, err := schemata.ServeFile(src, main != "")
 	if err != nil {
 		return err
 	}
 	path := filepath.Join(dir, serveName)
 	if err := os.WriteFile(path, file, 0o600); err != nil {
 		return err
+	}
+	if main != "" {
+		b, err := os.ReadFile(main) // #nosec G304 -- a test file of the package under test.
+		if err != nil {
+			return err
+		}
+		rewritten, ok, err := schemata.ServeMain(b)
+		if err != nil || !ok {
+			return err
+		}
+		to := filepath.Join(dir, "serving_"+filepath.Base(main))
+		if err := os.WriteFile(to, rewritten, 0o600); err != nil { // #nosec G703 -- to is in gomagi's work directory.
+			return err
+		}
+		overlay[main] = to
+		u.serveMain = filepath.Base(main)
 	}
 	overlay[filepath.Join(u.pkg.Dir, serveName)] = path
 	u.serving = true
@@ -163,7 +191,7 @@ func dropServe(u *unit, errs []gotool.CompileError) bool {
 		return false
 	}
 	for _, e := range errs {
-		if filepath.Base(e.File) == serveName {
+		if base := filepath.Base(e.File); base == serveName || base == u.serveMain {
 			u.serving, u.serveBroken = false, true
 			return true
 		}
@@ -364,13 +392,17 @@ func (rs *residents) close() error {
 	return errors.Join(rs.errs...)
 }
 
-// residentTests returns the tests of a fail-fast covering run that may run
-// in a serving process; none under --matrix, which runs every test.
-func residentTests(matrix bool, tests []string) []string {
+// residentTests returns the tests g of a fail-fast covering run, in the
+// order a process of its own runs them, that may run in a serving process;
+// none under --matrix, which runs every test. -test.run runs the tests in
+// source order, whatever order the batch holds them in: run fastest first,
+// a test that hangs with the mutant could come before one that fails.
+func residentTests(matrix bool, u *unit, g []int) []string {
 	if matrix {
 		return nil
 	}
-	return tests
+	names, _ := u.names(slices.Sorted(slices.Values(g)))
+	return names
 }
 
 // decideServe keeps the serving processes of u only when starting the test

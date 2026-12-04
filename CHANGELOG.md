@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- A package with a `TestMain` of its own keeps its test binary running too when the `TestMain` calls `m.Run()` or hands `m` to a function that takes an interface with `Run() int`, as `goleak.VerifyTestMain(m)` does: each `m.Run()` serves the runs, and the setup and teardown around it run once, as in a process of its own; the function gets a value whose `Run` serves and then ends the process, so a leak check runs only in fresh processes. Such a package started a process for every run. With `--workers 4`, nao1215/sqly's shell package went from 27s to 23s.
+
+### Fixed
+
+- A test binary kept running runs the covering tests of a mutant in source order, as `-test.run` does in a process of its own. It ran them fastest first, so a test that hangs with the mutant could run there before one that fails, and the mutant time out where a process of its own reports it killed.
+
 ## [0.4.0] - 2026-12-05
 
 ### Changed
