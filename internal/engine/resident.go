@@ -427,7 +427,7 @@ func medianRun(duration []time.Duration, excluded []bool) time.Duration {
 }
 
 // serveShare is the share of a test's median run the start must cost for
-// a serving process to pay off. disintegration/imaging spends 15ms of 18ms
-// starting and runs faster served; go-jose's command spends 3ms of 8ms and
-// ran slower, its kills each paying for one more run of the failing test.
-const serveShare = 0.6
+// a serving process to pay off. go-jose's command spends 3ms of 8ms
+// starting; it ran slower served while each served pass ran again at once,
+// and faster since a pass runs again only for a mutant that lives.
+const serveShare = 0.3
