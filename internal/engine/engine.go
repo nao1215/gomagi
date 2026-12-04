@@ -510,6 +510,10 @@ type unit struct {
 	// or with the same one, under flakyMu: mutants add to it as they run.
 	flakyMu sync.Mutex
 	flaky   []string
+	// broken lists the top-level tests that failed without a mutant after
+	// every pause, as a test of elapsed time does on a busy machine. They
+	// no longer run, and the other tests decide the mutants.
+	broken []string
 	// apart lists the colliding tests when the other tests of the package
 	// do not collide and each colliding test passes alone. Mutants run
 	// without them side by side, and settle runs them afterwards.
@@ -1384,7 +1388,13 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts i
 			return res, err
 		}
 		if attempt == len(r.pauses) {
-			return res, fmt.Errorf("%s failed with a mutant and fails without one too, after waiting %s", listOrNone(res.Failed), sumDurations(r.pauses))
+			if !u.markBroken(res.Failed) {
+				return res, fmt.Errorf("%s failed with a mutant and fails without one too, after waiting %s", listOrNone(res.Failed), sumDurations(r.pauses))
+			}
+			r.note(u, "%s: %s failed without a mutant after waiting %s; it no longer runs, and the other tests decide the mutants",
+				u.pkg.ImportPath, listOrNone(res.Failed), sumDurations(r.pauses))
+			attempt = -1
+			continue
 		}
 		r.waited.Add(1)
 		select {
@@ -1468,6 +1478,40 @@ func (u *unit) markFlaky(names []string) {
 			u.flaky = append(u.flaky, name)
 		}
 	}
+}
+
+// markBroken adds the top-level tests of names to the broken tests of u and
+// reports whether any was not broken yet.
+func (u *unit) markBroken(names []string) bool {
+	u.flakyMu.Lock()
+	defer u.flakyMu.Unlock()
+	added := false
+	for _, name := range names {
+		top, _, _ := strings.Cut(name, "/")
+		if !slices.Contains(u.broken, top) {
+			u.broken = append(u.broken, top)
+			added = true
+		}
+	}
+	return added
+}
+
+// skipBroken returns args with the broken tests of u skipped as well.
+func (u *unit) skipBroken(args []string) []string {
+	u.flakyMu.Lock()
+	broken := slices.Clone(u.broken)
+	u.flakyMu.Unlock()
+	if len(broken) == 0 {
+		return args
+	}
+	skip := gotool.Selection{Skip: broken}.Args()
+	pattern := skip[len(skip)-1]
+	out := slices.Clone(args)
+	if i := slices.Index(out, "-test.skip"); i >= 0 && i+1 < len(out) {
+		out[i+1] += "|" + pattern
+		return out
+	}
+	return append(out, "-test.skip", pattern)
 }
 
 // isFlaky reports whether the test name is flaky.
@@ -2487,6 +2531,7 @@ func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 // time before it counts as timed out. A mutant that loops stops itself by
 // its run count instead; one that blocks waits out both runs.
 func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
+	run.Args = u.skipBroken(run.Args)
 	res, err := u.execute(ctx, run, parts, mutant)
 	if err == nil && res.ExitCode == schemata.ExitEndless {
 		// The second run's outcome stands only when the run ends on its own;
