@@ -1,0 +1,406 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nao1215/gomagi/internal/gotool"
+	"github.com/nao1215/gomagi/internal/schemata"
+)
+
+// residents keeps the test binaries of a package that serve runs, so a run
+// of a few milliseconds does not pay for starting a process and
+// initializing the package. Only a run that a test fails is decided there:
+// the failing test then runs once more in the same process without a
+// mutant, and passes, or the process is closed and the run starts a fresh
+// one. A run whose tests all pass starts a fresh process too, so a test
+// that passed because an earlier run left state behind, such as a
+// sync.Once that ran without the mutant, never lets a mutant live.
+type residents struct {
+	mu   sync.Mutex
+	idle []*resident
+	// start is the run that starts a serving binary; empty when the
+	// package cannot serve or serving stopped paying off.
+	start gotool.Run
+	// empty is what starting the binary without running a test costs, and
+	// longest the longest run worth serving.
+	empty   time.Duration
+	longest time.Duration
+	// tried counts the runs served so far, and saved the time they saved
+	// against a process of their own each, less the time spent serving the
+	// runs that a process of their own then decided.
+	tried int
+	saved time.Duration
+	// errs holds what starting or ending a serving process returned.
+	errs []error
+}
+
+// account adds a served run that took spent, which a process of its own
+// would have run in alone, to the balance of serving, and stops serving
+// once enough runs show that it costs more than it saves.
+func (rs *residents) account(alone, spent time.Duration, decided bool) {
+	rs.mu.Lock()
+	rs.tried++
+	if decided {
+		rs.saved += alone - spent
+	} else {
+		rs.saved -= spent
+	}
+	stop := rs.tried >= serveTrial && rs.saved < 0
+	rs.mu.Unlock()
+	if stop {
+		rs.stop(nil)
+	}
+}
+
+// stop ends serving, after err if it is not nil, and closes the idle
+// serving processes.
+func (rs *residents) stop(err error) {
+	rs.mu.Lock()
+	if err != nil {
+		rs.errs = append(rs.errs, err)
+	}
+	rs.start = gotool.Run{}
+	idle := rs.idle
+	rs.idle = nil
+	rs.mu.Unlock()
+	for _, p := range idle {
+		rs.end(p)
+	}
+}
+
+// end closes p and keeps what closing it returned.
+func (rs *residents) end(p *resident) {
+	if err := p.w.Close(); err != nil {
+		rs.mu.Lock()
+		defer rs.mu.Unlock()
+		rs.errs = append(rs.errs, err)
+	}
+}
+
+// serveTrial is how many runs are served before their balance can stop
+// serving.
+const serveTrial = 100
+
+// resident is one serving test binary and the variables the last run set.
+type resident struct {
+	w   *gotool.Worker
+	set map[string]bool
+}
+
+// residentRuns is how many runs one process serves before it is closed:
+// a mutant can leave goroutines and memory behind that a test passes over.
+const residentRuns = 300
+
+// serveName is the test file that makes the shared binary able to serve.
+const serveName = "zz_gomagi_serve_test.go"
+
+// testMain finds a TestMain declared in a test file.
+var testMain = regexp.MustCompile(`(?m)^func TestMain\(`)
+
+// canServe reports whether the package in dir can take the serving
+// TestMain: it has test files and none declares a TestMain of its own.
+func canServe(dir string) bool {
+	if runtime.GOOS == "windows" {
+		// The requests go on a descriptor of their own, which a process
+		// started on Windows cannot inherit.
+		return false
+	}
+	tests, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil || len(tests) == 0 {
+		return false
+	}
+	for _, path := range tests {
+		b, err := os.ReadFile(path) // #nosec G304 -- a test file of the package under test.
+		if err != nil || testMain.Match(b) {
+			return false
+		}
+	}
+	return true
+}
+
+// addServe adds to overlay the serving test file of u's package when the
+// package can take it and has rewritten sources, which hold the runtime the
+// file uses.
+func (r *runner) addServe(u *unit, overlay gotool.Overlay) error {
+	u.serving = false
+	if r.opts.noServe || u.serveBroken || len(overlay) == 0 || !canServe(u.pkg.Dir) {
+		return nil
+	}
+	dir := filepath.Join(u.work, "src")
+	var src []byte
+	for _, s := range u.pkg.Sources {
+		src = s
+		break
+	}
+	file, err := schemata.ServeFile(src)
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dir, serveName)
+	if err := os.WriteFile(path, file, 0o600); err != nil {
+		return err
+	}
+	overlay[filepath.Join(u.pkg.Dir, serveName)] = path
+	u.serving = true
+	return nil
+}
+
+// dropServe reports whether the build failed in the serving test file, and
+// then keeps the next builds of u from adding it.
+func dropServe(u *unit, errs []gotool.CompileError) bool {
+	if !u.serving {
+		return false
+	}
+	for _, e := range errs {
+		if filepath.Base(e.File) == serveName {
+			u.serving, u.serveBroken = false, true
+			return true
+		}
+	}
+	return false
+}
+
+// startServing sets the run that starts a serving binary of u's package
+// once the binary is built.
+func (r *runner) startServing(u *unit) {
+	if u.serving {
+		u.residents.start = gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Memory: r.opts.MemoryLimit, TempRoot: r.tmp}
+	}
+}
+
+// residentRun runs the tests of run, one at a time in their order and
+// stopping at the first failure, in a serving process. It reports whether
+// the run was decided there; when it was not, the run starts a process of
+// its own.
+//
+// A run that takes longer than twice a test's median run is not served:
+// when the mutant lives, its tests run again in a process of their own, and
+// the time they took served is lost.
+func (u *unit) residentRun(ctx context.Context, run gotool.Run) (gotool.Result, bool, error) {
+	alone := u.alone(run.Resident)
+	if alone > u.residents.longest {
+		return gotool.Result{}, false, nil
+	}
+	start := time.Now()
+	res, decided, err := u.serve(ctx, run)
+	if err == nil {
+		u.residents.account(alone, time.Since(start), decided)
+	}
+	return res, decided, err
+}
+
+// alone estimates how long run's tests take in a process of their own: one
+// start, and each test's run alone less its start.
+func (u *unit) alone(tests []string) time.Duration {
+	empty := u.residents.empty
+	took := empty
+	for _, name := range tests {
+		if i := slices.Index(u.tests, name); i >= 0 {
+			took += max(u.duration[i]-empty, 0)
+		}
+	}
+	return took
+}
+
+// serve is residentRun without the accounting.
+func (u *unit) serve(ctx context.Context, run gotool.Run) (gotool.Result, bool, error) {
+	p := u.residents.take(ctx)
+	if p == nil {
+		return gotool.Result{}, false, nil
+	}
+	keep := false
+	defer func() { u.residents.put(p, keep) }()
+	deadline := time.Now().Add(run.Timeout)
+	var spent time.Duration
+	var out []byte
+	for _, test := range run.Resident {
+		res, alive, err := p.run(ctx, test, run.Env, time.Until(deadline))
+		spent += res.Elapsed
+		out = append(out, res.Output...)
+		res.Elapsed, res.Output = spent, out
+		if err != nil {
+			return res, false, err
+		}
+		if !alive {
+			// The process ended. Only an end the active mutant caused
+			// decides the run: its endless loop, or the time running out. A
+			// panic or an exit may come from a goroutine an earlier run left
+			// behind, which a process of the run's own would not hold.
+			return res, res.TimedOut || res.ExitCode == schemata.ExitEndless, nil
+		}
+		if res.Passed {
+			continue
+		}
+		check, alive, err := p.run(ctx, test, withActive(run.Env, 0), run.Timeout)
+		if err != nil {
+			return check, false, err
+		}
+		if !alive || !check.Passed {
+			// The process fails the test without the mutant: an earlier run
+			// left it broken.
+			return gotool.Result{}, false, nil
+		}
+		keep = true
+		return res, true, nil
+	}
+	keep = true
+	return gotool.Result{}, false, nil
+}
+
+// run runs test in the serving process with env set and the variables the
+// last run set but env does not unset.
+func (p *resident) run(ctx context.Context, test string, env []string, timeout time.Duration) (gotool.Result, bool, error) {
+	if timeout <= 0 {
+		return gotool.Result{TimedOut: true}, false, nil
+	}
+	req := gotool.WorkerRequest{Test: test, Set: env}
+	now := map[string]bool{}
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		now[k] = true
+	}
+	for k := range p.set {
+		if !now[k] {
+			req.Unset = append(req.Unset, k)
+		}
+	}
+	p.set = now
+	res, _, alive, err := p.w.Run(ctx, req, timeout)
+	return res, alive, err
+}
+
+// withActive returns env with the active mutant set to id.
+func withActive(env []string, id int) []string {
+	out := slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, schemata.EnvActive+"=") })
+	return append(out, schemata.EnvActive+"="+strconv.Itoa(id))
+}
+
+// take returns an idle serving process or starts one; none when the
+// package does not serve. A process that does not start ends serving: its
+// runs start processes of their own.
+func (rs *residents) take(ctx context.Context) *resident {
+	rs.mu.Lock()
+	if rs.start.Bin == "" {
+		rs.mu.Unlock()
+		return nil
+	}
+	if n := len(rs.idle); n > 0 {
+		p := rs.idle[n-1]
+		rs.idle = rs.idle[:n-1]
+		rs.mu.Unlock()
+		return p
+	}
+	start := rs.start
+	rs.mu.Unlock()
+	w, err := gotool.StartWorker(ctx, start, schemata.EnvServe)
+	if err != nil {
+		rs.stop(err)
+		return nil
+	}
+	return &resident{w: w}
+}
+
+// put keeps p for the next run, or closes it when it must not serve again.
+func (rs *residents) put(p *resident, keep bool) {
+	if !keep || p.w.Runs() >= residentRuns {
+		rs.end(p)
+		return
+	}
+	rs.mu.Lock()
+	if rs.start.Bin == "" {
+		// Serving ended while p ran.
+		rs.mu.Unlock()
+		rs.end(p)
+		return
+	}
+	defer rs.mu.Unlock()
+	rs.idle = append(rs.idle, p)
+}
+
+// close ends serving and returns what starting or ending its processes
+// returned.
+func (rs *residents) close() error {
+	rs.stop(nil)
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return errors.Join(rs.errs...)
+}
+
+// residentTests returns the tests of a fail-fast covering run that may run
+// in a serving process; none under --matrix, which runs every test.
+func residentTests(matrix bool, tests []string) []string {
+	if matrix {
+		return nil
+	}
+	return tests
+}
+
+// decideServe keeps the serving processes of u only when starting the test
+// binary costs a large share of a test's run: a serving process saves the
+// start, and each kill there costs another run of the failing test without
+// the mutant, which tests that take longer than the start do not repay.
+func (r *runner) decideServe(ctx context.Context, u *unit) error {
+	if u.residents.start.Bin == "" {
+		return nil
+	}
+	empty := time.Duration(0)
+	for range startProbes {
+		res, err := u.execute(ctx, gotool.Run{
+			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: []string{"-test.count=1", "-test.run", "^$"},
+			Timeout: startTimeout, TempRoot: r.tmp,
+		}, share, 0)
+		if err != nil {
+			return err
+		}
+		if empty == 0 || res.Elapsed < empty {
+			empty = res.Elapsed
+		}
+	}
+	median := medianRun(u.duration, u.excluded)
+	u.residents.empty, u.residents.longest = empty, 2*median
+	if r.opts.serveAlways {
+		u.residents.longest = time.Duration(math.MaxInt64)
+		return nil
+	}
+	if median == 0 || float64(empty) < serveShare*float64(median) {
+		u.residents.start = gotool.Run{}
+	}
+	return nil
+}
+
+// startProbes is how many times the test binary starts without running a
+// test to tell what starting it costs; the fastest counts.
+const startProbes = 3
+
+// medianRun returns the median time a test that is not excluded took
+// alone; 0 when none ran.
+func medianRun(duration []time.Duration, excluded []bool) time.Duration {
+	var took []time.Duration
+	for i, d := range duration {
+		if d > 0 && !excluded[i] {
+			took = append(took, d)
+		}
+	}
+	if len(took) == 0 {
+		return 0
+	}
+	slices.Sort(took)
+	return took[len(took)/2]
+}
+
+// serveShare is the share of a test's median run the start must cost for
+// a serving process to pay off. disintegration/imaging spends 15ms of 18ms
+// starting and runs faster served; go-jose's command spends 3ms of 8ms and
+// ran slower, its kills each paying for one more run of the failing test.
+const serveShare = 0.6

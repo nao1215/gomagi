@@ -122,6 +122,13 @@ type Options struct {
 	// Matrix runs every covering test of a mutant instead of stopping at the
 	// first failure, so KilledBy lists every test that kills it.
 	Matrix bool
+	// noServe starts a process for every run, as before the test binaries
+	// served runs; the tests compare the two.
+	noServe bool
+	// serveAlways keeps the test binaries serving whatever their start
+	// costs, so the tests that count the processes a run starts do not
+	// depend on the machine.
+	serveAlways bool
 	// Verify is how many switched mutants per package are compiled again on
 	// their own to check that the shared binary gave the same outcome.
 	Verify int
@@ -522,6 +529,13 @@ type unit struct {
 	// whether they pass in one process without a mutant.
 	togetherMu sync.Mutex
 	together   map[string]bool
+	// serving reports that the shared binary can keep running and serve
+	// runs, which residents holds.
+	serving   bool
+	residents residents
+	// serveBroken records that the package does not compile with the
+	// serving test file.
+	serveBroken bool
 }
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, index, rank int) (Package, error) {
@@ -547,6 +561,11 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		}
 		u.inputs = cached.Inputs
 	}
+	defer func() {
+		if err := u.residents.close(); err != nil {
+			r.note(u, "%s: a test binary that served runs: %v", p.ImportPath, err)
+		}
+	}()
 	res, err := r.run(ctx, p, u, res, index)
 	switch {
 	case key == "" || err != nil:
@@ -634,6 +653,9 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	}
 	res.Coverage = time.Since(start)
 	r.decideSuite(u)
+	if err := r.decideServe(ctx, u); err != nil {
+		return res, err
+	}
 	res.Tests = len(u.tests)
 	res.TestNames = u.tests
 	rebuilt := 0
@@ -726,6 +748,9 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 			return err
 		}
 		opts := gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: u.bin, Tags: r.opts.Tags}
+		if err := r.addServe(u, overlay); err != nil {
+			return err
+		}
 		if len(overlay) > 0 {
 			if err := gotool.WriteOverlay(overlayFile, overlay); err != nil {
 				return err
@@ -737,9 +762,14 @@ func (r *runner) buildShared(ctx context.Context, u *unit) error {
 		}
 		err = u.build(ctx, opts)
 		if err == nil {
+			r.startServing(u)
 			return nil
 		}
 		be, ok := errors.AsType[*gotool.BuildError](err)
+		if ok && dropServe(u, be.Errors) {
+			r.note(u, "%s: the test binary cannot serve runs; a process runs each", u.pkg.ImportPath)
+			continue
+		}
 		if !ok || markFallback(u, be.Errors) == 0 {
 			return err
 		}
@@ -2028,7 +2058,8 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 	run, err := r.mutantRun(ctx, u, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		// --matrix runs every covering test, to see which kill.
-		Args: gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
+		Args:     gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
+		Resident: residentTests(r.opts.Matrix, selected),
 	}, r.parts(u, g), job{site: -1, m: mutant.Mutant{ID: res.ID}})
 	release()
 	if err != nil {
@@ -2480,6 +2511,11 @@ func (u *unit) execute(ctx context.Context, run gotool.Run, parts, mutant int) (
 		return gotool.Result{}, err
 	}
 	defer u.pool.release(parts)
+	if run.Resident != nil && u.serving && run.Bin == u.bin && mutant != 0 && !u.logInputs {
+		if res, decided, err := u.residentRun(ctx, run); err != nil || decided {
+			return res, err
+		}
+	}
 	n := u.starts.Add(1)
 	if !u.logInputs {
 		return gotool.Execute(ctx, run)

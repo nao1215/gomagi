@@ -314,6 +314,10 @@ type Run struct {
 	// and files the tests read, as go test has it do for its cache;
 	// ReadTestLog reads it.
 	TestLog string
+	// Resident, when set, names the top-level tests of a fail-fast run in
+	// the order to run them; such a run may run them one at a time in a
+	// Worker instead of a process of its own.
+	Resident []string
 }
 
 // Result is the outcome of a Run.
@@ -578,6 +582,12 @@ type limitedBuffer struct {
 }
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.add(p)
+	return len(p), nil
+}
+
+// add keeps what of p fits.
+func (b *limitedBuffer) add(p []byte) {
 	if room := b.limit - b.buf.Len(); room > 0 {
 		if len(p) > room {
 			b.buf.Write(p[:room])
@@ -585,7 +595,6 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 			b.buf.Write(p)
 		}
 	}
-	return len(p), nil
 }
 
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }

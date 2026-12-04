@@ -1,6 +1,7 @@
 package schemata
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -829,5 +830,106 @@ func main() {
 		if !strings.Contains(string(out), c.want+"\n") && !strings.Contains(string(out), c.want+" ") {
 			t.Errorf("%s: the trace does not name %s:\n%s", c.name, c.want, out)
 		}
+	}
+}
+
+// TestServedRunsSwitchTheMutantPerRequest builds a test binary with the
+// serving TestMain and sends it requests on descriptor 3: each run takes
+// the active mutant and the environment of its request, counts the hits of
+// that mutant alone, and a failing run does not stop the next.
+func TestServedRunsSwitchTheMutantPerRequest(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a test binary")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("a process started on Windows cannot inherit descriptor 3")
+	}
+	const src = "package p\n\nfunc Double(x int) int {\n\treturn x + x\n}\n"
+	const test = "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestDouble(t *testing.T) {\n\tif Double(2) != 4 {\n\t\tt.Fatal(\"Double(2) != 4\")\n\t}\n}\n\nfunc TestEnv(t *testing.T) {\n\tif os.Getenv(\"X\") != \"1\" {\n\t\tt.Fatal(\"X is not 1\")\n\t}\n}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/p.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	if len(sites) != 1 {
+		t.Fatalf("found %d sites, want 1", len(sites))
+	}
+	rewritten, err := WithRuntime(Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	serve, err := ServeFile([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, b := range map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.26\n"), "p.go": rewritten, "p_test.go": []byte(test), "serve_test.go": serve} {
+		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(dir, "p.test")
+	build := exec.CommandContext(context.Background(), "go", "test", "-c", "-o", bin, ".") // #nosec G204 -- bin is inside this test's temporary directory.
+	build.Dir = dir
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the served test binary does not build: %v\n%s", err, out)
+	}
+	reqR, reqW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(context.Background(), bin, "-test.count=1") // #nosec G204 -- bin is inside this test's temporary directory.
+	cmd.Env = append(os.Environ(), EnvServe+"=tok")
+	cmd.ExtraFiles = []*os.File{reqR}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := reqR.Close(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(out)
+	id := strconv.Itoa(sites[0].Mutants[0].ID)
+	cases := []struct {
+		req  string
+		want string // the exit code and the hits the run ends with
+	}{
+		{`{"Test":"TestDouble"}`, "0 0"},
+		{`{"Test":"TestDouble","Set":["` + EnvActive + `=` + id + `"]}`, "1 1"},
+		{`{"Test":"TestDouble","Set":["` + EnvActive + `=0"]}`, "0 0"},
+		{`{"Test":"TestEnv"}`, "1 0"},
+		{`{"Test":"TestEnv","Set":["X=1"]}`, "0 0"},
+		{`{"Test":"TestEnv","Unset":["X"]}`, "1 0"},
+	}
+	for _, c := range cases {
+		if _, err := reqW.WriteString(c.req + "\n"); err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		for lines.Scan() {
+			if rest, ok := strings.CutPrefix(lines.Text(), "tok "); ok {
+				got = rest
+				break
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s ended with %q, want %q", c.req, got, c.want)
+		}
+	}
+	if err := reqW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Errorf("the binary did not end when the requests ended: %v", err)
 	}
 }

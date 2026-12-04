@@ -71,15 +71,18 @@ func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	return got, nil
 }
 
-// metamorphic runs fixture six times at once, each in its own copy, and
+// metamorphic runs fixture eight times at once, each in its own copy, and
 // checks every relation on the outcomes: a second default run, --workers 1
-// and 4, --covering-only, and the odd lines alone, as --diff would select
-// them. The runs used to go one after another, and these tests took most
-// of the time of every mutant of the engine that gomagi runs on itself.
+// and 4, --covering-only, --whole-suite, a process for every run, and the
+// odd lines alone, as --diff would select them. The runs used to go one
+// after another, and these tests took most of the time of every mutant of
+// the engine that gomagi runs on itself.
 func metamorphic(t *testing.T, fixture string) {
 	t.Helper()
 	t.Parallel()
-	opts := []Options{{}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}, {WholeSuite: true}}
+	// The first run serves whatever the start costs on the machine, so the
+	// last, which starts a process for every run, compares the two.
+	opts := []Options{{serveAlways: true}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}, {WholeSuite: true}, {noServe: true}}
 	got := make([]map[string]Status, len(opts))
 	errs := make([]error, len(opts))
 	var wg sync.WaitGroup
@@ -90,9 +93,14 @@ func metamorphic(t *testing.T, fixture string) {
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
 	}
-	first, second, one, four, covering, odd, whole := got[0], got[1], got[2], got[3], got[4], got[5], got[6]
+	first, second, one, four, covering, odd, whole, fresh := got[0], got[1], got[2], got[3], got[4], got[5], got[6], got[7]
 	if !maps.Equal(first, second) {
 		t.Errorf("the first run gives\n%v\nthe second gives\n%v", first, second)
+	}
+	// A run served by a test binary kept running ends as in a process of
+	// its own.
+	if !maps.Equal(first, fresh) {
+		t.Errorf("served runs give\n%v\na process per run gives\n%v", first, fresh)
 	}
 	if !maps.Equal(one, four) {
 		t.Errorf("--workers 1 gives\n%v\n--workers 4 gives\n%v", one, four)
@@ -143,22 +151,22 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 		fixture        string
 		builds, starts int
 	}{
-		// Measured 2026-12-03, after the recorder added a build and a run
-		// of the suite to each package with a survivor and took away the
-		// suite runs of the survivors that change nothing, and a kill by a
-		// test that does not reach the site ran that test without the
-		// mutant too: calc 4 builds and 60 to 64 runs (its endless-loop
-		// mutant and the scheduling move a run or two), grouped 3 and 22,
-		// ops 4 and 62. The bounds leave a tenth for that noise.
-		{"calc", 4, 69},
-		{"grouped", 3, 24},
-		{"ops", 4, 69},
+		// Measured 2026-12-04, after the test binaries began to serve the
+		// covering runs, which these runs force whatever the start costs on
+		// the machine, and three empty starts measure that start: calc 3 builds and 24
+		// to 28 runs (60 to 64 before), grouped 3 and 25 (22 before), whose
+		// few runs do not repay the three, ops 3 and 24 (62 before). The
+		// bounds leave a tenth for the noise of an endless-loop mutant and
+		// the scheduling.
+		{"calc", 3, 31},
+		{"grouped", 3, 28},
+		{"ops", 3, 27},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
 			t.Parallel()
 			dir := copyFixture(t, c.fixture)
-			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, serveAlways: true})
 			if err != nil {
 				t.Fatal(err)
 			}
