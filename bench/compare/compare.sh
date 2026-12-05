@@ -26,7 +26,7 @@ mkdir -p "$work/tools" "$work/src" "$work/runs"
 # continues avito-tech/go-mutesting.
 GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
 GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
-(cd "$root" && go build -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
+(cd "$root" && go build -ldflags "-X github.com/nao1215/gomagi/internal/cli.Version=$(git describe --tags --always)" -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
 # Measured modules: name, repository, commit, package pattern, extra
 # environment. Each run covers the whole module, as gremlins does with the

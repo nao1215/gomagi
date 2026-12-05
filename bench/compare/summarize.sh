@@ -11,6 +11,7 @@
 set -euo pipefail
 
 work=$(realpath "${1:?usage: summarize.sh WORKDIR}")
+limit=3600 # the seconds compare.sh gives a run
 runs="$work/runs"
 
 wall() { # time.txt -> seconds
@@ -114,6 +115,10 @@ for target in $targets; do
 		mutesting-*) report="$dir/go-mutesting-summary.json" ;;
 		*) report="$runs/$target-$tool.json" ;;
 		esac
+		if [ "$(cat "$dir/exit.txt")" = "exit=124" ]; then
+			echo "| $(label "$tool") | >$((limit / 3600))h | stopped at the limit | | | | | | | |"
+			continue
+		fi
 		if [ ! -f "$report" ]; then
 			echo "| $(label "$tool") | $(duration "$(wall "$dir/time.txt")") | no report ($(cat "$dir/exit.txt")) | | | | | | | |"
 			continue

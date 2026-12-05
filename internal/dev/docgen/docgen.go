@@ -261,12 +261,16 @@ func speedBrief(text string) string {
 		var ratios []string
 		b, okB := wallSeconds(wall[base])
 		for _, t := range tools[1:] {
-			o, okO := wallSeconds(wall[t])
+			bound, rest := "", wall[t]
+			if r, ok := strings.CutPrefix(rest, ">"); ok {
+				bound, rest = ">", r
+			}
+			o, okO := wallSeconds(rest)
 			if !okB || !okO || b == 0 {
 				ratios = append(ratios, "-")
 				continue
 			}
-			ratios = append(ratios, times(o/b))
+			ratios = append(ratios, bound+times(o/b))
 		}
 		table.WriteString(" " + strings.Join(ratios, " / ") + " |\n")
 	}
@@ -288,8 +292,8 @@ func times(r float64) string {
 	return fmt.Sprintf("%.0fx", r)
 }
 
-// wallSeconds reads a wall time of the speed tables, such as 6.4s or
-// 1m50s.
+// wallSeconds reads a wall time of the speed tables, such as 6.4s, 1m50s
+// or 1h.
 func wallSeconds(s string) (float64, bool) {
 	d, err := time.ParseDuration(s)
 	return d.Seconds(), err == nil

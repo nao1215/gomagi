@@ -144,6 +144,11 @@ func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
 	if got := briefly("speed", stood); !strings.Contains(got, "| 2.0s | 1m00s † | 30x |") || !strings.Contains(got, "† The tool stops") {
 		t.Errorf("briefly(speed) with a stand-in = %q", got)
 	}
+	// A run stopped at the limit gives a lower bound.
+	capped := strings.Replace(stood, "| 1m00s | 4 |", "| >1h | stopped at the limit |", 1)
+	if got := briefly("speed", capped); !strings.Contains(got, "| 2.0s | >1h † | >1800x |") {
+		t.Errorf("briefly(speed) with a run stopped at the limit = %q", got)
+	}
 }
 
 func TestExitCodesReadsATableOfOneColumn(t *testing.T) {
