@@ -55,7 +55,7 @@ A test that takes a few milliseconds spends most of its run starting the process
 - The tests of a run go one at a time in source order, the order `-test.run` runs them in a process of its own.
 - A run that takes longer than twice a test's median run starts a process of its own, and a package stops keeping binaries running once a hundred runs show that it costs more time than it saves.
 
-With `--workers 4`, disintegration/imaging went from 31s to 25s and mvdan.cc/gofumpt from 23s to 20s.
+With `--workers 4`, the median of three runs over the whole module, nao1215/imaging, a fork of disintegration/imaging whose tests take a few milliseconds each, went from 20.6s to 16.7s. On mvdan.cc/gofumpt and on the nine modules of the speed table it made no difference of more than half a second.
 
 ## Packages side by side
 

@@ -122,15 +122,32 @@ func TestOutputOfAFailingRun(t *testing.T) {
 	}
 }
 
-func TestBrieflyDropsTheNotesTheREADMELeavesToTheWebsite(t *testing.T) {
+func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
 	t.Parallel()
-	features := "| a | b |\n|---|---|\n| x | yes [^why] |\n\n[^why]: Because.\n\nChecked on a day.\n"
-	if got, want := briefly("features", features), "| a | b |\n|---|---|\n| x | yes |\n"; got != want {
+	features := "| Feature | gomagi | gremlins 1 | ooze 2 | PIT 3 |\n|---|---|---|---|---|\n" +
+		"| alone | yes [^why] | no | partial | yes |\n| shared | yes | yes | no | no |\n| missing | no | no | no | yes |\n\n[^why]: Because.\n"
+	if got, want := briefly("features", features), "| Feature | gomagi | gremlins 1 | ooze 2 |\n|---|---|---|---|\n| alone | yes | no | partial |\n"; got != want {
 		t.Errorf("briefly(features) = %q, want %q", got, want)
 	}
-	speed := "Measured on a day.\n\nFaster.\n\n| t |\n"
-	if got, want := briefly("speed", speed), "Faster.\n\n| t |\n"; got != want {
+	speed := "Measured on a day.\n\nFaster.\n\n[github.com/a/b](https://x/b) at 1234567\n\n" +
+		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 1.0s | 3 |\n| gomagi v1 `--covering-only` | 0.9s | 3 |\n" +
+		"| other 2 | 1m00s | 4 |\n| other 2 with --flag | 2m00s | 4 |\n\n[github.com/c/d](https://x/d) at 89abcde\n\n" +
+		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 2.0s | 5 |\n| other 2 | 3m00s | 6 |\n"
+	want := "| Package | gomagi v1 | other 2 | gomagi is faster by |\n|---|---:|---:|---|\n| [a/b](https://x/b) | 1.0s | 1m00s | 60x |\n| [c/d](https://x/d) | 2.0s | 3m00s | 90x |\n"
+	if got := briefly("speed", speed); got != want {
 		t.Errorf("briefly(speed) = %q, want %q", got, want)
+	}
+	// A default run that left no report gives way to the run with a
+	// longer limit, marked.
+	stood := "Measured.\n\n[github.com/a/b](https://x/b) at 1234567\n\n| Tool | Wall time | Mutants |\n|---|---:|---:|\n" +
+		"| gomagi v1 | 2.0s | 3 |\n| other 2 | 10.0s | no report (exit=3) |\n| other 2 with --timeout-coefficient 10 | 1m00s | 4 |\n"
+	if got := briefly("speed", stood); !strings.Contains(got, "| 2.0s | 1m00s † | 30x |") || !strings.Contains(got, "† The tool stops") {
+		t.Errorf("briefly(speed) with a stand-in = %q", got)
+	}
+	// A run stopped at the limit gives a lower bound.
+	capped := strings.Replace(stood, "| 1m00s | 4 |", "| >1h | stopped at the limit |", 1)
+	if got := briefly("speed", capped); !strings.Contains(got, "| 2.0s | >1h † | >1800x |") || !strings.Contains(got, "one-hour limit") {
+		t.Errorf("briefly(speed) with a run stopped at the limit = %q", got)
 	}
 }
 

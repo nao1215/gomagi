@@ -37,7 +37,7 @@ jobs:
 
 Set the floor a little below the score of a full run of your module. Equivalent mutants cannot be killed, so 100 is rarely reachable.
 
-How long the job takes depends on your tests more than on the number of mutants. Each mutant runs the tests that reach its line, and in a package whose tests start processes that run it, a mutant those tests let live runs the whole suite unless it never changes a value there. gomagi's own pull request #6 (commit 61b823b) changed lines that held 104 mutants, and the job took 25 minutes on ubuntu-latest with `--workers 4` and GOMAXPROCS 4. 20 of those minutes went to internal/engine, whose 51 tests each build and run a fixture module; every other package took under a minute. If one package has a suite that slow, leave it out of the pull request's patterns and mutate it in a scheduled full run.
+How long the job takes depends on your tests more than on the number of mutants. Each mutant runs the tests that reach its line, and in a package whose tests start processes that run it, a mutant those tests let live runs the whole suite unless it never changes a value there. gomagi's own pull request #85 changed lines that held 188 mutants. Split across four jobs on ubuntu-latest with `--workers 4`, each job took 5 to 7 minutes, of which measuring the coverage of each test took 2 to 4: the 139 tests of internal/engine each build and run a fixture module. If one package has a suite that slow, leave it out of the pull request's patterns and mutate it in a scheduled full run.
 
 ## A full run split across jobs
 

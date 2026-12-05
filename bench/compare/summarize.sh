@@ -11,6 +11,7 @@
 set -euo pipefail
 
 work=$(realpath "${1:?usage: summarize.sh WORKDIR}")
+limit=3600 # the seconds compare.sh gives a run
 runs="$work/runs"
 
 wall() { # time.txt -> seconds
@@ -63,8 +64,12 @@ label() {
 	gremlins-timeout-10) echo "gremlins 0.7.0 with --timeout-coefficient 10" ;;
 	mutesting-v2) echo "go-mutesting 2.10.46" ;;
 	mutesting-v2-per-test) echo "go-mutesting 2.10.46 with --per-test" ;;
+	mutesting-v2-timeout-10) echo "go-mutesting 2.10.46 with --timeout-coefficient 10" ;;
 	esac
 }
+
+# The measured targets, in the order compare.sh lists them.
+targets=$(grep -oE '^\s*"[a-z0-9-]+ https' "$(dirname "$0")/compare.sh" | tr -d '\t "' | sed 's/https$//')
 
 cpu=$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)
 # The first paragraph describes the method; docgen leaves it out of the
@@ -73,37 +78,47 @@ echo "Measured on $(date -r "$runs" +%Y-%m-%d) with [bench/compare/compare.sh](h
 echo
 
 # speedup FAMILY: the range of a tool family's wall time over gomagi's, across
-# the targets, such as "2 to 6".
+# the targets, such as "2.5x to 16x".
 speedup() {
-	for target in imaging jose sqly; do
+	for target in $targets; do
 		[ -f "$runs/$target-gomagi/time.txt" ] || continue
 		base=$(wall "$runs/$target-gomagi/time.txt")
 		for dir in "$runs/$target-$1" "$runs/$target-$1-"*; do
+			# A run that stopped before any mutant has no report to count.
+			[ -f "$dir/go-mutesting-summary.json" ] || [ -f "$dir.json" ] || continue
 			[ -f "$dir/time.txt" ] && awk -v a="$(wall "$dir/time.txt")" -v b="$base" 'BEGIN { print a / b }'
 		done
-	done | sort -g | awk 'NR == 1 { lo = $1 } { hi = $1 } END { printf "%d to %d", lo, hi + 0.5 }'
+	done | sort -g | awk 'function x(r) { return r < 10 ? sprintf("%.1fx", r) : sprintf("%dx", r + 0.5) }
+		NR == 1 { lo = $1 } { hi = $1 } END { printf "%s to %s", x(lo), x(hi) }'
 }
-echo "On these packages gomagi ran $(speedup gremlins) times as fast as gremlins and $(speedup mutesting) times as fast as go-mutesting."
+echo "On these packages gomagi was $(speedup gremlins) faster than gremlins and $(speedup mutesting) faster than go-mutesting, each in its fastest configuration measured."
 echo
 
-for target in imaging jose sqly; do
+for target in $targets; do
 	[ -f "$runs/$target-gomagi.json" ] || continue
 	# The target's line in compare.sh: name, repository, commit, package.
 	read -r _ repo commit dir _ <<<"$(grep -o "\"$target https[^\"]*\"" "$(dirname "$0")/compare.sh" | tr -d '"')"
 	sub=${dir#.}
 	sub=${sub#/}
+	sub=${sub%...}
+	sub=${sub%/}
 	package=${repo#https://}${sub:+/$sub}
+	[ "${dir%...}" != "$dir" ] && package=$package/...
 	echo "[$package]($repo/tree/$commit${sub:+/$sub}) at ${commit:0:7}"
 	echo
 	echo "| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |"
 	echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-	for tool in gomagi gomagi-covering-only gremlins gremlins-timeout-10 mutesting-v2 mutesting-v2-per-test; do
+	for tool in gomagi gomagi-covering-only gremlins gremlins-timeout-10 mutesting-v2 mutesting-v2-timeout-10 mutesting-v2-per-test; do
 		dir="$runs/$target-$tool"
 		[ -f "$dir/time.txt" ] || continue
 		case "$tool" in
 		mutesting-*) report="$dir/go-mutesting-summary.json" ;;
 		*) report="$runs/$target-$tool.json" ;;
 		esac
+		if [ "$(cat "$dir/exit.txt")" = "exit=124" ]; then
+			echo "| $(label "$tool") | >$((limit / 3600))h | stopped at the limit | | | | | | | |"
+			continue
+		fi
 		if [ ! -f "$report" ]; then
 			echo "| $(label "$tool") | $(duration "$(wall "$dir/time.txt")") | no report ($(cat "$dir/exit.txt")) | | | | | | | |"
 			continue

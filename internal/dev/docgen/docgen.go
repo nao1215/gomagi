@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nao1215/gomagi/internal/cli"
 	"github.com/nao1215/gomagi/internal/mutant"
@@ -131,21 +132,195 @@ func section(root, name string) (string, error) {
 // footnoteRE matches a footnote reference, such as " [^cache]".
 var footnoteRE = regexp.MustCompile(` \[\^[a-z]+\]`)
 
-// briefly shortens a comparison for the README: the features table without
-// its footnotes and notes, the speed tables without the paragraph on how
-// they were measured.
+// briefly shortens a comparison for the README.
 func briefly(name, text string) string {
 	if name == "speed" {
-		_, rest, _ := strings.Cut(text, "\n\n")
-		return rest
+		return speedBrief(text)
 	}
-	var b strings.Builder
+	return featuresBrief(text)
+}
+
+// goTools are the column headings, up to the first space, of the tools
+// for Go in the features table.
+var goTools = []string{"gomagi", "gremlins", "go-mutesting", "ooze"}
+
+// featuresBrief keeps from the features table the Go tools and the rows
+// where gomagi does what none of the others does in full, without the
+// footnotes.
+func featuresBrief(text string) string {
+	var rows [][]string
 	for line := range strings.SplitSeq(text, "\n") {
 		if strings.HasPrefix(line, "|") {
-			b.WriteString(footnoteRE.ReplaceAllString(line, "") + "\n")
+			line = footnoteRE.ReplaceAllString(line, "")
+			rows = append(rows, strings.Split(strings.Trim(line, "|"), "|"))
+		}
+	}
+	if len(rows) < 2 {
+		return ""
+	}
+	keep := []int{0}
+	for i, cell := range rows[0] {
+		tool, _, _ := strings.Cut(strings.TrimSpace(cell), " ")
+		if i > 0 && slices.Contains(goTools, tool) {
+			keep = append(keep, i)
+		}
+	}
+	var b strings.Builder
+	line := func(cells []string) {
+		b.WriteString("|")
+		for _, i := range keep {
+			b.WriteString(cells[i] + "|")
+		}
+		b.WriteString("\n")
+	}
+	line(rows[0])
+	line(rows[1])
+	for _, r := range rows[2:] {
+		if len(r) >= len(rows[0]) && onlyFirst(r, keep[1:]) {
+			line(r)
 		}
 	}
 	return b.String()
+}
+
+// onlyFirst reports whether, of the cells of row at cols, the first is yes
+// and none of the others is.
+func onlyFirst(row []string, cols []int) bool {
+	if strings.TrimSpace(row[cols[0]]) != "yes" {
+		return false
+	}
+	for _, i := range cols[1:] {
+		if strings.TrimSpace(row[i]) == "yes" {
+			return false
+		}
+	}
+	return true
+}
+
+// speedLinkRE matches the line that names a measured package, such as
+// "[github.com/spf13/cobra](https://...) at adbc881".
+var speedLinkRE = regexp.MustCompile(`^\[([^\]]+)\]\(([^)]+)\) at `)
+
+// speedRow is a measured package of the speed tables: the wall time of
+// each tool's default run and, for a tool whose default run left no
+// report, that of the run with a longer limit that stands in for it.
+type speedRow struct {
+	pkg, url     string
+	times, stand map[string]string
+}
+
+// speedBrief turns the speed tables into one: a row per package with
+// each tool's wall time and how many times as long as gomagi each other
+// tool took, in the order of the columns, every tool run as it is by
+// default.
+func speedBrief(text string) string {
+	tools, rows := speedRows(text)
+	if len(tools) == 0 {
+		return ""
+	}
+	base := tools[0]
+	stood := false
+	var table strings.Builder
+	table.WriteString("| Package |")
+	for _, t := range tools {
+		table.WriteString(" " + t + " |")
+	}
+	table.WriteString(" " + strings.Fields(base)[0] + " is faster by |\n|---|" + strings.Repeat("---:|", len(tools)) + "---|\n")
+	for _, r := range rows {
+		fmt.Fprintf(&table, "| [%s](%s) |", r.pkg, r.url)
+		wall := map[string]string{}
+		for _, t := range tools {
+			cell := r.times[t]
+			wall[t] = cell
+			if cell == "" && r.stand[t] != "" {
+				wall[t], cell, stood = r.stand[t], r.stand[t]+" †", true
+			}
+			table.WriteString(" " + cell + " |")
+		}
+		var ratios []string
+		for _, t := range tools[1:] {
+			ratios = append(ratios, ratio(wall[base], wall[t]))
+		}
+		table.WriteString(" " + strings.Join(ratios, " / ") + " |\n")
+	}
+	if stood {
+		// The flag is the other tool's, so it is not set as code, which
+		// the check of gomagi's flags reads.
+		note := "the time is with its " + standIn
+		if strings.Contains(table.String(), "| >") {
+			note = "with its " + standIn + " it ran until the one-hour limit of the measurement stopped it"
+		}
+		table.WriteString("\n† The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; " + note + ".\n")
+	}
+	return table.String()
+}
+
+// speedRows reads the speed tables: the tools, in the order of their
+// first rows, and a row per measured package.
+func speedRows(text string) ([]string, []speedRow) {
+	var tools []string
+	var rows []speedRow
+	for line := range strings.SplitSeq(text, "\n") {
+		if m := speedLinkRE.FindStringSubmatch(line); m != nil {
+			rows = append(rows, speedRow{strings.TrimPrefix(m[1], "github.com/"), m[2], map[string]string{}, map[string]string{}})
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		if len(rows) == 0 || len(cells) < 3 || !strings.HasPrefix(line, "| ") {
+			continue
+		}
+		tool, wall := strings.TrimSpace(cells[0]), strings.TrimSpace(cells[1])
+		failed := strings.HasPrefix(strings.TrimSpace(cells[2]), "no report")
+		r := &rows[len(rows)-1]
+		if base, ok := strings.CutSuffix(tool, " with "+standIn); ok && !failed {
+			r.stand[base] = wall
+			continue
+		}
+		if tool == "Tool" || strings.Contains(tool, " with ") || strings.Contains(tool, "`") {
+			continue
+		}
+		if !slices.Contains(tools, tool) {
+			tools = append(tools, tool)
+		}
+		if !failed {
+			r.times[tool] = wall
+		}
+	}
+	return tools, rows
+}
+
+// ratio is how many times as long as base the wall time other is, with
+// the > of a run stopped at a limit kept, or - when either is missing.
+func ratio(base, other string) string {
+	bound, rest := "", other
+	if r, ok := strings.CutPrefix(rest, ">"); ok {
+		bound, rest = ">", r
+	}
+	b, okB := wallSeconds(base)
+	o, okO := wallSeconds(rest)
+	if !okB || !okO || b == 0 {
+		return "-"
+	}
+	return bound + times(o/b)
+}
+
+// standIn is the setting of the run that stands in for a tool's default
+// run when that run left no report.
+const standIn = "--timeout-coefficient 10"
+
+// times writes a ratio as 5.1x below ten and 17x from ten up.
+func times(r float64) string {
+	if r < 10 {
+		return fmt.Sprintf("%.1fx", r)
+	}
+	return fmt.Sprintf("%.0fx", r)
+}
+
+// wallSeconds reads a wall time of the speed tables, such as 6.4s, 1m50s
+// or 1h.
+func wallSeconds(s string) (float64, bool) {
+	d, err := time.ParseDuration(s)
+	return d.Seconds(), err == nil
 }
 
 // flag is one flag of gomagi run as its help describes it.
