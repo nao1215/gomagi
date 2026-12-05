@@ -29,7 +29,6 @@ jobs:
   thirdparty:
     name: thirdparty (${{ matrix.module }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # samber/lo took 31 minutes on macOS and 38 on Windows, 7 on Linux.
     timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 60 || 90 }}
     strategy:
       fail-fast: false
@@ -66,6 +65,12 @@ jobs:
           # which treats a backslash as a path separator on Windows, so the
           # suite fails there without gomagi.
           - {os: windows-latest, module: gobwas/glob}
+          # Its TestWaitFor and TestSynchronize allow 5 ms around sleeps of
+          # tens of milliseconds. On the shared macOS runners they failed
+          # without a mutant on every try in three of the last runs, and on
+          # Windows the module ran past the 40-minute limit twice.
+          - {os: macos-latest, module: samber/lo}
+          - {os: windows-latest, module: samber/lo}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

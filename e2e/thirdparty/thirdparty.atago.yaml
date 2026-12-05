@@ -56,6 +56,9 @@ scenarios:
           command: >-
             if command -v pgrep > /dev/null; then ! pgrep -f '${workdir}/tm[p]/gomagi-';
             else powershell -NoProfile -Command 'if (Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -match "[\\/]tmp[\\/]gomagi-" }) { exit 1 }'; fi
+          # Get-CimInstance took more than the default 60 seconds on a busy
+          # Windows runner.
+          timeout: 300s
       - assert: &none
           exit_code: 0
 
