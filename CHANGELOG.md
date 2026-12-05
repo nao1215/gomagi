@@ -15,6 +15,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- On Linux, a run that hits its time limit while its processes waited for a processor less than a tenth of that limit counts as timed out at once: it blocked, as a mutant that deadlocks does, and a busy machine did not slow it, so the second run with four times the limit would only block again. A note gives how many runs that was. Elsewhere every such run still runs again. With `--workers 4`, one run each over the whole module, spf13/pflag went from 11.0s to 2.9s, gorilla/mux from 11.3s to 3.3s, go-chi/chi from 7m56s to 5m09s and gin-gonic/gin from 1m08s to 35s; no detected mutant survived, though some counted as timed out instead of killed or the other way round.
+
 - The second run of a mutant compiled on its own, after it hit its time limit, no longer multiplies the allowance for the first start of a new binary, which the first run already spent. A mutant that blocks there cost about fifty seconds and now costs about twenty: on google/uuid, whose constant `randPoolSize` has such a mutant, a run with `--workers 4` took 17 to 59s and now takes 17 to 26s in most runs.
 
 - `--cache` keeps test binaries running, as a run without it does: each run they serve logs what its tests read to a file of its own. It started a process for every run. With `--workers 4` and an empty cache, three runs each, nao1215/imaging went from 24.8s to 15.4s and nao1215/sqly's shell package from 37.0s to 30.9s.

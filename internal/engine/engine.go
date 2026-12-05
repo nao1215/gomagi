@@ -266,6 +266,9 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	// A second chance that is never counted could hide a mutant that is
 	// slow only some of the time.
+	if n := r.blocked.Load(); n > 0 {
+		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit while hardly waiting for a processor, so blocked rather than slowed by the machine, and did not run again", n))
+	}
 	if n := r.retried.Load(); n > 0 {
 		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
 	}
@@ -365,6 +368,12 @@ type runner struct {
 	// endlessFinished count the same for runs the run count stopped.
 	retried, retriedInTime   atomic.Int64
 	endless, endlessFinished atomic.Int64
+	// blocked counts the runs that hit the clock while their processes
+	// hardly waited for a processor, which did not run again.
+	blocked atomic.Int64
+	// slowedByLoad reports whether a run that hit the clock may have been
+	// slowed by a busy machine; wasBlocked but in tests.
+	slowedByLoad func(gotool.Result, time.Duration) bool
 	// pauses are the waits before a mutant runs again because the tests that
 	// failed with it fail without it too; environmentPauses but in tests.
 	pauses []time.Duration
@@ -381,7 +390,7 @@ func newRunner(o Options, tmp string, packages int) *runner {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir), pauses: environmentPauses}
+	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir), pauses: environmentPauses, slowedByLoad: slowedByLoad}
 }
 
 // moveDir returns dir, or when it is empty a directory for this run in the
@@ -2998,6 +3007,10 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 	if err != nil || !res.TimedOut {
 		return res, err
 	}
+	if !r.slowedByLoad(res, run.Timeout) {
+		r.blocked.Add(1)
+		return res, nil
+	}
 	run.Timeout = u.retryLimit(run)
 	r.retried.Add(1)
 	res, err = u.execute(ctx, run, parts, mutant)
@@ -3005,6 +3018,20 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 		r.retriedInTime.Add(1)
 	}
 	return res, err
+}
+
+// loadShare is the share of its time limit a run's processes must have
+// waited for a processor for a busy machine to have slowed it down.
+const loadShare = 10
+
+// slowedByLoad reports whether the run res, which hit the time limit, may
+// have been slowed down by a busy machine, which the second run's longer
+// limit is for: unless its processes waited for a processor less than a
+// tenth of the limit. Those of a run that blocked hardly wait at all, and
+// more time does not end such a run. Where gomagi cannot tell, a run may
+// always have been.
+func slowedByLoad(res gotool.Result, limit time.Duration) bool {
+	return !res.WaitedKnown || res.Waited*loadShare >= limit
 }
 
 // retryLimit is the time limit of the second run of run, which hit its

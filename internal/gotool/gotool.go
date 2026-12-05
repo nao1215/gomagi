@@ -363,6 +363,11 @@ type Result struct {
 	Hung []string
 	// Output is what the process printed, up to its first megabyte.
 	Output []byte
+	// Waited is how long the run's processes waited for a processor before
+	// its time limit stopped it, where WaitedKnown reports that gomagi could
+	// tell: on Linux, for a run that timed out.
+	Waited      time.Duration
+	WaitedKnown bool
 }
 
 // maxOutput bounds how much of a run's output is kept; a mutant that loops
@@ -406,7 +411,16 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
-	limit := time.AfterFunc(r.Timeout, cancel)
+	var waited time.Duration
+	var waitedKnown atomic.Bool
+	pid := cmd.Process.Pid
+	limit := time.AfterFunc(r.Timeout, func() {
+		if d, ok := runDelay(pid); ok {
+			waited = d
+			waitedKnown.Store(true)
+		}
+		cancel()
+	})
 	defer limit.Stop()
 	if err := g.started(); err != nil {
 		return Result{}, errors.Join(err, g.kill(), cmd.Wait())
@@ -420,6 +434,11 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
 	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Hung: hung(out.Bytes()), Output: out.Bytes()}
+	// The limit stores waited before it stops the process, so a run it
+	// stopped finds it set.
+	if waitedKnown.Load() {
+		res.Waited, res.WaitedKnown = waited, true
+	}
 	return settle(res, r.Bin, cmd, err, exceeded, ctx.Err() != nil, killErr)
 }
 

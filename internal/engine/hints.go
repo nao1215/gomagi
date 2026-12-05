@@ -156,7 +156,9 @@ func (u *unit) hints(mutants []Mutant) []Hint {
 		}
 	}
 	c.mu.Unlock()
-	slices.SortFunc(slow, func(a, b Hint) int { return cmp.Or(cmp.Compare(b.Spent, a.Spent), strings.Compare(a.Tests[0], b.Tests[0])) })
+	slices.SortFunc(slow, func(a, b Hint) int {
+		return cmp.Or(cmp.Compare(b.Spent, a.Spent), strings.Compare(a.Tests[0], b.Tests[0]))
+	})
 	out = append(out, slow[:min(len(slow), hintSlowTests)]...)
 	if matters(blocked) {
 		out = append(out, Hint{
