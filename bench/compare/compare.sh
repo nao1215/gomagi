@@ -5,6 +5,10 @@
 #
 # Usage: bench/compare/compare.sh WORKDIR
 #
+# COMPARE_TARGETS and COMPARE_TOOLS, when set, are extended regular
+# expressions that the names of the targets and of the runs must match, to
+# measure some of them again, such as COMPARE_TOOLS='^gomagi'.
+#
 # WORKDIR receives clones of the measured modules at fixed commits, the tools
 # at fixed versions, and one directory per run with its log, report and
 # /usr/bin/time output. The modules are cloned, never used in place, because
@@ -54,6 +58,9 @@ clone() { # name url commit
 run() { # target tool dir env command...
 	local name=$1 tool=$2 dir=$3 env=$4
 	shift 4
+	if [ -n "${COMPARE_TOOLS:-}" ] && ! grep -qE "$COMPARE_TOOLS" <<<"$tool"; then
+		return
+	fi
 	local out="$work/runs/$name-$tool"
 	rm -rf "$out"
 	mkdir -p "$out"
@@ -84,6 +91,9 @@ run() { # target tool dir env command...
 
 for t in "${targets[@]}"; do
 	read -r name url commit pattern env <<<"$t"
+	if [ -n "${COMPARE_TARGETS:-}" ] && ! grep -qE "$COMPARE_TARGETS" <<<"$name"; then
+		continue
+	fi
 	clone "$name" "$url" "$commit"
 	dir="$work/src/$name"
 	envs=()
@@ -97,13 +107,16 @@ for t in "${targets[@]}"; do
 	# times out most mutants of a package with fast tests; ten is the factor
 	# gomagi uses.
 	run "$name" gremlins-timeout-10 "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --timeout-coefficient 10 --output "$work/runs/$name-gremlins-timeout-10.json" .
-	run "$name" mutesting-v2 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --logger-summary-json "$pattern"
+	# go-mutesting takes the module's packages one by one: given ./..., it
+	# refuses a repository that holds other modules, as uber-go/zap does.
+	mapfile -t packages < <(cd "$dir" && env "${envs[@]}" go list -f '{{.Dir}}' "$pattern" | while read -r d; do r=$(realpath --relative-to=. "$d"); [ "$r" = . ] && echo . || echo "./$r"; done)
+	run "$name" mutesting-v2 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --logger-summary-json "${packages[@]}"
 	# go-mutesting stops before any mutant when the suite takes longer than
 	# its ten-second limit; with a limit from the suite's own time, as the
 	# other tools have, it runs.
-	if grep -q "Baseline test failed" "$work/runs/$name-mutesting-v2/log.txt"; then
-		run "$name" mutesting-v2-timeout-10 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --timeout-coefficient 10 --logger-summary-json "$pattern"
+	if grep -qs "Baseline test failed" "$work/runs/$name-mutesting-v2/log.txt"; then
+		run "$name" mutesting-v2-timeout-10 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --timeout-coefficient 10 --logger-summary-json "${packages[@]}"
 	fi
-	run "$name" mutesting-v2-per-test "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --coverage --per-test --logger-summary-json "$pattern"
+	run "$name" mutesting-v2-per-test "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --coverage --per-test --logger-summary-json "${packages[@]}"
 done
 echo "finished" >&2
