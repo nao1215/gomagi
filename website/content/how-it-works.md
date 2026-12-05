@@ -63,7 +63,7 @@ Packages overlap: one compiles while another's mutants run, and all their test p
 
 ## Time and memory
 
-- Inside the test binary, a mutant that runs 100 times as often as its line runs without it, and at least a million times, stops its process as an endless loop. The run goes once more with ten times the count before it counts as timed out, since some mutants run far more often and still end.
+- Inside the test binary, a mutant that runs 100 times as often as its line runs without it in the tests of that run, and at least a million times, stops its process as an endless loop. The run goes once more with ten times the count before it counts as timed out, since some mutants run far more often and still end.
 - A run gets ten times as long as its tests took without the mutant, and once more four times as long before it counts as timed out.
 - A process over `--memory-limit` counts as killed. On Linux gomagi watches its resident memory; elsewhere the test binary checks its heap after each garbage collection.
 

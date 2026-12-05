@@ -504,7 +504,11 @@ type unit struct {
 	// a mutant; it sets how often a mutant may run before it is an endless
 	// loop.
 	runs []int64
-	full time.Duration
+	// testRuns holds, for each site, how many times each test that ran it
+	// alone ran it, so a run of some tests stops an endless loop after as
+	// many times the count of those tests.
+	testRuns [][]testRun
+	full     time.Duration
 	// fullCPU and cpu are the processor time the suite and each test used
 	// without a mutant, beside full and duration; 0 where it is not known.
 	fullCPU time.Duration
@@ -1020,6 +1024,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	u.starter = make([]bool, len(tests))
 	u.covering = make([][]int, len(u.sites))
 	u.runs = make([]int64, len(u.sites))
+	u.testRuns = make([][]testRun, len(u.sites))
 	// A test that runs its own binary again starts the instrumented binary,
 	// which prints a warning unless GOCOVERDIR names a directory; go test
 	// sets it for the same reason.
@@ -1147,14 +1152,26 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	}
 	mu.Lock()
 	defer mu.Unlock()
+	u.addRuns(i, runs)
+	return clean, nil
+}
+
+// addRuns adds test i, which ran each site runs[s] times alone, to the
+// counts of the sites and the tests that cover them.
+func (u *unit) addRuns(i int, runs []int64) {
+	if len(u.testRuns) != len(u.sites) {
+		u.testRuns = make([][]testRun, len(u.sites))
+	}
 	for s := range u.sites {
 		site := &u.sites[s]
 		u.runs[s] += runs[s]
+		if runs[s] > 0 {
+			u.testRuns[s] = append(u.testRuns[s], testRun{test: i, runs: runs[s]})
+		}
 		if site.Constant || site.Init || runs[s] > 0 {
 			u.covering[s] = append(u.covering[s], i)
 		}
 	}
-	return clean, nil
 }
 
 // readCoverage reads the profile a test process wrote together with what
@@ -2114,7 +2131,7 @@ func (r *runner) batches(ctx context.Context, u *unit, j job, res *Mutant, group
 		if provisional {
 			runCtx = provisionally(ctx, &mark)
 		}
-		decided, err := r.covering(runCtx, u, res, g, bin, env)
+		decided, err := r.covering(runCtx, u, res, g, bin, u.groupHitLimit(env, j.site, g))
 		if err != nil {
 			return false, nil, err
 		}
@@ -2753,6 +2770,48 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 		r.retriedInTime.Add(1)
 	}
 	return res, err
+}
+
+// testRun is how many times a test, run alone, ran a site.
+type testRun struct {
+	test int
+	runs int64
+}
+
+// groupHitLimit returns env with the run count that stops the mutant of
+// site as an endless loop set from the tests g, instead of from the whole
+// suite, when that is lower: a test that runs the site a million times
+// would otherwise let a mutant spin a hundred million times in a run of
+// tests that run it ten. A limit env raised from the suite's stays raised
+// by the same factor.
+func (u *unit) groupHitLimit(env []string, site int, g []int) []string {
+	if site < 0 || site >= len(u.testRuns) {
+		return env
+	}
+	var runs int64
+	for _, tr := range u.testRuns[site] {
+		if slices.Contains(g, tr.test) {
+			runs += tr.runs
+		}
+	}
+	base := hitLimit(u.runs[site])
+	for i, kv := range env {
+		v, ok := strings.CutPrefix(kv, schemata.EnvHitLimit+"=")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n <= 0 || runs == 0 {
+			return env
+		}
+		if limit := hitLimit(runs) * max(n/base, 1); limit < n {
+			out := slices.Clone(env)
+			out[i] = schemata.EnvHitLimit + "=" + strconv.FormatInt(limit, 10)
+			return out
+		}
+		return env
+	}
+	return env
 }
 
 // raiseHitLimit returns env with the run count that stops a mutant as an
