@@ -1400,14 +1400,14 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 // limit could not end.
 func TestExecuteDoesNotRunABlockedRunAgain(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux tells how long a process waited for a processor")
+	}
 	r := newRunner(Options{}, "", 1)
 	run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", "exec sleep 5"}, Timeout: 300 * time.Millisecond}
 	res, err := r.execute(context.Background(), &unit{}, run, share, 0)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if runtime.GOOS != "linux" {
-		t.Skip("only Linux tells how long a process waited for a processor")
 	}
 	if !res.TimedOut || r.retried.Load() != 0 || r.blocked.Load() != 1 {
 		t.Errorf("timed out %t, %d second runs, %d blocked; want a timeout, no second run and one blocked", res.TimedOut, r.retried.Load(), r.blocked.Load())
