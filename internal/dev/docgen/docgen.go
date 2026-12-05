@@ -176,66 +176,45 @@ func featuresBrief(text string) string {
 	line(rows[0])
 	line(rows[1])
 	for _, r := range rows[2:] {
-		if len(r) < len(rows[0]) || strings.TrimSpace(r[keep[1]]) != "yes" {
-			continue
-		}
-		alone := true
-		for _, i := range keep[2:] {
-			if strings.TrimSpace(r[i]) == "yes" {
-				alone = false
-			}
-		}
-		if alone {
+		if len(r) >= len(rows[0]) && onlyFirst(r, keep[1:]) {
 			line(r)
 		}
 	}
 	return b.String()
 }
 
+// onlyFirst reports whether, of the cells of row at cols, the first is yes
+// and none of the others is.
+func onlyFirst(row []string, cols []int) bool {
+	if strings.TrimSpace(row[cols[0]]) != "yes" {
+		return false
+	}
+	for _, i := range cols[1:] {
+		if strings.TrimSpace(row[i]) == "yes" {
+			return false
+		}
+	}
+	return true
+}
+
 // speedLinkRE matches the line that names a measured package, such as
 // "[github.com/spf13/cobra](https://...) at adbc881".
 var speedLinkRE = regexp.MustCompile(`^\[([^\]]+)\]\(([^)]+)\) at `)
+
+// speedRow is a measured package of the speed tables: the wall time of
+// each tool's default run and, for a tool whose default run left no
+// report, that of the run with a longer limit that stands in for it.
+type speedRow struct {
+	pkg, url     string
+	times, stand map[string]string
+}
 
 // speedBrief turns the speed tables into one: a row per package with
 // each tool's wall time and how many times as long as gomagi each other
 // tool took, in the order of the columns, every tool run as it is by
 // default.
 func speedBrief(text string) string {
-	type row struct {
-		pkg, url string
-		times    map[string]string
-		// stand holds, for a tool whose default run left no report, the
-		// run with a longer limit that stands in for it.
-		stand map[string]string
-	}
-	var tools []string
-	var rows []row
-	for line := range strings.SplitSeq(text, "\n") {
-		if m := speedLinkRE.FindStringSubmatch(line); m != nil {
-			rows = append(rows, row{strings.TrimPrefix(m[1], "github.com/"), m[2], map[string]string{}, map[string]string{}})
-			continue
-		}
-		cells := strings.Split(strings.Trim(line, "|"), "|")
-		if len(rows) == 0 || len(cells) < 3 || !strings.HasPrefix(line, "| ") {
-			continue
-		}
-		tool, wall := strings.TrimSpace(cells[0]), strings.TrimSpace(cells[1])
-		failed := strings.HasPrefix(strings.TrimSpace(cells[2]), "no report")
-		r := &rows[len(rows)-1]
-		if base, ok := strings.CutSuffix(tool, " with "+standIn); ok && !failed {
-			r.stand[base] = wall
-			continue
-		}
-		if tool == "Tool" || strings.Contains(tool, " with ") || strings.Contains(tool, "`") {
-			continue
-		}
-		if !slices.Contains(tools, tool) {
-			tools = append(tools, tool)
-		}
-		if !failed {
-			r.times[tool] = wall
-		}
-	}
+	tools, rows := speedRows(text)
 	if len(tools) == 0 {
 		return ""
 	}
@@ -259,18 +238,8 @@ func speedBrief(text string) string {
 			table.WriteString(" " + cell + " |")
 		}
 		var ratios []string
-		b, okB := wallSeconds(wall[base])
 		for _, t := range tools[1:] {
-			bound, rest := "", wall[t]
-			if r, ok := strings.CutPrefix(rest, ">"); ok {
-				bound, rest = ">", r
-			}
-			o, okO := wallSeconds(rest)
-			if !okB || !okO || b == 0 {
-				ratios = append(ratios, "-")
-				continue
-			}
-			ratios = append(ratios, bound+times(o/b))
+			ratios = append(ratios, ratio(wall[base], wall[t]))
 		}
 		table.WriteString(" " + strings.Join(ratios, " / ") + " |\n")
 	}
@@ -284,6 +253,55 @@ func speedBrief(text string) string {
 		table.WriteString("\n† The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; " + note + ".\n")
 	}
 	return table.String()
+}
+
+// speedRows reads the speed tables: the tools, in the order of their
+// first rows, and a row per measured package.
+func speedRows(text string) ([]string, []speedRow) {
+	var tools []string
+	var rows []speedRow
+	for line := range strings.SplitSeq(text, "\n") {
+		if m := speedLinkRE.FindStringSubmatch(line); m != nil {
+			rows = append(rows, speedRow{strings.TrimPrefix(m[1], "github.com/"), m[2], map[string]string{}, map[string]string{}})
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		if len(rows) == 0 || len(cells) < 3 || !strings.HasPrefix(line, "| ") {
+			continue
+		}
+		tool, wall := strings.TrimSpace(cells[0]), strings.TrimSpace(cells[1])
+		failed := strings.HasPrefix(strings.TrimSpace(cells[2]), "no report")
+		r := &rows[len(rows)-1]
+		if base, ok := strings.CutSuffix(tool, " with "+standIn); ok && !failed {
+			r.stand[base] = wall
+			continue
+		}
+		if tool == "Tool" || strings.Contains(tool, " with ") || strings.Contains(tool, "`") {
+			continue
+		}
+		if !slices.Contains(tools, tool) {
+			tools = append(tools, tool)
+		}
+		if !failed {
+			r.times[tool] = wall
+		}
+	}
+	return tools, rows
+}
+
+// ratio is how many times as long as base the wall time other is, with
+// the > of a run stopped at a limit kept, or - when either is missing.
+func ratio(base, other string) string {
+	bound, rest := "", other
+	if r, ok := strings.CutPrefix(rest, ">"); ok {
+		bound, rest = ">", r
+	}
+	b, okB := wallSeconds(base)
+	o, okO := wallSeconds(rest)
+	if !okB || !okO || b == 0 {
+		return "-"
+	}
+	return bound + times(o/b)
 }
 
 // standIn is the setting of the run that stands in for a tool's default
