@@ -1046,6 +1046,11 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		u.full, u.fullCPU = full.Elapsed, full.CPU
 		base <- err
 	}()
+	beside := make(chan collision, 1)
+	go func() {
+		res, err := r.copySuite(measuring, u)
+		beside <- collision{res, err}
+	}()
 	var again []int
 	err = parallel(measuring, r.opts.Workers, len(tests), func(_, i int) error {
 		clean, err := r.cover(measuring, u, i, covdata, &mu, false)
@@ -1062,7 +1067,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err != nil {
 		return err
 	}
-	if err := r.collide(ctx, u); err != nil {
+	if err := r.collide(u, <-beside); err != nil {
 		return err
 	}
 	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
@@ -1635,48 +1640,49 @@ func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, a
 	return res, err
 }
 
-// collide runs two copies of the whole suite at once, as mutants run the
-// same tests side by side, the second collideSkew after the first. Each
-// test ran once while it was measured, so a test that holds a fixed
-// resource, such as a port or a file, never met a copy of itself; when a
-// copy fails here, though the suite passed alone,
-// the runs that include a failing test run alone, and every run does when
-// no test is named.
-func (r *runner) collide(ctx context.Context, u *unit) error {
+// collision is the run of a copy of the whole suite beside the first
+// run of the suite without a mutant and the tests measured alone.
+type collision struct {
+	res gotool.Result
+	err error
+}
+
+// copySuite runs a copy of the whole suite collideSkew after the suite
+// without a mutant starts, beside it and the tests measured alone, as
+// mutants run the same tests side by side. Each test runs once while it is
+// measured, so a test that holds a fixed resource, such as a port or a
+// file, would otherwise never meet a copy of itself. With one worker no
+// runs go side by side, and none runs.
+func (r *runner) copySuite(ctx context.Context, u *unit) (gotool.Result, error) {
 	if r.opts.Workers < 2 {
+		return gotool.Result{Passed: true}, nil
+	}
+	select {
+	case <-time.After(collideSkew):
+	case <-ctx.Done():
+		return gotool.Result{}, ctx.Err()
+	}
+	// A run of the suite alone, as the suite without a mutant runs again
+	// when it fails beside others, waits for the copy.
+	defer r.hold(false)()
+	return r.execute(ctx, u, gotool.Run{
+		Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{Timeout: suiteLimit}.Args(),
+		Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+	}, share, 0)
+}
+
+// collide marks the tests that failed in the copy of the suite c, though
+// the suite passed without a mutant, as colliding: the runs that include
+// one run alone, and every run does when the copy names no test.
+func (r *runner) collide(u *unit, c collision) error {
+	if c.err != nil {
+		return c.err
+	}
+	if c.res.Passed {
 		return nil
 	}
-	runs := make([]gotool.Result, 2)
-	// Only the two copies run, so a failure is theirs.
-	release := r.hold(true)
-	err := parallel(ctx, 2, 2, func(_, i int) error {
-		if i == 1 {
-			select {
-			case <-time.After(collideSkew):
-			case <-ctx.Done():
-				return ctx.Err()
-			}
-		}
-		res, err := r.execute(ctx, u, gotool.Run{
-			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
-			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
-		}, share, 0)
-		runs[i] = res
-		return err
-	})
-	release()
-	if err != nil {
-		return err
-	}
-	var failed []string
-	for _, run := range runs {
-		if !run.Passed {
-			failed = append(failed, run.Failed...)
-		}
-	}
-	if len(failed) == 0 && runs[0].Passed && runs[1].Passed {
-		return nil
-	}
+	failed := slices.Clone(c.res.Failed)
+	failed = append(failed, c.res.Hung...)
 	slices.Sort(failed)
 	failed = slices.Compact(failed)
 	if !u.markColliding(failed) {

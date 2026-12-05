@@ -295,9 +295,12 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	if len(pkgs) != 1 {
 		t.Fatalf("got %d packages, want 1", len(pkgs))
 	}
-	const want = "example.com/partcollide: TestCap failed beside a copy of the suite and passed alone; the runs that include it run one at a time"
-	if !strings.Contains(progress.String(), want) {
-		t.Errorf("the progress does not name only TestCap:\n%s", progress.String())
+	// The suite without a mutant and the copy of it run side by side, so
+	// either may be the one TestCap fails in.
+	besideCopy := "example.com/partcollide: TestCap failed beside a copy of the suite and passed alone; the runs that include it run one at a time"
+	besideOthers := "example.com/partcollide: TestCap failed beside other test processes and passed alone; the runs that include it run one at a time"
+	if p := progress.String(); !strings.Contains(p, besideCopy) && !strings.Contains(p, besideOthers) {
+		t.Errorf("the progress does not name only TestCap:\n%s", p)
 	}
 	got := map[string]Status{}
 	for _, m := range pkgs[0].Mutants {
@@ -2078,9 +2081,9 @@ func TestSettleRunsTheTestsSetApart(t *testing.T) { //nolint:tparallel // t.Para
 	}
 }
 
-// TestCollideFindsTestsThatFailBesideACopyOfTheSuite runs two copies of a
-// script suite side by side.
-func TestCollideFindsTestsThatFailBesideACopyOfTheSuite(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+// TestCollideFindsTestsThatFailInTheCopyOfTheSuite runs a copy of a
+// script suite and marks what failed in it.
+func TestCollideFindsTestsThatFailInTheCopyOfTheSuite(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
@@ -2090,15 +2093,9 @@ func TestCollideFindsTestsThatFailBesideACopyOfTheSuite(t *testing.T) { //nolint
 		collides []bool
 		note     string
 	}{
-		{"a suite that passes beside its copy", "echo PASS", []bool{false, false}, ""},
+		{"a copy that passes", "echo PASS", []bool{false, false}, ""},
 		{"a named test collides", failing("TestB"), []bool{false, true}, "example.com/p: TestB failed beside a copy of the suite and passed alone; the runs that include it run one at a time"},
-		// The first copy takes the directory and fails without naming a
-		// test; the second passes.
-		{
-			"a copy that fails without a name makes every test collide", `mkdir "$(dirname "$0")/taken" 2>/dev/null && exit 1; exit 0`,
-			[]bool{true, true},
-			"example.com/p: the suite failed beside a copy of itself and passed alone; its mutants run one at a time",
-		},
+		{"a copy that fails without a name makes every test collide", "exit 1", []bool{true, true}, "example.com/p: the suite failed beside a copy of itself and passed alone; its mutants run one at a time"},
 	}
 	bins := make([]string, len(cases))
 	for i, c := range cases {
@@ -2110,7 +2107,9 @@ func TestCollideFindsTestsThatFailBesideACopyOfTheSuite(t *testing.T) { //nolint
 			t.Parallel()
 			var progress notes
 			u := scriptUnit(bins[i], []string{"TestA", "TestB"})
-			if err := newRunner(Options{Workers: 2, Observer: &progress}, "", 1).collide(context.Background(), u); err != nil {
+			r := newRunner(Options{Workers: 2, Observer: &progress}, "", 1)
+			res, err := r.copySuite(context.Background(), u)
+			if err := r.collide(u, collision{res, err}); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(u.collides, c.collides) || progress.String() != c.note {
