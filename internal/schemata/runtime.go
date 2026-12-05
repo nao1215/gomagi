@@ -15,6 +15,10 @@ const (
 	EnvActive = "GOMAGI_ACTIVE"
 	// EnvHitLimit caps how often the active mutant may run before the process stops itself as an endless loop.
 	EnvHitLimit = "GOMAGI_HIT_LIMIT"
+	// EnvLoopLimit caps how many iterations the loops of the active
+	// mutant's function may run, all together, before the process stops
+	// itself as an endless loop.
+	EnvLoopLimit = "GOMAGI_LOOP_LIMIT"
 	// EnvMemoryLimit caps the memory the Go runtime may hold, in bytes,
 	// before the process stops itself.
 	EnvMemoryLimit = "GOMAGI_MEMORY_LIMIT"
@@ -45,7 +49,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory)
+	fmt.Fprintf(b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory, EnvLoopLimit)
 	fmt.Fprintf(b, noteCore, EnvChildLog)
 	for _, h := range binaryHelpers {
 		fmt.Fprintf(b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
@@ -136,6 +140,10 @@ var (
 	_gomagiLimit  = _gomagiNoLimit(_gomagiEnv(%[2]q))
 	_gomagiMemory = _gomagiEnv(%[3]q)
 	_gomagiHits   _gomagiAtomic.Int64
+	// _gomagiLoops counts the iterations of the loops of the switched copy
+	// of the active mutant's function, up to _gomagiLoopLimit.
+	_gomagiLoops     _gomagiAtomic.Int64
+	_gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[6]q))
 )
 
 // _gomagiNoLimit returns n, or with n zero the greatest count, which the
@@ -177,6 +185,17 @@ func _gomagiIn(lo, hi int) bool {
 	return _gomagiActive >= lo && _gomagiActive <= hi
 }
 
+// _gomagiTick counts an iteration of a loop of a switched copy, which runs
+// only while one of its function's mutants is active.
+func _gomagiTick() { _gomagiTicks(1) }
+
+// _gomagiTicks counts n iterations of the loops of a switched copy.
+func _gomagiTicks(n int64) {
+	if _gomagiLoops.Add(n) > _gomagiLoopLimit {
+		panic(_gomagiEndless{loops: true})
+	}
+}
+
 // _gomagiPick returns 1 when mutant a is active, 2 when b is, and 0
 // otherwise, counting the run as _gomagiOn does. It lets a helper with two
 // mutants check both within the inlining budget.
@@ -198,9 +217,13 @@ func _gomagiPick(a, b int) int {
 // runtime asks a panic that ends the process for its message after the
 // deferred calls ran, and so does code that recovers it and prints it;
 // either way the process ends then with the exit code of an endless loop.
-type _gomagiEndless struct{}
+type _gomagiEndless struct{ loops bool }
 
-func (_gomagiEndless) Error() string {
+func (e _gomagiEndless) Error() string {
+	if e.loops {
+		_gomagiStop(%[4]d, "gomagi: the loops of the mutant's function ran more than "+_gomagiStrconv.FormatInt(_gomagiLoopLimit, 10)+" times; stopping it as an endless loop\n")
+		return ""
+	}
 	_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
 	return ""
 }

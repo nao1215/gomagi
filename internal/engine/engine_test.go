@@ -147,6 +147,10 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// millions of iterations stopped itself as endless with a mutant
 		// that only adds one.
 		{"longloop", map[string]Status{"9:16 CONDITIONALS_BOUNDARY": Lived, "9:16 CONDITIONALS_NEGATION": Killed, "9:22 INCREMENT_DECREMENT": TimedOut}, true, false},
+		// b += 5 turned into b -= 5 wraps the unsigned b, and the inner loop
+		// then runs for ages while the mutated line runs once per outer
+		// iteration; the iterations of the function's loops stop it.
+		{"innerloop", map[string]Status{"10:5 INVERT_ASSIGNMENTS": TimedOut}, true, false},
 		// A test that builds the command with go build built the original
 		// sources, so a mutant only that test detects lived.
 		{"builds", map[string]Status{"13:35 ARITHMETIC_BASE": Killed}, false, false},
