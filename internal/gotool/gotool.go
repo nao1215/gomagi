@@ -623,6 +623,79 @@ func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
 	return slices.Compact(dirs), nil
 }
 
+// BuildFiles returns, by absolute path, every file the go command reads to
+// build the tests of o.ImportPath from the packages LocalDeps names: their
+// Go, cgo, C, assembly and object files, and the files they embed. A file
+// of their directories that no build reads, as a README, is not one.
+func BuildFiles(ctx context.Context, o BuildOptions) ([]string, error) {
+	fields := []string{
+		"ImportPath", "Dir", "Module", "GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
+		"SwigFiles", "SwigCXXFiles", "SysoFiles", "EmbedFiles", "TestGoFiles", "XTestGoFiles", "TestEmbedFiles", "XTestEmbedFiles",
+	}
+	args := []string{"list", "-deps", "-test", "-buildvcs=false", "-json=" + strings.Join(fields, ",")}
+	if o.Tags != "" {
+		args = append(args, "-tags", o.Tags)
+	}
+	args = append(args, o.ImportPath)
+	cmd := goCommand(ctx, o.ModuleDir, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list -deps %s: %w: %s", o.ImportPath, err, strings.TrimSpace(stderr.String()))
+	}
+	var files []string
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for dec.More() {
+		var p listedPackage
+		if err := dec.Decode(&p); err != nil {
+			return nil, fmt.Errorf("go list -deps %s: %w", o.ImportPath, err)
+		}
+		files = append(files, p.buildFiles(o.ImportPath)...)
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
+}
+
+// listedPackage is what BuildFiles asks go list about each package.
+type listedPackage struct {
+	ImportPath string
+	Dir        string
+	Module     *struct {
+		Main    bool
+		Replace *struct{ Version string }
+	}
+	GoFiles, CgoFiles, CFiles, CXXFiles, MFiles, HFiles, FFiles, SFiles, SwigFiles, SwigCXXFiles, SysoFiles []string
+	EmbedFiles, TestGoFiles, XTestGoFiles, TestEmbedFiles, XTestEmbedFiles                                  []string
+}
+
+// buildFiles returns the files of p that a build of the tests of target
+// reads, none when p is outside the module and every local replacement.
+func (p listedPackage) buildFiles(target string) []string {
+	// A local replacement has a directory and no version.
+	if p.Module == nil || !p.Module.Main && (p.Module.Replace == nil || p.Module.Replace.Version != "") {
+		return nil
+	}
+	lists := [][]string{
+		p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.FFiles, p.SFiles, p.SwigFiles,
+		p.SwigCXXFiles, p.SysoFiles, p.EmbedFiles,
+	}
+	// Every package names its test files, but only those of target are
+	// built.
+	if p.ImportPath == target {
+		lists = append(lists, p.TestGoFiles, p.XTestGoFiles, p.TestEmbedFiles, p.XTestEmbedFiles)
+	}
+	var files []string
+	for _, f := range slices.Concat(lists...) {
+		// The test main package the go command writes is in its cache, by
+		// absolute path, and no file of the module.
+		if !filepath.IsAbs(f) {
+			files = append(files, filepath.Join(p.Dir, f))
+		}
+	}
+	return files
+}
+
 // buildEnv are the go command's settings that change what a build of dir
 // produces: the Go version, the target platform and its instruction set
 // levels, experiments, flags, cgo, and the workspace, whose go.work can

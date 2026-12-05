@@ -136,6 +136,10 @@ type Options struct {
 	// everything that can change them; a package whose hash is stored is
 	// reported from there without building or running anything.
 	CacheDir string
+	// CacheMutants, with CacheDir, keeps the outcome of each mutant of a
+	// package whose result is not stored by what the mutant depends on, and
+	// runs only the mutants of which some of that changed.
+	CacheMutants bool
 	// MoveDir is where Go files that mutants write into a package directory
 	// are moved, under the import path of the package; empty means a
 	// directory named after the time of the run in the user's cache
@@ -491,6 +495,19 @@ type unit struct {
 	inputsMu   sync.Mutex
 	inputs     testInputs
 	inputsLost bool
+	// digests holds, by index in tests and with CacheMutants, a hash of the
+	// code each test ran alone; mutantCommon and mutantKeys are what all
+	// the mutants and each of them, by ID, depend on.
+	digests       []string
+	mutantCommon  string
+	decls         map[string]string
+	mutantKeys    map[int]string
+	mutantSites   map[int]int
+	reusedEntries map[int]mutantEntry
+	// aloneKills marks, by mutant ID and under aloneMu, the kills that
+	// stood by the failing tests run alone.
+	aloneMu    sync.Mutex
+	aloneKills map[int]bool
 	// again lists the mutants a run of which ended without its log; they
 	// run again when the result is next read from the cache. reuse holds,
 	// by ID, the outcomes read from the cache that need no run.
@@ -574,12 +591,12 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		}
 		u.inputs = cached.Inputs
 	}
-	defer func() {
-		if err := u.residents.close(); err != nil {
-			r.note(u, "%s: a test binary that served runs: %v", p.ImportPath, err)
-		}
-	}()
 	res, err := r.run(ctx, p, u, res, index)
+	// The serving processes end before the result is stored: what their
+	// tests read is in their logs.
+	if err := u.residents.close(); err != nil {
+		r.note(u, "%s: a test binary that served runs: %v", p.ImportPath, err)
+	}
 	switch {
 	case key == "" || err != nil:
 	case u.inputsLost:
@@ -588,6 +605,9 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		slices.Sort(u.again)
 		if err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again)); err != nil {
 			r.note(u, "%s: could not store the result in the cache: %v", p.ImportPath, err)
+		}
+		if err := r.storeMutants(u, res); err != nil {
+			r.note(u, "%s: could not store the mutants in the cache: %v", p.ImportPath, err)
 		}
 	}
 	return res, err
@@ -1148,6 +1168,15 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	lines, err := readCoverage(ctx, u, profile, children)
 	if err != nil {
 		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
+	}
+	if r.opts.CacheMutants {
+		digest := blockDigest(u, lines)
+		mu.Lock()
+		if len(u.digests) != len(u.tests) {
+			u.digests = make([]string, len(u.tests))
+		}
+		u.digests[i] = digest
+		mu.Unlock()
 	}
 	// The sites are matched outside the lock: the tests measured at the
 	// same time only wait for the merge.
@@ -2066,6 +2095,9 @@ func (r *runner) first(ctx context.Context, u *unit, w int, j job) (_ Mutant, op
 }
 
 func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
+	if r.opts.CacheMutants && r.opts.CacheDir != "" {
+		r.reuseMutants(ctx, u)
+	}
 	jobs, results, reused := jobs(u)
 	// A result from the cache is reported as the run that made it reported
 	// it, a separate build that did not compile included.
@@ -2346,10 +2378,11 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 	if !outcome(res, run) {
 		return false, nil
 	}
-	if res.Status != Killed || len(g) == 1 {
+	if res.Status == Killed && (len(g) == 1 || r.killedAlone(run, last)) {
+		u.noteKilledAlone(res.ID)
 		return true, nil
 	}
-	if r.killedAlone(run, last) {
+	if res.Status != Killed {
 		return true, nil
 	}
 	if ok, err := r.passTogether(ctx, u, g); err != nil || ok {
@@ -2873,7 +2906,7 @@ func (u *unit) execute(ctx context.Context, run gotool.Run, parts, mutant int) (
 // launch starts one test process of u, as execute does, once the caller
 // holds its part of the pool.
 func (u *unit) launch(ctx context.Context, run gotool.Run, mutant int) (gotool.Result, error) {
-	if run.Resident != nil && u.serving && run.Bin == u.bin && mutant != 0 && !u.logInputs {
+	if run.Resident != nil && u.serving && run.Bin == u.bin && mutant != 0 {
 		if res, decided, err := u.residentRun(ctx, run, mutant); err != nil || decided {
 			return res, err
 		}
@@ -2903,6 +2936,22 @@ func (u *unit) launch(ctx context.Context, run gotool.Run, mutant int) (gotool.R
 		u.inputsLost = true
 	}
 	return res, err
+}
+
+// servedLog takes what the tests of a served run read, from the log it
+// wrote at log, into u's inputs. A run that ended its process before it
+// wrote the log, as a panic does, leaves what mutant made its tests read
+// unknown, so the mutant runs again rather than come from the cache.
+func (u *unit) servedLog(log string, mutant int) {
+	got, err := gotool.ReadServedLog(log, u.pkg.Dir)
+	_ = os.Remove(log) //nolint:errcheck // the work directory is removed at the end anyway.
+	u.inputsMu.Lock()
+	defer u.inputsMu.Unlock()
+	if err == nil {
+		u.inputs.add(got, u.pkg.ModuleDir)
+		return
+	}
+	u.again = append(u.again, mutant)
 }
 
 // stopped reports whether gomagi, or the mutant guard inside the test

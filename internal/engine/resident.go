@@ -49,6 +49,12 @@ type residents struct {
 	// that process reported failing as it ended.
 	died     map[int]bool
 	failedIn map[int][]string
+	// logs, when set, names the directory where each served run logs what
+	// its tests read, and logged gets the log once the run ended, with the
+	// mutant it ran; logsMade counts the logs.
+	logs     string
+	logged   func(log string, mutant int)
+	logsMade int
 }
 
 // account adds a served run that took spent, which a process of its own
@@ -116,12 +122,13 @@ func (rs *residents) stop(err error) {
 	}
 }
 
-// end closes p and keeps what closing it returned.
+// end closes p and keeps what closing it returned, then hands over what
+// its tests read.
 func (rs *residents) end(p *resident) {
 	if err := p.w.Close(); err != nil {
 		rs.mu.Lock()
-		defer rs.mu.Unlock()
 		rs.errs = append(rs.errs, err)
+		rs.mu.Unlock()
 	}
 }
 
@@ -240,6 +247,9 @@ func dropServe(u *unit, errs []gotool.CompileError) bool {
 // once the binary is built.
 func (r *runner) startServing(u *unit) {
 	if u.serving {
+		if u.logInputs {
+			u.residents.logs, u.residents.logged = u.work, u.servedLog
+		}
 		u.residents.start = gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Memory: r.opts.MemoryLimit, TempRoot: r.tmp}
 	}
 }
@@ -317,7 +327,7 @@ func (u *unit) serve(ctx context.Context, run gotool.Run, mutant int) (gotool.Re
 	var spent time.Duration
 	var out []byte
 	for _, test := range run.Resident {
-		res, alive, err := p.run(ctx, test, run.Env, time.Until(deadline))
+		res, alive, err := u.residents.runLogged(ctx, p, test, run.Env, time.Until(deadline), mutant)
 		spent += res.Elapsed
 		out = append(out, res.Output...)
 		res.Elapsed, res.Output = spent, out
@@ -338,7 +348,7 @@ func (u *unit) serve(ctx context.Context, run gotool.Run, mutant int) (gotool.Re
 		if res.Passed {
 			continue
 		}
-		check, alive, err := p.run(ctx, test, withActive(run.Env, 0), run.Timeout)
+		check, alive, err := u.residents.runLogged(ctx, p, test, withActive(run.Env, 0), run.Timeout, mutant)
 		if err != nil {
 			return check, false, err
 		}
@@ -354,13 +364,41 @@ func (u *unit) serve(ctx context.Context, run gotool.Run, mutant int) (gotool.Re
 	return gotool.Result{Passed: true, Elapsed: spent, Output: out}, false, nil
 }
 
+// runLogged is p.run, logging what the tests read when rs logs: each run
+// gets a log of its own, as m.Run() writes the log anew, and hands it over
+// with the mutant it served once the run ended.
+func (rs *residents) runLogged(ctx context.Context, p *resident, test string, env []string, timeout time.Duration, mutant int) (gotool.Result, bool, error) {
+	if rs.logs == "" {
+		return p.run(ctx, test, env, timeout, "")
+	}
+	rs.mu.Lock()
+	rs.logsMade++
+	log := filepath.Join(rs.logs, "testlog-served-"+strconv.Itoa(rs.logsMade))
+	rs.mu.Unlock()
+	// After its first run, m.Run() appends to the log it names and does not
+	// create it.
+	if err := os.WriteFile(log, nil, 0o600); err != nil {
+		return gotool.Result{}, false, err
+	}
+	res, alive, err := p.run(ctx, test, env, timeout, log)
+	if err == nil && !alive && stopped(res) {
+		// gomagi stopped the run for its time or memory before it wrote
+		// the log, and the outcome comes from the mutant's own behavior.
+		_ = os.Remove(log) //nolint:errcheck // the work directory is removed at the end anyway.
+		return res, alive, err
+	}
+	rs.logged(log, mutant)
+	return res, alive, err
+}
+
 // run runs test in the serving process with env set and the variables the
-// last run set but env does not unset.
-func (p *resident) run(ctx context.Context, test string, env []string, timeout time.Duration) (gotool.Result, bool, error) {
+// last run set but env does not unset, logging what its tests read at log
+// when that is set.
+func (p *resident) run(ctx context.Context, test string, env []string, timeout time.Duration, log string) (gotool.Result, bool, error) {
 	if timeout <= 0 {
 		return gotool.Result{TimedOut: true}, false, nil
 	}
-	req := gotool.WorkerRequest{Test: test, Set: env}
+	req := gotool.WorkerRequest{Test: test, Set: env, Log: log}
 	now := map[string]bool{}
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")

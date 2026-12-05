@@ -191,6 +191,46 @@ func TestLocalDepsIncludesAReplacedSiblingModule(t *testing.T) {
 	}
 }
 
+// TestBuildFilesListsWhatABuildReads: the Go files, assembly and embedded
+// files of the package and of a replaced sibling module, its tests, and no
+// file a build does not read.
+func TestBuildFilesListsWhatABuildReads(t *testing.T) {
+	t.Parallel()
+	root := writeTree(t, map[string]string{
+		"app/go.mod":       "module example.com/app\n\ngo 1.26\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ../dep\n",
+		"app/app.go":       "package app\n\nimport (\n\t_ \"embed\"\n\n\t\"example.com/dep\"\n)\n\n//go:embed data.txt\nvar data string\n\n// F adds one to dep.Input.\nfunc F() int { return dep.Input() + len(data) }\n",
+		"app/app_test.go":  "package app\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { _ = F() }\n",
+		"app/data.txt":     "x",
+		"app/README.md":    "not built",
+		"app/other_x.go":   "//go:build never\n\npackage app\n",
+		"dep/go.mod":       "module example.com/dep\n\ngo 1.26\n",
+		"dep/dep.go":       "package dep\n\n// Input returns two.\nfunc Input() int\n",
+		"dep/dep_amd64.s":  "TEXT ·Input(SB),4,$0-8\n\tMOVQ $2, ret+0(FP)\n\tRET\n",
+		"dep/dep_arm64.s":  "TEXT ·Input(SB),4,$0-8\n\tMOVD $2, R0\n\tMOVD R0, ret+0(FP)\n\tRET\n",
+		"dep/dep_other.go": "//go:build !amd64 && !arm64\n\npackage dep\n\n// Input returns two.\nfunc Input() int { return 2 }\n",
+		"dep/dep_test.go":  "package dep\n\nimport \"testing\"\n\nfunc TestInput(t *testing.T) { _ = Input() }\n",
+	})
+	app, dep := filepath.Join(root, "app"), filepath.Join(root, "dep")
+	got, err := BuildFiles(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{filepath.Join(app, "app.go"), filepath.Join(app, "app_test.go"), filepath.Join(app, "data.txt"), filepath.Join(dep, "dep.go")}
+	switch runtime.GOARCH {
+	case "amd64", "arm64":
+		want = append(want, filepath.Join(dep, "dep_"+runtime.GOARCH+".s"))
+	default:
+		want = append(want, filepath.Join(dep, "dep_other.go"))
+	}
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("BuildFiles =\n%v\nwant\n%v", got, want)
+	}
+	if _, err := BuildFiles(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/none", Tags: "x"}); err == nil {
+		t.Error("BuildFiles of a missing package returned no error")
+	}
+}
+
 func TestEnvNamesTheToolchain(t *testing.T) {
 	t.Parallel()
 	got, err := Env(context.Background(), t.TempDir())

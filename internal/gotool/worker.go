@@ -22,6 +22,9 @@ type WorkerRequest struct {
 	Test  string
 	Set   []string
 	Unset []string
+	// Log, when set, is where the run logs what its tests read, as under
+	// -test.testlogfile; ReadServedLog reads it.
+	Log string `json:",omitempty"`
 }
 
 // Worker is a test binary kept running that runs one top-level test per

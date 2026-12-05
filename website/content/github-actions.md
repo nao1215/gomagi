@@ -72,6 +72,8 @@ jobs:
       - run: gomagi run --cache ./...
 ```
 
+`--cache-mutants` goes one step further for a package that did change. Each mutant keeps its outcome while what it depends on is unchanged: its function and its place there, the declarations outside the package's functions that code can use, go.mod, the other files the build reads, what the tests read, and each test it rests on, by that test's function and the code it ran without a mutant, as its coverage shows. A kill rests on the tests that killed it alone, any other outcome on every test that ran for it. An edit to one function then runs again only the mutants in it and those whose tests run it, and a file no build reads, as a README, changes nothing. When every mutant runs again, a note says what changed. A mutant that sends a test into code the test never ran without it, and that changed since, can keep an outcome it would no longer have; a run with `--cache` alone checks that.
+
 What the log does not show can still change an outcome without changing the result's key, as with go test's cache: files outside the module, a network service, the clock, an environment variable read while the package initializes, before the log starts, and what a child process the test starts reads. Leave the cache off for packages whose tests depend on those.
 
 ## setup-gomagi inputs

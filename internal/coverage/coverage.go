@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -81,6 +82,23 @@ func (e Executed) FirstIn(file string, from, to Pos) int64 {
 		return 0
 	}
 	return first.Count
+}
+
+// Ran calls fn once for each block of file that ran, in source order. A
+// block the profile lists more than once, as a child process's profile
+// adds it again, counts once.
+func (e Executed) Ran(file string, fn func(start, end Pos)) {
+	blocks := slices.Clone(e[file])
+	slices.SortFunc(blocks, func(a, b span) int { return cmp.Or(a.Start.compare(b.Start), a.End.compare(b.End)) })
+	var last *span
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Count == 0 || (last != nil && last.Start == b.Start && last.End == b.End) {
+			continue
+		}
+		fn(b.Start, b.End)
+		last = b
+	}
 }
 
 // Parse reads a profile written by -test.coverprofile. Only blocks of the
