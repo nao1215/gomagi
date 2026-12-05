@@ -40,6 +40,20 @@ Elapsed: 606ms
 
 The mutation score is killed / (killed + lived): of the mutants some test reaches, the share a test catches. Mutant coverage is the share of all mutants some test reaches.
 
+## Read the hints
+
+Before the totals, `HINT` lines name what a change to the tests would improve, and nothing when nothing stands out:
+
+| Hint | What to look at |
+|---|---|
+| A test ran many times and took a large share of the time | It sleeps or waits; a shorter wait makes both the tests and gomagi faster |
+| The mutants at some lines ran until the time limit | They block, and no test stops waiting sooner, as a test with a deadline would |
+| Tests fail beside another copy of the suite | They share a port, a file or an environment variable, so gomagi runs them one at a time |
+| A test failed without a mutant and then passed | It is flaky; a kill by it counts only when it repeats |
+| A test kept failing without a mutant after other tests | It depends on what an earlier test leaves behind, and gomagi stopped running it |
+
+`--output report.json` lists the same hints under `hints`, each with its kind, tests, mutant ids and the milliseconds it accounts for, for a program or an assistant to act on.
+
 ## Fix a lived mutant
 
 A lived mutant means one of two things: a test is missing, or the change cannot be observed.

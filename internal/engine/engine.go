@@ -194,6 +194,8 @@ type Package struct {
 	// Builds and Runs count the test binaries compiled and the test
 	// processes started, coverage runs included.
 	Builds, Runs int
+	// Hints are what a change to the package's tests would improve.
+	Hints []Hint
 }
 
 // startTimeout bounds runs whose length is not yet known.
@@ -545,6 +547,8 @@ type unit struct {
 	// every pause, as a test of elapsed time does on a busy machine. They
 	// no longer run, and the other tests decide the mutants.
 	broken []string
+	// costs is what the mutants' runs took, for the hints.
+	costs costs
 	// apart lists the colliding tests when the other tests of the package
 	// do not collide and each colliding test passes alone. Mutants run
 	// without them side by side, and settle runs them afterwards.
@@ -714,6 +718,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	u.guard = g
 	mutants, err := r.mutate(ctx, u)
 	res.Mutants = mutants
+	res.Hints = u.hints(mutants)
 	res.Mutation = time.Since(start)
 	res.Builds, res.Runs = int(u.builds.Load()), int(u.starts.Load())
 	undone, undoErr := g.undo()
@@ -2982,6 +2987,9 @@ func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 // time before it counts as timed out. A mutant that loops stops itself by
 // its run count instead; one that blocks waits out both runs.
 func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
+	if mutant != 0 {
+		defer u.charge(run, mutant, time.Now())
+	}
 	run = u.withoutBroken(run)
 	res, err := u.execute(ctx, run, parts, mutant)
 	if err == nil && res.ExitCode == schemata.ExitEndless {
@@ -3039,6 +3047,9 @@ func (r *runner) endlessAgain(ctx context.Context, u *unit, run gotool.Run, res 
 // with a higher count, as in execute; one it stops later stands, as the
 // second run of execute does.
 func (r *runner) executeLonger(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
+	if mutant != 0 {
+		defer u.charge(run, mutant, time.Now())
+	}
 	run = u.withoutBroken(run)
 	longer := run
 	longer.Timeout *= retryFactor

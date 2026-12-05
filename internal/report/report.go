@@ -92,6 +92,13 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 			}
 		}
 	}
+	for _, p := range pkgs {
+		for _, h := range p.Hints {
+			if _, err := fmt.Fprintf(w, "%s %s: %s\n", paint(yellow, "HINT"), p.ImportPath, h.Text); err != nil {
+				return fmt.Errorf("write report: %w", err)
+			}
+		}
+	}
 	t := Count(pkgs)
 	// A count is colored only when it is not zero, so the eye goes to what
 	// needs work.
@@ -137,6 +144,19 @@ type jsonReport struct {
 	Files         map[string]*jsonFile `json:"files"`
 	Framework     jsonFramework        `json:"framework"`
 	Performance   jsonPerformance      `json:"performance"`
+	// Hints are gomagi's own: what a change to the tests would improve.
+	Hints []jsonHint `json:"hints,omitempty"`
+}
+
+type jsonHint struct {
+	Package string   `json:"package"`
+	Kind    string   `json:"kind"`
+	Tests   []string `json:"tests,omitempty"`
+	// Mutants are the ids of the mutants the hint is about.
+	Mutants []string `json:"mutants,omitempty"`
+	// SpentMs is the run time the hint accounts for, in milliseconds.
+	SpentMs int64  `json:"spentMs,omitempty"`
+	Text    string `json:"text"`
 }
 
 type jsonThresholds struct {
@@ -239,12 +259,31 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 		}
 		f.Mutants = append(f.Mutants, jm)
 	}
+	r.Hints = hints(pkgs, mutants)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(r); err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// hints converts the hints of pkgs, naming each mutant by its id in the
+// report: its place in mutants, counted from one.
+func hints(pkgs []engine.Package, mutants []engine.Mutant) []jsonHint {
+	var out []jsonHint
+	for _, p := range pkgs {
+		for _, h := range p.Hints {
+			jh := jsonHint{Package: p.ImportPath, Kind: string(h.Kind), Tests: h.Tests, SpentMs: h.Spent.Milliseconds(), Text: h.Text}
+			for _, m := range h.Mutants {
+				if i := slices.IndexFunc(mutants, func(o engine.Mutant) bool { return o.File == m.File && o.ID == m.ID }); i >= 0 {
+					jh.Mutants = append(jh.Mutants, strconv.Itoa(i+1))
+				}
+			}
+			out = append(out, jh)
+		}
+	}
+	return out
 }
 
 // charColumn converts the 1-based byte column col of line in src, as the

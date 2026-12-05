@@ -273,6 +273,26 @@ func exactly(names []string) string {
 	return "^(" + strings.Join(quoted, "|") + ")$"
 }
 
+// Selected returns the top-level tests that args select with the
+// expression Selection.Args writes, and false when args select none by
+// name, as for the whole suite.
+func Selected(args []string) ([]string, bool) {
+	i := slices.Index(args, "-test.run")
+	if i < 0 || i+1 >= len(args) {
+		return nil, false
+	}
+	inner, prefixed := strings.CutPrefix(args[i+1], "^(")
+	inner, suffixed := strings.CutSuffix(inner, ")$")
+	if !prefixed || !suffixed || inner == "" {
+		return nil, false
+	}
+	names := strings.Split(inner, "|")
+	for k, n := range names {
+		names[k] = strings.ReplaceAll(n, `\`, "")
+	}
+	return names, true
+}
+
 // TestBinary names the test binary of the package importPath in dir as go
 // test names it: the last element of the path, or the one before a major
 // version suffix such as v2, then ".test". Tests may check the name, as

@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `HINT` lines before the totals name what a change to the tests would improve: a test that took a large share of the mutants' run time, mutants that ran until the time limit, tests that fail beside another copy of the suite, flaky tests and tests that depend on others. They are left out when nothing stands out. The JSON report lists them under `hints`, with kinds, tests, mutant ids and the milliseconds each accounts for.
+
 - `--cache-mutants`: `--cache`, and in a package that changed, each mutant keeps its outcome while what it depends on is unchanged: its function and its place there, the declarations outside the functions that code can use, the other files the build reads, and each test it rests on, by that test's function and the code it ran without a mutant. A kill rests on the tests that killed it alone, any other outcome on every test that ran for it. An edit to one function runs again the mutants in it and those whose tests run it; a file no build reads, as a README, changes nothing. When every mutant runs again, a note says what changed. A mutant that sends a test into code the test never ran without it, and that changed since, can keep an outcome it would no longer have. With `--workers 4`, run on each of the last 20 commits that changed Go files of nao1215/imaging in turn, the runs took 169s in all against 210s without the cache, a commit that changed one function 3.5 to 7s instead of about 10s; on the last 12 of nao1215/sqly, 348s against 409s. The outcomes differed from runs without the cache no more than two such runs differ from each other.
 ### Fixed
 

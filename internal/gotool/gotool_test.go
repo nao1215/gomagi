@@ -676,3 +676,15 @@ func TestExecuteStartsTheClockWithTheProcess(t *testing.T) {
 		t.Errorf("the run neither timed out nor passed: %+v", res)
 	}
 }
+
+func TestSelectedReadsWhatSelectionArgsWrote(t *testing.T) {
+	t.Parallel()
+	names := []string{"TestA", "ExampleB_c", "FuzzD"}
+	got, ok := Selected(Selection{Only: names, FailFast: true}.Args())
+	if !ok || !slices.Equal(got, names) {
+		t.Errorf("Selected = %v, %t; want %v", got, ok, names)
+	}
+	if _, ok := Selected(Selection{Skip: []string{"TestA"}}.Args()); ok {
+		t.Error("a run that skips tests selects none by name")
+	}
+}
