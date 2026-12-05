@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-06
+
 ### Added
 
 - `HINT` lines before the totals name what a change to the tests would improve: a test that took a large share of the mutants' run time, mutants that ran until the time limit, tests that fail beside another copy of the suite, flaky tests and tests that depend on others. They are left out when nothing stands out. The JSON report lists them under `hints`, with kinds, tests, mutant ids and the milliseconds each accounts for.
