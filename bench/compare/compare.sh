@@ -8,6 +8,8 @@
 # COMPARE_TARGETS and COMPARE_TOOLS, when set, are extended regular
 # expressions that the names of the targets and of the runs must match, to
 # measure some of them again, such as COMPARE_TOOLS='^gomagi'.
+# GOMAGI_VERSION, when set, labels the gomagi rows, as a release whose
+# code the working tree holds; git describe labels them otherwise.
 #
 # WORKDIR receives clones of the measured modules at fixed commits, the tools
 # at fixed versions, and one directory per run with its log, report and
@@ -26,7 +28,7 @@ mkdir -p "$work/tools" "$work/src" "$work/runs"
 # continues avito-tech/go-mutesting.
 GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
 GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
-(cd "$root" && go build -ldflags "-X github.com/nao1215/gomagi/internal/cli.Version=$(git describe --tags --always)" -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
+(cd "$root" && go build -ldflags "-X github.com/nao1215/gomagi/internal/cli.Version=${GOMAGI_VERSION:-$(git describe --tags --always)}" -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
 # Measured modules: name, repository, commit, package pattern, extra
 # environment. Each run covers the whole module, as gremlins does with the
