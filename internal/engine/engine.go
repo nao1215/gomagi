@@ -1546,18 +1546,18 @@ func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, par
 	if unsure {
 		repeats = unsureRepeats
 	}
-	alone := run
-	alone.Args = gotool.Selection{Only: first.Failed}.Args()
-	if run.Resident != nil {
-		// A serving process runs the failing tests alone too, instead
-		// of the whole batch up to them.
-		alone.Resident = u.topLevel(first.Failed)
+	alone := u.failingAlone(run, first.Failed)
+	// A first run that finished only with the longer time limit repeats
+	// with it.
+	repeat := r.execute
+	if first.Elapsed > run.Timeout {
+		repeat = r.executeLonger
 	}
 	res := first
 	for range repeats {
-		if res, err = r.execute(ctx, u, alone, parts, j.m.ID); err == nil && !failedByTests(res) && !slices.Equal(alone.Args, run.Args) {
+		if res, err = repeat(ctx, u, alone, parts, j.m.ID); err == nil && !failedByTests(res) && !slices.Equal(alone.Args, run.Args) {
 			alone = run
-			res, err = r.execute(ctx, u, run, parts, j.m.ID)
+			res, err = repeat(ctx, u, run, parts, j.m.ID)
 		}
 		if err != nil || !failedByTests(res) {
 			break
@@ -1567,6 +1567,17 @@ func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, par
 		r.passedAgain(u, first.Failed)
 	}
 	return res, alone.Args, unsure, err
+}
+
+// failingAlone returns run with only the tests failed selected. A serving
+// process runs them alone too, instead of the whole batch up to them.
+func (u *unit) failingAlone(run gotool.Run, failed []string) gotool.Run {
+	alone := run
+	alone.Args = gotool.Selection{Only: failed}.Args()
+	if run.Resident != nil {
+		alone.Resident = u.topLevel(failed)
+	}
+	return alone
 }
 
 // passedAgain marks the tests failed, which failed with a mutant and then
@@ -2890,22 +2901,7 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 	run.Args = u.skipBroken(run.Args)
 	res, err := u.execute(ctx, run, parts, mutant)
 	if err == nil && res.ExitCode == schemata.ExitEndless {
-		// The second run's outcome stands only when the run ends on its own;
-		// one that a guard or the clock stops is the endless loop it looked
-		// like, whichever guard trips first, as one that allocates as it loops
-		// may reach the memory limit before the higher count.
-		r.endless.Add(1)
-		higher := run
-		higher.Env = raiseHitLimit(run.Env, endlessRetryFactor)
-		again, againErr := u.execute(ctx, higher, parts, mutant)
-		if againErr != nil {
-			return again, againErr
-		}
-		if !stopped(again) {
-			r.endlessFinished.Add(1)
-			return again, nil
-		}
-		return res, nil
+		return r.endlessAgain(ctx, u, run, res, parts, mutant)
 	}
 	if err != nil || !res.TimedOut {
 		return res, err
@@ -2915,6 +2911,44 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 	res, err = u.execute(ctx, run, parts, mutant)
 	if err == nil && !res.TimedOut {
 		r.retriedInTime.Add(1)
+	}
+	return res, err
+}
+
+// endlessAgain runs run, whose run res the count stopped as an endless
+// loop, once more with endlessRetryFactor times the count. The second run's
+// outcome stands only when the run ends on its own; one that a guard or the
+// clock stops is the endless loop it looked like, whichever guard trips
+// first, as one that allocates as it loops may reach the memory limit
+// before the higher count.
+func (r *runner) endlessAgain(ctx context.Context, u *unit, run gotool.Run, res gotool.Result, parts, mutant int) (gotool.Result, error) {
+	r.endless.Add(1)
+	higher := run
+	higher.Env = raiseHitLimit(run.Env, endlessRetryFactor)
+	again, err := u.execute(ctx, higher, parts, mutant)
+	if err != nil {
+		return again, err
+	}
+	if !stopped(again) {
+		r.endlessFinished.Add(1)
+		return again, nil
+	}
+	return res, nil
+}
+
+// executeLonger is execute for a run whose tests already ran past its time
+// limit and finished within retryFactor times it: it starts with the longer
+// limit, as execute's second run would, without first waiting out the
+// shorter one. A run the count stops within the shorter limit runs again
+// with a higher count, as in execute; one it stops later stands, as the
+// second run of execute does.
+func (r *runner) executeLonger(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
+	run.Args = u.skipBroken(run.Args)
+	longer := run
+	longer.Timeout *= retryFactor
+	res, err := u.execute(ctx, longer, parts, mutant)
+	if err == nil && res.ExitCode == schemata.ExitEndless && res.Elapsed <= run.Timeout {
+		return r.endlessAgain(ctx, u, run, res, parts, mutant)
 	}
 	return res, err
 }

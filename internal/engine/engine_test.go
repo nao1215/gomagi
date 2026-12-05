@@ -1345,6 +1345,32 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	}
 }
 
+// TestRepeatStartsWithTheLimitTheFirstRunNeeded: a kill whose first run
+// finished only with the longer time limit repeats with that limit at once,
+// instead of waiting out the shorter one again.
+func TestRepeatStartsWithTheLimitTheFirstRunNeeded(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	bin := mutantScript(t, `"1 "*TestA*) sleep 0.6; `+failing("TestA")+";;")
+	u := scriptUnit(bin, []string{"TestA"})
+	r := newRunner(Options{}, "", 1)
+	run := gotool.Run{Bin: bin, Dir: filepath.Dir(bin), Env: []string{schemata.EnvActive + "=1"}, Args: gotool.Selection{Only: []string{"TestA"}}.Args(), Timeout: 300 * time.Millisecond}
+	res, err := r.mutantRun(context.Background(), u, run, share, job{site: -1, m: mutant.Mutant{ID: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || res.TimedOut || !slices.Equal(res.Failed, []string{"TestA"}) {
+		t.Errorf("passed %t, timed out %t, failed %v; want TestA failed in time", res.Passed, res.TimedOut, res.Failed)
+	}
+	// The first run times out and runs again with the longer limit; the
+	// repeat starts with it.
+	if runs := runLines(t, bin); len(runs) != 3 || r.retried.Load() != 1 {
+		t.Errorf("%d runs, %d retried after the clock; want 3 runs and 1 retry: %q", len(runs), r.retried.Load(), runs)
+	}
+}
+
 // TestRunJudgesEachMutantAlone: two mutants that cancel each other out pass
 // the whole suite together, which only --whole-suite runs for them, as no
 // test starts a process. Mutants used to run the suite in groups, and a

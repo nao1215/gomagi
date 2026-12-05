@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- A kill whose first run finished only after its time limit, within the longer limit of its second chance, repeats with the longer limit at once, instead of waiting out the shorter one again first. A test that waits a few seconds before it fails, as one with its own deadline does, paid for the shorter limit on every repeat. With `--workers 4`, three runs each against v0.4.1, nao1215/embargo's internal/output went from 15.6s to 13.6s.
+
 ## [0.4.1] - 2026-12-05
 
 ### Changed
