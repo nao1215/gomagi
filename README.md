@@ -16,11 +16,41 @@
   <img src="doc/images/logo-small.png" alt="Go gopher holding goma-gi sticks over the gomagi title, with mutants marked killed and lived" width="320">
 </p>
 
-gomagi changes one operator of your Go code at a time, `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. It compiles one test binary per package that holds all its mutants and runs each mutant against only the tests that reach it, so a run takes about as long as those tests do; [GitHub Actions](https://nao1215.github.io/gomagi/github-actions/) shows the timing on gomagi itself, whose tests are slow.
+gomagi is a mutation testing tool for Go: it changes one operator at a time, `<` to `<=` or `+` to `-`, and reports the changes your tests did not notice. It builds each package once and runs every mutant against only the tests that reach it.
 
 ![gomagi on nao1215/jose](doc/images/demo.gif)
 
 Documentation: https://nao1215.github.io/gomagi/
+
+## Speed
+
+Wall time with four workers on the same machine, one run at a time. [Compare](https://nao1215.github.io/gomagi/compare/) has the mutant counts and scores of each run, the faster settings of the other tools, such as `--per-test` of go-mutesting, and how they were measured.
+
+<!-- BEGIN GENERATED: speed-brief -->
+With every tool's defaults, gomagi was 18x to 46x faster than gremlins 0.7.0 and 84x to 151x faster than go-mutesting 2.10.46.
+
+| Package | gomagi v0.4.1 | vs gremlins 0.7.0 | vs go-mutesting 2.10.46 |
+|---|---:|---:|---:|
+| [nao1215/imaging](https://github.com/nao1215/imaging/tree/ef8bef5f1a49010be465d109964dbef5de37fc68) | 11.3s | 30x faster (5m38s) | 84x faster (15m53s) |
+| [nao1215/jose/internal/cmd](https://github.com/nao1215/jose/tree/3cc5388acfa992235102c282af1498c00fd9a22d/internal/cmd) | 5.6s | 18x faster (1m40s) | 100x faster (9m20s) |
+| [nao1215/sqly/shell](https://github.com/nao1215/sqly/tree/ff4b9622dd4e9c84f0e2c0df37ac35cbff916981/shell) | 20.2s | 46x faster (15m31s) | 151x faster (50m47s) |
+<!-- END GENERATED: speed-brief -->
+
+## What the other Go tools do not do
+
+<!-- BEGIN GENERATED: features-brief -->
+| Feature | gomagi | gremlins 0.7.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
+|---|---|---|---|---|
+| Builds once for all mutants instead of once per mutant | yes | no | no | no |
+| Runs the tests that reach the mutant fastest first | yes | no | no | no |
+| Checks a survivor against the whole suite | yes | no | no | no |
+| Stops an endless loop by counting, not by a timeout | yes | no | no | no |
+| Splits a run across CI jobs | yes | no | no | no |
+| Names the tests that killed each mutant | yes | no | no | no |
+| Checks its mutant switching against separate builds | yes | no | no | no |
+| Undoes files the mutants wrote into the project | yes | partial | no | partial |
+| Reuses the results of a previous run | yes | no | no | no |
+<!-- END GENERATED: features-brief -->
 
 ## Quick start
 
@@ -30,26 +60,6 @@ gomagi run ./...
 ```
 
 A dot is a mutant a test killed, `L` one that lived and `T` one that ran past its time limit. Each lived mutant is listed afterwards with its file, line and change, and the summary gives the mutation score, killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart and how to mark the second kind with `//gomagi:ignore`.
-
-## How it works
-
-```mermaid
-sequenceDiagram
-    participant G as gomagi
-    participant B as test binary
-    G->>B: compile the package once, every operator behind a switch
-    G->>B: run each test alone with coverage
-    B-->>G: the lines each test reaches, and how long it takes
-    loop each mutant
-        G->>B: switch the mutant on, run the tests that reach it, fastest first
-        B-->>G: killed at the first failure
-        opt those tests pass, a test starts the package in a process, and the mutant changes a value in the suite
-            G->>B: run the whole suite
-        end
-    end
-```
-
-The rewritten sources reach the compiler through `-overlay`, so nothing in your module is copied. A mutant that loops far more often than its line runs without it stops itself, and files a mutant writes into the package directory are removed, restored or, for Go files, moved out of the module. [How it works](https://nao1215.github.io/gomagi/how-it-works/) has the details.
 
 ## GitHub Actions
 
@@ -68,89 +78,9 @@ The rewritten sources reach the compiler through `-overlay`, so nothing in your 
 
 `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
 
-## Compared with other tools
+## How it works and how it is tested
 
-[Compare](https://nao1215.github.io/gomagi/compare/) describes how each table was made.
-
-### Speed
-
-<!-- BEGIN GENERATED: speed-brief -->
-On these packages gomagi ran 17 to 46 times as fast as gremlins and 23 to 151 times as fast as go-mutesting.
-
-[github.com/nao1215/imaging](https://github.com/nao1215/imaging/tree/ef8bef5f1a49010be465d109964dbef5de37fc68) at ef8bef5
-
-| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.4.1 | 11.3s | 1493 | 8 ms | 1354 | 130 | 9 | 0 | 91.2% | 0 |
-| gomagi v0.4.1 `--covering-only` | 10.5s | 1493 | 7 ms | 1357 | 130 | 6 | 0 | 91.3% | 0 |
-| gremlins 0.7.0 | 5m38s | 1680 | 201 ms | 1535 | 134 | 11 | 0 | 92.0% | 0 |
-| gremlins 0.7.0 with --timeout-coefficient 10 | 6m08s | 1680 | 219 ms | 1535 | 133 | 12 | 0 | 92.0% | 0 |
-| go-mutesting 2.10.46 | 15m53s | 4844 | 197 ms | 4169 | 631 | 0 | 0 | 86.9% | 0 |
-| go-mutesting 2.10.46 with --per-test | 4m23s | 4844 | 54 ms | 4168 | 624 | 0 | 8 | 87.0% | 0 |
-
-[github.com/nao1215/jose/internal/cmd](https://github.com/nao1215/jose/tree/3cc5388acfa992235102c282af1498c00fd9a22d/internal/cmd) at 3cc5388
-
-| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.4.1 | 5.6s | 301 | 19 ms | 276 | 23 | 0 | 2 | 92.3% | 0 |
-| gomagi v0.4.1 `--covering-only` | 5.1s | 301 | 17 ms | 276 | 23 | 0 | 2 | 92.3% | 0 |
-| gremlins 0.7.0 | 1m40s | 359 | 278 ms | 331 | 22 | 0 | 6 | 93.8% | 0 |
-| gremlins 0.7.0 with --timeout-coefficient 10 | 1m39s | 359 | 276 ms | 331 | 22 | 0 | 6 | 93.8% | 0 |
-| go-mutesting 2.10.46 | 9m20s | 1248 | 449 ms | 947 | 291 | 0 | 0 | 76.5% | 0 |
-| go-mutesting 2.10.46 with --per-test | 6m31s | 1248 | 313 ms | 948 | 176 | 0 | 114 | 84.3% | 0 |
-
-[github.com/nao1215/sqly/shell](https://github.com/nao1215/sqly/tree/ff4b9622dd4e9c84f0e2c0df37ac35cbff916981/shell) at ff4b962
-
-| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.4.1 | 20.2s | 1245 | 16 ms | 1023 | 187 | 10 | 25 | 84.5% | 0 |
-| gomagi v0.4.1 `--covering-only` | 20.1s | 1245 | 16 ms | 1023 | 188 | 9 | 25 | 84.5% | 0 |
-| gremlins 0.7.0 | 15m31s | 1543 | 603 ms | 1282 | 187 | 9 | 65 | 87.3% | 0 |
-| gremlins 0.7.0 with --timeout-coefficient 10 | 15m39s | 1543 | 608 ms | 1283 | 188 | 7 | 65 | 87.2% | 0 |
-| go-mutesting 2.10.46 | 50m47s | 3847 | 792 ms | 2691 | 1129 | 0 | 0 | 70.4% | 0 |
-| go-mutesting 2.10.46 with --per-test | 16m48s | 3847 | 262 ms | 2688 | 808 | 0 | 328 | 76.9% | 0 |
-
-<!-- END GENERATED: speed-brief -->
-
-### Features
-
-<!-- BEGIN GENERATED: features-brief -->
-| Feature | gomagi | gremlins 0.7.0 | go-mutesting 2.10.46 | ooze 0.2.0 | StrykerJS 10.1.1 | PIT 1.30.2 | cargo-mutants 27.1.0 | mutmut 3.8.0 |
-|---|---|---|---|---|---|---|---|---|
-| Builds once for all mutants instead of once per mutant | yes | no | no | no | yes | yes | no | yes |
-| Runs only the tests that reach the mutant | yes | no | yes | no | yes | yes | no | yes |
-| Runs those tests fastest first | yes | no | no | no | no | yes | no | yes |
-| Checks a survivor against the whole suite | yes | no | no | no | no | no | no | no |
-| Stops an endless loop by counting, not by a timeout | yes | no | no | no | yes | partial | no | no |
-| Mutates only the lines changed since a git revision | yes | yes | yes | no | partial | no | yes | no |
-| Splits a run across CI jobs | yes | no | no | no | no | no | yes | no |
-| HTML report | yes | no | yes | no | yes | yes | no | no |
-| JSON or XML report | yes | yes | yes | no | yes | yes | yes | partial |
-| Names the tests that killed each mutant | yes | no | no | no | yes | yes | no | no |
-| Excludes code with a source comment or attribute | yes | yes | yes | no | yes | yes | yes | yes |
-| Fails below a mutation score | yes | yes | yes | yes | yes | yes | partial | no |
-| Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
-| Undoes files the mutants wrote into the project | yes | partial | no | partial | partial | no | partial | partial |
-| Reuses the results of a previous run | yes | no | no | no | yes | yes | yes | yes |
-<!-- END GENERATED: features-brief -->
-
-## Testing
-
-| Technique | Bug class caught here |
-|---|---|
-| [Unit tests](internal) | Wrong mutants, rewrites, coverage reading, reports and flags |
-| [Differential testing against an independent evaluator](internal/schemata/schemata_integration_test.go) | A switched mutant that computes something other than the mutated source, including overflow and division by zero, on expressions generated with rapid |
-| [Fuzzing](.github/workflows/fuzz.yml) | Crashes and lost data when reading coverage profiles, git diffs and command lines; rewritten sources that do not compile or move a line |
-| [Metamorphic relations between runs](internal/engine/engine_integration_test.go) | Outcomes that change with `--workers`, a second run, `--covering-only` or the lines `--diff` selects |
-| [Property-based tests](internal/report/report_test.go) | A JSON report whose totals disagree with the mutants it lists |
-| [Work bounds on fixtures](internal/engine/engine_integration_test.go) | A change that compiles more test binaries or starts more test processes, counted instead of timed so any machine gives the same answer |
-| [Golden files](internal/report/testdata) | Unintended changes to the HTML and JSON reports |
-| [CLI E2E with atago](e2e/atago) | Wrong behavior of the built command: exit codes, output, reports, sharding |
-| [Engine tests on fixture modules](testdata) | Tests that collide, tests that run their own binary, files written by mutants, shards that miss or repeat a mutant |
-| [Third-party modules](https://nao1215.github.io/gomagi/development/#third-party-modules) | Wrong outcomes, mismatches with separate builds, files left changed and processes left running, on 17 pinned modules, most also on macOS and Windows |
-| [Mutation testing with gomagi](.github/workflows/mutation.yml) | Logic no test of gomagi would notice going wrong |
-
-[Development](https://nao1215.github.io/gomagi/development/) lists the commands.
+[How it works](https://nao1215.github.io/gomagi/how-it-works/) explains the switched build, the coverage per test and the endless-loop guard. [Development](https://nao1215.github.io/gomagi/development/) lists the testing techniques, including mutation testing gomagi with itself and runs on pinned third-party modules.
 
 ## License
 

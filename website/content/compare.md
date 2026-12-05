@@ -55,7 +55,7 @@ Each tool ran the mutation testing of one package once, with four parallel worke
 |---|---|---|---|---|---|---|---|---|
 | Builds once for all mutants instead of once per mutant | yes [^const] | no | no | no | yes | yes [^pit] | no | yes |
 | Runs only the tests that reach the mutant | yes | no | yes | no | yes | yes | no | yes |
-| Runs those tests fastest first | yes | no | no | no | no | yes | no | yes |
+| Runs the tests that reach the mutant fastest first | yes | no | no | no | no | yes | no | yes |
 | Checks a survivor against the whole suite | yes | no | no | no | no | no | no | no |
 | Stops an endless loop by counting, not by a timeout | yes | no | no | no | yes | partial [^loop] | no | no |
 | Mutates only the lines changed since a git revision | yes | yes | yes | no | partial [^lines] | no | yes | no |

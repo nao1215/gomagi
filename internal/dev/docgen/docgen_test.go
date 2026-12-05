@@ -122,14 +122,20 @@ func TestOutputOfAFailingRun(t *testing.T) {
 	}
 }
 
-func TestBrieflyDropsTheNotesTheREADMELeavesToTheWebsite(t *testing.T) {
+func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
 	t.Parallel()
-	features := "| a | b |\n|---|---|\n| x | yes [^why] |\n\n[^why]: Because.\n\nChecked on a day.\n"
-	if got, want := briefly("features", features), "| a | b |\n|---|---|\n| x | yes |\n"; got != want {
+	features := "| Feature | gomagi | gremlins 1 | ooze 2 | PIT 3 |\n|---|---|---|---|---|\n" +
+		"| alone | yes [^why] | no | partial | yes |\n| shared | yes | yes | no | no |\n| missing | no | no | no | yes |\n\n[^why]: Because.\n"
+	if got, want := briefly("features", features), "| Feature | gomagi | gremlins 1 | ooze 2 |\n|---|---|---|---|\n| alone | yes | no | partial |\n"; got != want {
 		t.Errorf("briefly(features) = %q, want %q", got, want)
 	}
-	speed := "Measured on a day.\n\nFaster.\n\n| t |\n"
-	if got, want := briefly("speed", speed), "Faster.\n\n| t |\n"; got != want {
+	speed := "Measured on a day.\n\nFaster.\n\n[github.com/a/b](https://x/b) at 1234567\n\n" +
+		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 1.0s | 3 |\n| gomagi v1 `--covering-only` | 0.9s | 3 |\n" +
+		"| other 2 | 1m00s | 4 |\n| other 2 with --flag | 2m00s | 4 |\n\n[github.com/c/d](https://x/d) at 89abcde\n\n" +
+		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 2.0s | 5 |\n| other 2 | 3m00s | 6 |\n"
+	want := "With every tool's defaults, gomagi was 60x to 90x faster than other 2.\n\n" +
+		"| Package | gomagi v1 | vs other 2 |\n|---|---:|---:|\n| [a/b](https://x/b) | 1.0s | 60x faster (1m00s) |\n| [c/d](https://x/d) | 2.0s | 90x faster (3m00s) |\n"
+	if got := briefly("speed", speed); got != want {
 		t.Errorf("briefly(speed) = %q, want %q", got, want)
 	}
 }
