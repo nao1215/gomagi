@@ -74,11 +74,12 @@ func TestDeclsHoldWhileNothingOutsideFunctionsThatCodeCanUseChanged(t *testing.T
 
 func TestBlockDigestFollowsTheTextOfTheBlocksThatRan(t *testing.T) {
 	t.Parallel()
-	const file = "/m/p/p.go"
+	dir := filepath.Join(string(filepath.Separator), "m", "p")
+	file := filepath.Join(dir, "p.go")
 	digest := func(src string, blocks string) string {
 		u := &unit{pkg: &load.Package{Sources: map[string][]byte{file: []byte(src)}}}
 		u.lines = lineStarts(u.pkg.Sources)
-		lines, err := coverage.Parse([]byte("mode: count\n"+blocks), "example.com/p", "/m/p")
+		lines, err := coverage.Parse([]byte("mode: count\n"+blocks), "example.com/p", dir)
 		if err != nil {
 			t.Fatal(err)
 		}
