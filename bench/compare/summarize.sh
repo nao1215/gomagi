@@ -63,6 +63,7 @@ label() {
 	gremlins-timeout-10) echo "gremlins 0.7.0 with --timeout-coefficient 10" ;;
 	mutesting-v2) echo "go-mutesting 2.10.46" ;;
 	mutesting-v2-per-test) echo "go-mutesting 2.10.46 with --per-test" ;;
+	mutesting-v2-timeout-10) echo "go-mutesting 2.10.46 with --timeout-coefficient 10" ;;
 	esac
 }
 
@@ -82,6 +83,8 @@ speedup() {
 		[ -f "$runs/$target-gomagi/time.txt" ] || continue
 		base=$(wall "$runs/$target-gomagi/time.txt")
 		for dir in "$runs/$target-$1" "$runs/$target-$1-"*; do
+			# A run that stopped before any mutant has no report to count.
+			[ -f "$dir/go-mutesting-summary.json" ] || [ -f "$dir.json" ] || continue
 			[ -f "$dir/time.txt" ] && awk -v a="$(wall "$dir/time.txt")" -v b="$base" 'BEGIN { print a / b }'
 		done
 	done | sort -g | awk 'function x(r) { return r < 10 ? sprintf("%.1fx", r) : sprintf("%dx", r + 0.5) }
@@ -104,7 +107,7 @@ for target in $targets; do
 	echo
 	echo "| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |"
 	echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-	for tool in gomagi gomagi-covering-only gremlins gremlins-timeout-10 mutesting-v2 mutesting-v2-per-test; do
+	for tool in gomagi gomagi-covering-only gremlins gremlins-timeout-10 mutesting-v2 mutesting-v2-timeout-10 mutesting-v2-per-test; do
 		dir="$runs/$target-$tool"
 		[ -f "$dir/time.txt" ] || continue
 		case "$tool" in

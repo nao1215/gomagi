@@ -204,31 +204,43 @@ func speedBrief(text string) string {
 	type row struct {
 		pkg, url string
 		times    map[string]string
+		// stand holds, for a tool whose default run left no report, the
+		// run with a longer limit that stands in for it.
+		stand map[string]string
 	}
 	var tools []string
 	var rows []row
 	for line := range strings.SplitSeq(text, "\n") {
 		if m := speedLinkRE.FindStringSubmatch(line); m != nil {
-			rows = append(rows, row{strings.TrimPrefix(m[1], "github.com/"), m[2], map[string]string{}})
+			rows = append(rows, row{strings.TrimPrefix(m[1], "github.com/"), m[2], map[string]string{}, map[string]string{}})
 			continue
 		}
 		cells := strings.Split(strings.Trim(line, "|"), "|")
-		if len(rows) == 0 || len(cells) < 2 || !strings.HasPrefix(line, "| ") {
+		if len(rows) == 0 || len(cells) < 3 || !strings.HasPrefix(line, "| ") {
 			continue
 		}
-		tool := strings.TrimSpace(cells[0])
+		tool, wall := strings.TrimSpace(cells[0]), strings.TrimSpace(cells[1])
+		failed := strings.HasPrefix(strings.TrimSpace(cells[2]), "no report")
+		r := &rows[len(rows)-1]
+		if base, ok := strings.CutSuffix(tool, " with "+standIn); ok && !failed {
+			r.stand[base] = wall
+			continue
+		}
 		if tool == "Tool" || strings.Contains(tool, " with ") || strings.Contains(tool, "`") {
 			continue
 		}
 		if !slices.Contains(tools, tool) {
 			tools = append(tools, tool)
 		}
-		rows[len(rows)-1].times[tool] = strings.TrimSpace(cells[1])
+		if !failed {
+			r.times[tool] = wall
+		}
 	}
 	if len(tools) == 0 {
 		return ""
 	}
 	base := tools[0]
+	stood := false
 	var table strings.Builder
 	table.WriteString("| Package |")
 	for _, t := range tools {
@@ -237,13 +249,19 @@ func speedBrief(text string) string {
 	table.WriteString(" " + strings.Fields(base)[0] + " is faster by |\n|---|" + strings.Repeat("---:|", len(tools)) + "---|\n")
 	for _, r := range rows {
 		fmt.Fprintf(&table, "| [%s](%s) |", r.pkg, r.url)
+		wall := map[string]string{}
 		for _, t := range tools {
-			table.WriteString(" " + r.times[t] + " |")
+			cell := r.times[t]
+			wall[t] = cell
+			if cell == "" && r.stand[t] != "" {
+				wall[t], cell, stood = r.stand[t], r.stand[t]+" †", true
+			}
+			table.WriteString(" " + cell + " |")
 		}
 		var ratios []string
-		b, okB := wallSeconds(r.times[base])
+		b, okB := wallSeconds(wall[base])
 		for _, t := range tools[1:] {
-			o, okO := wallSeconds(r.times[t])
+			o, okO := wallSeconds(wall[t])
 			if !okB || !okO || b == 0 {
 				ratios = append(ratios, "-")
 				continue
@@ -252,8 +270,15 @@ func speedBrief(text string) string {
 		}
 		table.WriteString(" " + strings.Join(ratios, " / ") + " |\n")
 	}
+	if stood {
+		table.WriteString("\n† The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; the time is with `" + standIn + "`.\n")
+	}
 	return table.String()
 }
+
+// standIn is the setting of the run that stands in for a tool's default
+// run when that run left no report.
+const standIn = "--timeout-coefficient 10"
 
 // times writes a ratio as 5.1x below ten and 17x from ten up.
 func times(r float64) string {

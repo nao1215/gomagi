@@ -137,6 +137,13 @@ func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
 	if got := briefly("speed", speed); got != want {
 		t.Errorf("briefly(speed) = %q, want %q", got, want)
 	}
+	// A default run that left no report gives way to the run with a
+	// longer limit, marked.
+	stood := "Measured.\n\n[github.com/a/b](https://x/b) at 1234567\n\n| Tool | Wall time | Mutants |\n|---|---:|---:|\n" +
+		"| gomagi v1 | 2.0s | 3 |\n| other 2 | 10.0s | no report (exit=3) |\n| other 2 with --timeout-coefficient 10 | 1m00s | 4 |\n"
+	if got := briefly("speed", stood); !strings.Contains(got, "| 2.0s | 1m00s † | 30x |") || !strings.Contains(got, "† The tool stops") {
+		t.Errorf("briefly(speed) with a stand-in = %q", got)
+	}
 }
 
 func TestExitCodesReadsATableOfOneColumn(t *testing.T) {

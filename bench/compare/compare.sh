@@ -98,6 +98,12 @@ for t in "${targets[@]}"; do
 	# gomagi uses.
 	run "$name" gremlins-timeout-10 "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --timeout-coefficient 10 --output "$work/runs/$name-gremlins-timeout-10.json" .
 	run "$name" mutesting-v2 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --logger-summary-json "$pattern"
+	# go-mutesting stops before any mutant when the suite takes longer than
+	# its ten-second limit; with a limit from the suite's own time, as the
+	# other tools have, it runs.
+	if grep -q "Baseline test failed" "$work/runs/$name-mutesting-v2/log.txt"; then
+		run "$name" mutesting-v2-timeout-10 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --timeout-coefficient 10 --logger-summary-json "$pattern"
+	fi
 	run "$name" mutesting-v2-per-test "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --coverage --per-test --logger-summary-json "$pattern"
 done
 echo "finished" >&2
