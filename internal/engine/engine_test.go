@@ -2677,9 +2677,15 @@ func TestResidentsServeNoMoreAMutantThatEndedAProcess(t *testing.T) {
 	if rs.endedOne(7) {
 		t.Fatal("a mutant counts as ending a process before any did")
 	}
-	rs.noteEnder(7)
+	rs.noteEnder(7, []string{"TestPanics"})
 	if !rs.endedOne(7) || rs.endedOne(8) {
 		t.Errorf("endedOne(7), endedOne(8) = %v, %v, want true, false", rs.endedOne(7), rs.endedOne(8))
+	}
+	if got := rs.takeFailed(7); !slices.Equal(got, []string{"TestPanics"}) {
+		t.Errorf("takeFailed(7) = %v, want [TestPanics]", got)
+	}
+	if got := rs.takeFailed(7); got != nil {
+		t.Errorf("takeFailed(7) again = %v, want nil: the failure counts once", got)
 	}
 }
 

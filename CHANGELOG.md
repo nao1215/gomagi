@@ -18,6 +18,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A mutant that makes another loop of its function endless stops by counting, as one that loops on its own line does, instead of waiting out the time limit and then four times as long. The loops of the function count their iterations while one of its mutants is active, and the run stops once they run a hundred times as often as without it, and at least a million times. In go-playground/validator, `b += 5` turned into `b -= 5` wraps an unsigned counter and the loop below it never ends; with `--workers 4`, three runs each against the previous commit, validator went from 11.8s to 4.6s.
 
+- A kill whose test ended a kept-running test binary, as a panic in the test does, and then failed in a process of its own counts there, without one more run: the binary reports a test failing as it ends only when the test's own goroutine panicked. A run that other tests failed, or that only unsure or flaky tests failed, still runs again. With `--workers 4`, three runs each against the previous commit, disintegration/imaging went from 11.8s to 10.5s and samber/lo from 22.3s to 21.0s.
+
 ### Fixed
 
 - A test binary kept running runs the covering tests of a mutant in source order, as `-test.run` does in a process of its own. It ran them fastest first, so a test that hangs with the mutant could run there before one that fails, and the mutant time out where a process of its own reports it killed.

@@ -1527,10 +1527,14 @@ func (r *runner) passWithout(ctx context.Context, u *unit, run gotool.Run, parts
 // its last run and whether only unsure tests failed the first run.
 func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, []string, bool, error) {
 	first, err := r.execute(ctx, u, run, parts, j.m.ID)
+	repeated := u.repeatsServed(run, j.m.ID, first)
 	if err != nil || !failedByTests(first) {
 		return first, run.Args, false, err
 	}
 	unsure := u.onlyUnsure(first, j.site)
+	if repeated && !unsure {
+		return first, run.Args, false, nil
+	}
 	repeats := 1
 	if unsure {
 		repeats = unsureRepeats
@@ -1553,12 +1557,31 @@ func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, par
 		}
 	}
 	if err == nil && res.Passed {
-		if sure := slices.DeleteFunc(slices.Clone(first.Failed), u.isFlaky); len(sure) > 0 {
-			u.markFlaky(sure)
-			r.note(u, "%s: %s failed with a mutant and passed when it ran again; a kill by it counts only when it repeats", u.pkg.ImportPath, listOrNone(sure))
-		}
+		r.passedAgain(u, first.Failed)
 	}
 	return res, alone.Args, unsure, err
+}
+
+// passedAgain marks the tests failed, which failed with a mutant and then
+// passed with it, flaky.
+func (r *runner) passedAgain(u *unit, failed []string) {
+	if sure := slices.DeleteFunc(slices.Clone(failed), u.isFlaky); len(sure) > 0 {
+		u.markFlaky(sure)
+		r.note(u, "%s: %s failed with a mutant and passed when it ran again; a kill by it counts only when it repeats", u.pkg.ImportPath, listOrNone(sure))
+	}
+}
+
+// repeatsServed reports whether res, run with mutant active, failed in
+// the tests that ended the serving process run tried first, none of them
+// flaky: their failure then already repeats. A test fails the process that
+// way only when it panics in its own goroutine, which a goroutine an
+// earlier run left behind does not.
+func (u *unit) repeatsServed(run gotool.Run, mutant int, res gotool.Result) bool {
+	if run.Resident == nil || !u.serving {
+		return false
+	}
+	served := u.residents.takeFailed(mutant)
+	return len(served) > 0 && slices.Equal(served, res.Failed) && !slices.ContainsFunc(res.Failed, u.isFlaky)
 }
 
 // topLevel returns the top-level tests of names, the tests and subtests a
