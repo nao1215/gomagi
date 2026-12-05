@@ -12,6 +12,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A run stops a mutant as an endless loop once it runs its site a hundred times as often as the tests of that run did without it, instead of the whole suite. A test that runs a line millions of times let a mutant of that line spin a hundred times that in a run of tests that run it a few times, so the run timed out instead. With `--workers 4`, three runs each against the previous commit, tidwall/gjson went from 113s to 94s and disintegration/imaging from 18.8s to 14.8s.
 
+- A mutant whose batches of covering tests all passed in a kept-running test binary runs them again in one process of its own, instead of one process for each batch. With `--workers 4`, three runs each against the previous commit, disintegration/imaging went from 14.4s to 13.0s.
+
 ### Fixed
 
 - A test binary kept running runs the covering tests of a mutant in source order, as `-test.run` does in a process of its own. It ran them fastest first, so a test that hangs with the mutant could run there before one that fails, and the mutant time out where a process of its own reports it killed.
