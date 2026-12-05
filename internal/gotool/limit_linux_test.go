@@ -153,7 +153,9 @@ func TestSchedTimesOfASpinningRunCoverTheLimit(t *testing.T) {
 	if !res.TimedOut || !res.WaitedKnown {
 		t.Fatalf("timed out %t, waited known %t; want both", res.TimedOut, res.WaitedKnown)
 	}
-	if res.Ran < 150*time.Millisecond {
-		t.Errorf("a spinning process ran %v of its 300ms", res.Ran)
+	// A spinning process is always ready to run: on a busy runner it waits
+	// for what it does not run.
+	if res.Ran+res.Waited < 200*time.Millisecond {
+		t.Errorf("a spinning process ran %v and waited %v of its 300ms", res.Ran, res.Waited)
 	}
 }
