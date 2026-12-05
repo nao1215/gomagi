@@ -2628,3 +2628,24 @@ func TestKillerOfPrefersTheLineToTheFunction(t *testing.T) {
 		}
 	}
 }
+
+func TestTopLevelKeepsSourceOrderAndDropsSubtests(t *testing.T) {
+	t.Parallel()
+	u := &unit{tests: []string{"TestA", "TestB", "TestC"}}
+	got := u.topLevel([]string{"TestC/case", "TestC", "TestA/x/y", "TestGone"})
+	if want := []string{"TestA", "TestC"}; !slices.Equal(got, want) {
+		t.Errorf("topLevel = %v, want %v", got, want)
+	}
+}
+
+func TestResidentsServeNoMoreAMutantThatEndedAProcess(t *testing.T) {
+	t.Parallel()
+	var rs residents
+	if rs.endedOne(7) {
+		t.Fatal("a mutant counts as ending a process before any did")
+	}
+	rs.noteEnder(7)
+	if !rs.endedOne(7) || rs.endedOne(8) {
+		t.Errorf("endedOne(7), endedOne(8) = %v, %v, want true, false", rs.endedOne(7), rs.endedOne(8))
+	}
+}
