@@ -13,6 +13,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The second run of a mutant compiled on its own, after it hit its time limit, no longer multiplies the allowance for the first start of a new binary, which the first run already spent. A mutant that blocks there cost about fifty seconds and now costs about twenty: on google/uuid, whose constant `randPoolSize` has such a mutant, a run with `--workers 4` took 17 to 59s and now takes 17 to 26s in most runs.
+
 - `--cache` keeps test binaries running, as a run without it does: each run they serve logs what its tests read to a file of its own. It started a process for every run. With `--workers 4` and an empty cache, three runs each, nao1215/imaging went from 24.8s to 15.4s and nao1215/sqly's shell package from 37.0s to 30.9s.
 
 - A kill whose first run finished only after its time limit, within the longer limit of its second chance, repeats with the longer limit at once, instead of waiting out the shorter one again first. A test that waits a few seconds before it fails, as one with its own deadline does, paid for the shorter limit on every repeat. With `--workers 4`, three runs each against v0.4.1, nao1215/embargo's internal/output went from 15.6s to 13.6s.

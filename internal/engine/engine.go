@@ -2990,13 +2990,25 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 	if err != nil || !res.TimedOut {
 		return res, err
 	}
-	run.Timeout *= retryFactor
+	run.Timeout = u.retryLimit(run)
 	r.retried.Add(1)
 	res, err = u.execute(ctx, run, parts, mutant)
 	if err == nil && !res.TimedOut {
 		r.retriedInTime.Add(1)
 	}
 	return res, err
+}
+
+// retryLimit is the time limit of the second run of run, which hit its
+// limit: retryFactor times it, less the allowance for the first start of a
+// binary compiled for one mutant, which the first run already spent. That
+// allowance would otherwise grow to forty seconds for a mutant that blocks.
+func (u *unit) retryLimit(run gotool.Run) time.Duration {
+	limit := run.Timeout
+	if run.Bin != u.bin && limit > freshSlack {
+		limit -= freshSlack - slack
+	}
+	return limit * retryFactor
 }
 
 // endlessAgain runs run, whose run res the count stopped as an endless
