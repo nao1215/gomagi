@@ -1489,11 +1489,15 @@ func (r *runner) mutantRunLast(ctx context.Context, u *unit, run gotool.Run, par
 			return res, last, err
 		}
 		if attempt == len(r.pauses) {
-			if !u.markBroken(res.Failed) {
+			switch {
+			case u.markBroken(res.Failed):
+				r.note(u, "%s: %s failed without a mutant after waiting %s; it no longer runs, and the other tests decide the mutants",
+					u.pkg.ImportPath, listOrNone(res.Failed), sumDurations(r.pauses))
+			case !u.allBroken(res.Failed):
 				return res, last, fmt.Errorf("%s failed with a mutant and fails without one too, after waiting %s", listOrNone(res.Failed), sumDurations(r.pauses))
 			}
-			r.note(u, "%s: %s failed without a mutant after waiting %s; it no longer runs, and the other tests decide the mutants",
-				u.pkg.ImportPath, listOrNone(res.Failed), sumDurations(r.pauses))
+			// A run beside this one set the tests aside meanwhile; this
+			// run, which started with them, starts again without them.
 			attempt = -1
 			continue
 		}
@@ -1649,6 +1653,37 @@ func (u *unit) markBroken(names []string) bool {
 		}
 	}
 	return added
+}
+
+// allBroken reports whether every top-level test of names is broken.
+func (u *unit) allBroken(names []string) bool {
+	u.flakyMu.Lock()
+	defer u.flakyMu.Unlock()
+	return !slices.ContainsFunc(names, func(name string) bool {
+		top, _, _ := strings.Cut(name, "/")
+		return !slices.Contains(u.broken, top)
+	})
+}
+
+// withoutBroken returns run with the broken tests of u left out, both from
+// a process of its own and from a serving process: a test that fails
+// without a mutant would fail there too.
+func (u *unit) withoutBroken(run gotool.Run) gotool.Run {
+	run.Args = u.skipBroken(run.Args)
+	if run.Resident == nil {
+		return run
+	}
+	u.flakyMu.Lock()
+	broken := slices.Clone(u.broken)
+	u.flakyMu.Unlock()
+	run.Resident = slices.DeleteFunc(slices.Clone(run.Resident), func(name string) bool {
+		top, _, _ := strings.Cut(name, "/")
+		return slices.Contains(broken, top)
+	})
+	if len(run.Resident) == 0 {
+		run.Resident = nil
+	}
+	return run
 }
 
 // skipBroken returns args with the broken tests of u skipped as well.
@@ -2898,7 +2933,7 @@ func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
 // time before it counts as timed out. A mutant that loops stops itself by
 // its run count instead; one that blocks waits out both runs.
 func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
-	run.Args = u.skipBroken(run.Args)
+	run = u.withoutBroken(run)
 	res, err := u.execute(ctx, run, parts, mutant)
 	if err == nil && res.ExitCode == schemata.ExitEndless {
 		return r.endlessAgain(ctx, u, run, res, parts, mutant)
@@ -2943,7 +2978,7 @@ func (r *runner) endlessAgain(ctx context.Context, u *unit, run gotool.Run, res 
 // with a higher count, as in execute; one it stops later stands, as the
 // second run of execute does.
 func (r *runner) executeLonger(ctx context.Context, u *unit, run gotool.Run, parts, mutant int) (gotool.Result, error) {
-	run.Args = u.skipBroken(run.Args)
+	run = u.withoutBroken(run)
 	longer := run
 	longer.Timeout *= retryFactor
 	res, err := u.execute(ctx, longer, parts, mutant)
