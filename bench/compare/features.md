@@ -10,7 +10,7 @@
 | HTML report | yes | no | yes | no | yes | yes | no | no |
 | JSON or XML report | yes | yes | yes | no | yes | yes | yes | partial [^counts] |
 | Names the tests that killed each mutant | yes | no | no | no | yes | yes | no | no |
-| Names the tests that make the run slow, flaky or one at a time | yes | no | no | no | no | no | no | no |
+| Names the tests that make the run slow, flaky or one at a time | yes | no | no | no | no | partial [^slowest] | no | no |
 | Excludes code with a source comment or attribute | yes | yes | yes | no | yes | yes | yes | yes |
 | Fails below a mutation score | yes | yes | yes | yes | yes | yes | partial [^missed] | no |
 | Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
@@ -21,6 +21,7 @@
 [^cache]: Per package, with `--cache`; off by default.
 [^guard]: In the package directory and its subdirectories that hold no other package, such as testdata.
 [^pit]: PIT changes the bytecode of each mutant in memory and swaps it in; nothing is recompiled.
+[^slowest]: PIT names the slowest test and counts those over two seconds; it does not report flaky tests or tests that collide.
 [^loop]: PIT drops mutants of some loops that would likely never end, before running them.
 [^lines]: StrykerJS takes line ranges written by hand, not a git revision.
 [^counts]: mutmut exports summary counts, not each mutant.
