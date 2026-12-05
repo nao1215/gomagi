@@ -2106,12 +2106,14 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 	// with the active mutant in its environment, or the one mutant.
 	env = append(slices.Clone(env), overlayEnv(bin)...)
 	// A batch that passed in a serving process runs again in a process of
-	// its own only when no later batch kills the mutant.
+	// its own only when no later batch kills the mutant, and every such
+	// batch runs in the same one: the mutant then most likely lives, and a
+	// process for each batch would pay for starting it each time.
 	decided, served, err := r.batches(ctx, u, j, &res, groups[:ran], bin, env, true)
 	if err != nil || decided {
 		return res, false, false, err
 	}
-	if decided, _, err := r.batches(ctx, u, j, &res, served, bin, env, false); err != nil || decided {
+	if decided, _, err := r.batches(ctx, u, j, &res, [][]int{slices.Concat(served...)}, bin, env, false); err != nil || decided {
 		return res, false, false, err
 	}
 	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
