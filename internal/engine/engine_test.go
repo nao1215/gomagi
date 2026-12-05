@@ -1798,8 +1798,9 @@ func runLines(t *testing.T, bin string) []string {
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
 }
 
-// TestCoveringDecidesWithAsFewRunsAsItCan: a kill by several covering tests
-// in one process stands when they pass together without the mutant, which
+// TestCoveringDecidesWithAsFewRunsAsItCan: a kill that the failing test
+// repeats alone stands at once. One that only several covering tests in one
+// process repeat stands when they pass together without the mutant, which
 // takes one run; only when they fail together do they run one at a time.
 func TestCoveringDecidesWithAsFewRunsAsItCan(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
 	if runtime.GOOS == "windows" {
@@ -1810,6 +1811,9 @@ func TestCoveringDecidesWithAsFewRunsAsItCan(t *testing.T) { //nolint:tparallel 
 	killsA := `"1 "*TestA*) ` + failing("TestA") + ";;"
 	together := `*TestA*TestB*|*TestB*TestA*) ` + failing("TestB") + ";;"
 	togetherAlone := `"0 "*TestA*TestB*|"0 "*TestB*TestA*) ` + failing("TestB") + ";;"
+	// TestA fails with the mutant only after TestB, so a run of TestA alone
+	// does not repeat the kill.
+	killsAAfterB := `"1 "*TestA*TestB*|"1 "*TestB*TestA*) ` + failing("TestA") + ";;"
 	cases := []struct {
 		name     string
 		rules    string
@@ -1819,9 +1823,10 @@ func TestCoveringDecidesWithAsFewRunsAsItCan(t *testing.T) { //nolint:tparallel 
 		killedBy []string
 		runs     int
 	}{
-		{"a kill by tests that pass together stands", killsA, []int{0, 1}, true, Killed, []string{"TestA"}, 3},
-		{"tests that fail together run one at a time until one kills", togetherAlone + "\n" + killsA, []int{0, 1}, true, Killed, []string{"TestA"}, 5},
-		{"a test that does not kill alone is passed over", togetherAlone + "\n" + killsA, []int{1, 0}, true, Killed, []string{"TestA"}, 6},
+		{"a kill that the failing test repeats alone stands at once", killsA, []int{0, 1}, true, Killed, []string{"TestA"}, 2},
+		{"a kill by tests that pass together stands", killsAAfterB, []int{0, 1}, true, Killed, []string{"TestA"}, 4},
+		{"a kill that the failing test repeats alone stands though the tests fail together", togetherAlone + "\n" + killsA, []int{0, 1}, true, Killed, []string{"TestA"}, 2},
+		{"a kill only tests that fail together repeat runs them one at a time", togetherAlone + "\n" + killsAAfterB, []int{0, 1}, false, Lived, nil, 6},
 		{"a kill only tests that fail together made decides nothing", together, []int{0, 1}, false, Lived, nil, 6},
 		{"a single test that kills decides at once", killsA, []int{0}, true, Killed, []string{"TestA"}, 2},
 	}

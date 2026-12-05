@@ -1467,10 +1467,17 @@ const unsureRepeats = 2
 // fail without a mutant too, the run starts again after each of r.pauses,
 // and it is an error when they still do after the last.
 func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, error) {
+	res, _, err := r.mutantRunLast(ctx, u, run, parts, j)
+	return res, err
+}
+
+// mutantRunLast is mutantRun that also returns the arguments of the run
+// whose result it returns.
+func (r *runner) mutantRunLast(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, []string, error) {
 	for attempt := 0; ; attempt++ {
 		res, last, unsure, err := r.mutantRunOnce(ctx, u, run, parts, j)
 		if err != nil || !unsure || !failedByTests(res) {
-			return res, err
+			return res, last, err
 		}
 		passed, err := r.passWithout(ctx, u, run, parts, last)
 		if err == nil && !passed && !slices.Equal(last, run.Args) {
@@ -1479,11 +1486,11 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts i
 			passed, err = r.passWithout(ctx, u, run, parts, run.Args)
 		}
 		if err != nil || passed {
-			return res, err
+			return res, last, err
 		}
 		if attempt == len(r.pauses) {
 			if !u.markBroken(res.Failed) {
-				return res, fmt.Errorf("%s failed with a mutant and fails without one too, after waiting %s", listOrNone(res.Failed), sumDurations(r.pauses))
+				return res, last, fmt.Errorf("%s failed with a mutant and fails without one too, after waiting %s", listOrNone(res.Failed), sumDurations(r.pauses))
 			}
 			r.note(u, "%s: %s failed without a mutant after waiting %s; it no longer runs, and the other tests decide the mutants",
 				u.pkg.ImportPath, listOrNone(res.Failed), sumDurations(r.pauses))
@@ -1494,7 +1501,7 @@ func (r *runner) mutantRun(ctx context.Context, u *unit, run gotool.Run, parts i
 		select {
 		case <-time.After(r.pauses[attempt]):
 		case <-ctx.Done():
-			return res, ctx.Err()
+			return res, last, ctx.Err()
 		}
 	}
 }
@@ -2274,11 +2281,12 @@ func (r *runner) batches(ctx context.Context, u *unit, j job, res *Mutant, group
 // the mutant. Tests that each pass alone can still fail together without a
 // mutant, when one leaves state another rejects and the test that would
 // repair it is not selected. A kill by such a selection would be the
-// selection's, so g then runs one test at a time.
+// selection's, so g then runs one test at a time, unless the kill stands by
+// the failing test run alone.
 func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bin string, env []string) (bool, error) {
 	selected, budget := u.names(g)
 	release := r.hold(u.exclusive(g))
-	run, err := r.mutantRun(ctx, u, gotool.Run{
+	run, last, err := r.mutantRunLast(ctx, u, gotool.Run{
 		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
 		// --matrix runs every covering test, to see which kill.
 		Args:     gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
@@ -2293,6 +2301,9 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 		return false, nil
 	}
 	if res.Status != Killed || len(g) == 1 {
+		return true, nil
+	}
+	if r.killedAlone(run, last) {
 		return true, nil
 	}
 	if ok, err := r.passTogether(ctx, u, g); err != nil || ok {
@@ -2318,6 +2329,14 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 		return true, nil
 	}
 	return false, nil
+}
+
+// killedAlone reports whether run, whose arguments were last, is a kill by
+// one test run alone. Every covering test passes alone without a mutant,
+// so no other test took part in the kill. --matrix still runs the tests one
+// at a time, to name every test that kills.
+func (r *runner) killedAlone(run gotool.Result, last []string) bool {
+	return !r.opts.Matrix && len(run.Failed) == 1 && slices.Equal(last, gotool.Selection{Only: run.Failed}.Args())
 }
 
 // passTogether reports whether the tests g pass in one process without a

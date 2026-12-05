@@ -20,6 +20,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A kill whose test ended a kept-running test binary, as a panic in the test does, and then failed in a process of its own counts there, without one more run: the binary reports a test failing as it ends only when the test's own goroutine panicked. A run that other tests failed, or that only unsure or flaky tests failed, still runs again. With `--workers 4`, three runs each against the previous commit, disintegration/imaging went from 11.8s to 10.5s and samber/lo from 22.3s to 21.0s.
 
+- A kill in a batch of covering tests stands without running the batch again without the mutant when the failing test repeated it alone: every covering test passes alone without a mutant, so no other test of the batch took part. The batch still runs without the mutant when only the whole batch repeats the kill, and `--matrix` still runs its tests one at a time. With `--workers 4`, three runs each against the previous commit, tidwall/gjson went from 80.6s to 75.6s, nao1215/sqly's shell package from 20.5s to 19.0s and disintegration/imaging from 11.3s to 10.5s.
+
 ### Fixed
 
 - A test binary kept running runs the covering tests of a mutant in source order, as `-test.run` does in a process of its own. It ran them fastest first, so a test that hangs with the mutant could run there before one that fails, and the mutant time out where a process of its own reports it killed.
