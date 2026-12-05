@@ -24,16 +24,14 @@ Documentation: https://nao1215.github.io/gomagi/
 
 ## Speed
 
-Wall time with four workers on the same machine, one run at a time. [Compare](https://nao1215.github.io/gomagi/compare/) has the mutant counts and scores of each run, the faster settings of the other tools, such as `--per-test` of go-mutesting, and how they were measured.
+Every tool with its defaults and four workers, one run at a time on the same machine. [Compare](https://nao1215.github.io/gomagi/compare/) has the versions, the counts and scores of each run, and other settings of each tool.
 
 <!-- BEGIN GENERATED: speed-brief -->
-With every tool's defaults, gomagi was 18x to 46x faster than gremlins 0.7.0 and 84x to 151x faster than go-mutesting 2.10.46.
-
-| Package | gomagi v0.4.1 | vs gremlins 0.7.0 | vs go-mutesting 2.10.46 |
+| Package | gomagi | Faster than gremlins | Faster than go-mutesting |
 |---|---:|---:|---:|
-| [nao1215/imaging](https://github.com/nao1215/imaging/tree/ef8bef5f1a49010be465d109964dbef5de37fc68) | 11.3s | 30x faster (5m38s) | 84x faster (15m53s) |
-| [nao1215/jose/internal/cmd](https://github.com/nao1215/jose/tree/3cc5388acfa992235102c282af1498c00fd9a22d/internal/cmd) | 5.6s | 18x faster (1m40s) | 100x faster (9m20s) |
-| [nao1215/sqly/shell](https://github.com/nao1215/sqly/tree/ff4b9622dd4e9c84f0e2c0df37ac35cbff916981/shell) | 20.2s | 46x faster (15m31s) | 151x faster (50m47s) |
+| [nao1215/imaging](https://github.com/nao1215/imaging/tree/ef8bef5f1a49010be465d109964dbef5de37fc68) | 11.3s | 30x | 84x |
+| [nao1215/jose/internal/cmd](https://github.com/nao1215/jose/tree/3cc5388acfa992235102c282af1498c00fd9a22d/internal/cmd) | 5.6s | 18x | 100x |
+| [nao1215/sqly/shell](https://github.com/nao1215/sqly/tree/ff4b9622dd4e9c84f0e2c0df37ac35cbff916981/shell) | 20.2s | 46x | 151x |
 <!-- END GENERATED: speed-brief -->
 
 ## What the other Go tools do not do

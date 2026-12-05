@@ -198,7 +198,7 @@ var speedLinkRE = regexp.MustCompile(`^\[([^\]]+)\]\(([^)]+)\) at `)
 
 // speedBrief turns the speed tables into one: a row per package with
 // gomagi's wall time and how many times as long each other tool took, every
-// tool run as it is by default, after a sentence giving the range.
+// tool run as it is by default.
 func speedBrief(text string) string {
 	type row struct {
 		pkg, url string
@@ -228,11 +228,10 @@ func speedBrief(text string) string {
 		return ""
 	}
 	base := tools[0]
-	lo, hi := map[string]float64{}, map[string]float64{}
 	var table strings.Builder
-	table.WriteString("| Package | " + base + " |")
+	table.WriteString("| Package | " + strings.Fields(base)[0] + " |")
 	for _, t := range tools[1:] {
-		table.WriteString(" vs " + t + " |")
+		table.WriteString(" Faster than " + strings.Fields(t)[0] + " |")
 	}
 	table.WriteString("\n|---|" + strings.Repeat("---:|", len(tools)) + "\n")
 	for _, r := range rows {
@@ -241,25 +240,14 @@ func speedBrief(text string) string {
 		for _, t := range tools[1:] {
 			o, okO := wallSeconds(r.times[t])
 			if !okB || !okO || b == 0 {
-				table.WriteString(" " + r.times[t] + " |")
+				table.WriteString(" |")
 				continue
 			}
-			ratio := o / b
-			if l, ok := lo[t]; !ok || ratio < l {
-				lo[t] = ratio
-			}
-			hi[t] = max(hi[t], ratio)
-			fmt.Fprintf(&table, " %s faster (%s) |", times(ratio), r.times[t])
+			table.WriteString(" " + times(o/b) + " |")
 		}
 		table.WriteString("\n")
 	}
-	var ranges []string
-	for _, t := range tools[1:] {
-		if _, ok := lo[t]; ok {
-			ranges = append(ranges, fmt.Sprintf("%s to %s faster than %s", times(lo[t]), times(hi[t]), t))
-		}
-	}
-	return "With every tool's defaults, gomagi was " + strings.Join(ranges, " and ") + ".\n\n" + table.String()
+	return table.String()
 }
 
 // times writes a ratio as 5.1x below ten and 17x from ten up.
