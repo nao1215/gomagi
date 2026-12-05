@@ -197,8 +197,9 @@ func featuresBrief(text string) string {
 var speedLinkRE = regexp.MustCompile(`^\[([^\]]+)\]\(([^)]+)\) at `)
 
 // speedBrief turns the speed tables into one: a row per package with
-// each tool's wall time, the others' with how many times as long as
-// gomagi they took, every tool run as it is by default.
+// each tool's wall time and how many times as long as gomagi each other
+// tool took, in the order of the columns, every tool run as it is by
+// default.
 func speedBrief(text string) string {
 	type row struct {
 		pkg, url string
@@ -229,23 +230,27 @@ func speedBrief(text string) string {
 	}
 	base := tools[0]
 	var table strings.Builder
-	table.WriteString("| Package | " + strings.Fields(base)[0] + " |")
-	for _, t := range tools[1:] {
+	table.WriteString("| Package |")
+	for _, t := range tools {
 		table.WriteString(" " + t + " |")
 	}
-	table.WriteString("\n|---|" + strings.Repeat("---:|", len(tools)) + "\n")
+	table.WriteString(" " + strings.Fields(base)[0] + " is faster by |\n|---|" + strings.Repeat("---:|", len(tools)) + "---|\n")
 	for _, r := range rows {
-		fmt.Fprintf(&table, "| [%s](%s) | %s |", r.pkg, r.url, r.times[base])
+		fmt.Fprintf(&table, "| [%s](%s) |", r.pkg, r.url)
+		for _, t := range tools {
+			table.WriteString(" " + r.times[t] + " |")
+		}
+		var ratios []string
 		b, okB := wallSeconds(r.times[base])
 		for _, t := range tools[1:] {
 			o, okO := wallSeconds(r.times[t])
 			if !okB || !okO || b == 0 {
-				table.WriteString(" " + r.times[t] + " |")
+				ratios = append(ratios, "-")
 				continue
 			}
-			table.WriteString(" " + r.times[t] + " (" + times(o/b) + ") |")
+			ratios = append(ratios, times(o/b))
 		}
-		table.WriteString("\n")
+		table.WriteString(" " + strings.Join(ratios, " / ") + " |\n")
 	}
 	return table.String()
 }

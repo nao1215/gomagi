@@ -133,7 +133,7 @@ func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
 		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 1.0s | 3 |\n| gomagi v1 `--covering-only` | 0.9s | 3 |\n" +
 		"| other 2 | 1m00s | 4 |\n| other 2 with --flag | 2m00s | 4 |\n\n[github.com/c/d](https://x/d) at 89abcde\n\n" +
 		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 2.0s | 5 |\n| other 2 | 3m00s | 6 |\n"
-	want := "| Package | gomagi | other 2 |\n|---|---:|---:|\n| [a/b](https://x/b) | 1.0s | 1m00s (60x) |\n| [c/d](https://x/d) | 2.0s | 3m00s (90x) |\n"
+	want := "| Package | gomagi v1 | other 2 | gomagi is faster by |\n|---|---:|---:|---|\n| [a/b](https://x/b) | 1.0s | 1m00s | 60x |\n| [c/d](https://x/d) | 2.0s | 3m00s | 90x |\n"
 	if got := briefly("speed", speed); got != want {
 		t.Errorf("briefly(speed) = %q, want %q", got, want)
 	}
