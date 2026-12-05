@@ -1527,10 +1527,21 @@ func (r *runner) passWithout(ctx context.Context, u *unit, run gotool.Run, parts
 // its last run and whether only unsure tests failed the first run.
 func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, []string, bool, error) {
 	first, err := r.execute(ctx, u, run, parts, j.m.ID)
+	var servedFailed []string
+	if run.Resident != nil && u.serving {
+		servedFailed = u.residents.takeFailed(j.m.ID)
+	}
 	if err != nil || !failedByTests(first) {
 		return first, run.Args, false, err
 	}
 	unsure := u.onlyUnsure(first, j.site)
+	if !unsure && slices.Equal(servedFailed, first.Failed) && !slices.ContainsFunc(first.Failed, u.isFlaky) {
+		// The serving process this run tried first ended in the same
+		// tests: their failure already repeats. A test fails the process
+		// that way only when it panics in its own goroutine, which a
+		// goroutine an earlier run left behind does not.
+		return first, run.Args, false, nil
+	}
 	repeats := 1
 	if unsure {
 		repeats = unsureRepeats

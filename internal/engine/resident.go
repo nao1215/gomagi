@@ -45,7 +45,10 @@ type residents struct {
 	errs []error
 	// died holds the mutants whose run ended a serving process undecided:
 	// a run of theirs ends it again, so they run in processes of their own.
-	died map[int]bool
+	// failedIn holds, until the run that ended it reads them, the tests
+	// that process reported failing as it ended.
+	died     map[int]bool
+	failedIn map[int][]string
 }
 
 // account adds a served run that took spent, which a process of its own
@@ -68,14 +71,27 @@ func (rs *residents) account(alone, spent time.Duration, decided bool) {
 
 // stop ends serving, after err if it is not nil, and closes the idle
 // noteEnder records that a run of mutant ended a serving process without
-// deciding the run.
-func (rs *residents) noteEnder(mutant int) {
+// deciding the run, and the tests the process reported failing.
+func (rs *residents) noteEnder(mutant int, failed []string) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if rs.died == nil {
-		rs.died = map[int]bool{}
+		rs.died, rs.failedIn = map[int]bool{}, map[int][]string{}
 	}
 	rs.died[mutant] = true
+	if len(failed) > 0 {
+		rs.failedIn[mutant] = failed
+	}
+}
+
+// takeFailed returns, once, the tests that noteEnder recorded failing when
+// a run of mutant ended a serving process.
+func (rs *residents) takeFailed(mutant int) []string {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	failed := rs.failedIn[mutant]
+	delete(rs.failedIn, mutant)
+	return failed
 }
 
 // endedOne reports whether a run of mutant ended a serving process.
@@ -315,7 +331,7 @@ func (u *unit) serve(ctx context.Context, run gotool.Run, mutant int) (gotool.Re
 			// behind, which a process of the run's own would not hold.
 			decided := res.TimedOut || res.ExitCode == schemata.ExitEndless
 			if !decided {
-				u.residents.noteEnder(mutant)
+				u.residents.noteEnder(mutant, res.Failed)
 			}
 			return res, decided, nil
 		}
