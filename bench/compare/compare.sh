@@ -24,17 +24,19 @@ GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/grem
 GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
 (cd "$root" && go build -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
-# Measured packages: module, commit, package pattern, extra environment.
+# Measured modules: name, repository, commit, package pattern, extra
+# environment. Each run covers the whole module, as gremlins does with the
+# module's directory whatever path it is given.
 targets=(
-	"cobra https://github.com/spf13/cobra adbc8813901bba65827259daa8e22ff94ec1f30e . -"
-	"pflag https://github.com/spf13/pflag 45c23e5380f6004325d018c001c548012bec00aa . -"
-	"logrus https://github.com/sirupsen/logrus 954b418844d9dd2b6321f3fa09f8aad97e3015de . -"
-	"chi https://github.com/go-chi/chi c64ed7d6635f33a8b2feaff7dcfa55677023ac7d . -"
-	"mux https://github.com/gorilla/mux db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265 . -"
-	"toml https://github.com/BurntSushi/toml d733fc535e4a9f3c454e421a87b90ade5d49bf31 . -"
-	"uuid https://github.com/google/uuid 2d3c2a9cc518326daf99a383f07c4d3c44317e4d . -"
-	"zapcore https://github.com/uber-go/zap 4892335e05f14bce8a98a69a577fcf3844a42623 ./zapcore -"
-	"gin https://github.com/gin-gonic/gin eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8 . -"
+	"cobra https://github.com/spf13/cobra adbc8813901bba65827259daa8e22ff94ec1f30e ./... -"
+	"pflag https://github.com/spf13/pflag 45c23e5380f6004325d018c001c548012bec00aa ./... -"
+	"logrus https://github.com/sirupsen/logrus 954b418844d9dd2b6321f3fa09f8aad97e3015de ./... -"
+	"chi https://github.com/go-chi/chi c64ed7d6635f33a8b2feaff7dcfa55677023ac7d ./... -"
+	"mux https://github.com/gorilla/mux db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265 ./... -"
+	"toml https://github.com/BurntSushi/toml d733fc535e4a9f3c454e421a87b90ade5d49bf31 ./... -"
+	"uuid https://github.com/google/uuid 2d3c2a9cc518326daf99a383f07c4d3c44317e4d ./... -"
+	"zap https://github.com/uber-go/zap 4892335e05f14bce8a98a69a577fcf3844a42623 ./... -"
+	"gin https://github.com/gin-gonic/gin eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8 ./... -"
 )
 
 gremlins_all=(--arithmetic-base --conditionals-boundary --conditionals-negation --increment-decrement --invert-negatives
@@ -90,11 +92,11 @@ for t in "${targets[@]}"; do
 	(cd "$dir" && env "${envs[@]}" go test -count=1 "$pattern" >/dev/null)
 	run "$name" gomagi "$dir" "$env" "$work/tools/gomagi/gomagi" run --workers "$workers" --output "$work/runs/$name-gomagi.json" "$pattern"
 	run "$name" gomagi-covering-only "$dir" "$env" "$work/tools/gomagi/gomagi" run --workers "$workers" --covering-only --output "$work/runs/$name-gomagi-covering-only.json" "$pattern"
-	run "$name" gremlins "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --output "$work/runs/$name-gremlins.json" "$pattern"
+	run "$name" gremlins "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --output "$work/runs/$name-gremlins.json" .
 	# gremlins counts compilation inside its time limit, so its default limit
 	# times out most mutants of a package with fast tests; ten is the factor
 	# gomagi uses.
-	run "$name" gremlins-timeout-10 "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --timeout-coefficient 10 --output "$work/runs/$name-gremlins-timeout-10.json" "$pattern"
+	run "$name" gremlins-timeout-10 "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --timeout-coefficient 10 --output "$work/runs/$name-gremlins-timeout-10.json" .
 	run "$name" mutesting-v2 "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --logger-summary-json "$pattern"
 	run "$name" mutesting-v2-per-test "$dir" "$env" "$work/tools/mutesting-v2/go-mutesting" --workers="$workers" --no-diffs --quiet --coverage --per-test --logger-summary-json "$pattern"
 done

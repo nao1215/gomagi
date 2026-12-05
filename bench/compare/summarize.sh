@@ -96,7 +96,10 @@ for target in $targets; do
 	read -r _ repo commit dir _ <<<"$(grep -o "\"$target https[^\"]*\"" "$(dirname "$0")/compare.sh" | tr -d '"')"
 	sub=${dir#.}
 	sub=${sub#/}
+	sub=${sub%...}
+	sub=${sub%/}
 	package=${repo#https://}${sub:+/$sub}
+	[ "${dir%...}" != "$dir" ] && package=$package/...
 	echo "[$package]($repo/tree/$commit${sub:+/$sub}) at ${commit:0:7}"
 	echo
 	echo "| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |"
