@@ -193,7 +193,7 @@ func (u *unit) hints(mutants []Mutant) []Hint {
 	if len(broken) > 0 {
 		out = append(out, Hint{
 			Kind: HintOrder, Tests: broken,
-			Text: fmt.Sprintf("%s: failed without a mutant after other tests, and stopped running", listOrNone(broken)),
+			Text: listOrNone(broken) + ": failed without a mutant after other tests, and stopped running",
 		})
 	}
 	return out

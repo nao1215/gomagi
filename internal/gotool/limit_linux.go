@@ -109,7 +109,7 @@ func inGroup(pid, pgid int) bool {
 	}
 	// The command name, in parentheses, may hold spaces; the process
 	// group is the third field after it.
-	i := strings.LastIndexByte(string(b), ')')
+	i := bytes.LastIndexByte(b, ')')
 	if i < 0 {
 		return false
 	}

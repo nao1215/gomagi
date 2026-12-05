@@ -82,6 +82,29 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 		}
 		return code + text + "\x1b[0m"
 	}
+	if err := lines(w, root, pkgs, paint); err != nil {
+		return err
+	}
+	t := Count(pkgs)
+	// A count is colored only when it is not zero, so the eye goes to what
+	// needs work.
+	when := func(n int, code string) string {
+		if n == 0 {
+			return strconv.Itoa(n)
+		}
+		return paint(code, strconv.Itoa(n))
+	}
+	_, err := fmt.Fprintf(w, "\nKilled: %s, Lived: %s, Not covered: %d\nTimed out: %s, Not viable: %d\nMutation score: %s\nMutant coverage: %.2f%%\nElapsed: %s\n",
+		when(t.Killed, green), when(t.Lived, boldRed), t.NotCovered, when(t.TimedOut, yellow), t.NotViable,
+		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.Coverage(), elapsed.Round(time.Millisecond))
+	if err != nil {
+		return fmt.Errorf("write report: %w", err)
+	}
+	return nil
+}
+
+// lines writes a line for each lived mutant and then one for each hint.
+func lines(w io.Writer, root string, pkgs []engine.Package, paint func(code, text string) string) error {
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {
 			if m.Status != engine.Lived {
@@ -98,21 +121,6 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 				return fmt.Errorf("write report: %w", err)
 			}
 		}
-	}
-	t := Count(pkgs)
-	// A count is colored only when it is not zero, so the eye goes to what
-	// needs work.
-	when := func(n int, code string) string {
-		if n == 0 {
-			return strconv.Itoa(n)
-		}
-		return paint(code, strconv.Itoa(n))
-	}
-	_, err := fmt.Fprintf(w, "\nKilled: %s, Lived: %s, Not covered: %d\nTimed out: %s, Not viable: %d\nMutation score: %s\nMutant coverage: %.2f%%\nElapsed: %s\n",
-		when(t.Killed, green), when(t.Lived, boldRed), t.NotCovered, when(t.TimedOut, yellow), t.NotViable,
-		paint(bold, fmt.Sprintf("%.2f%%", t.Score())), t.Coverage(), elapsed.Round(time.Millisecond))
-	if err != nil {
-		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
 }
