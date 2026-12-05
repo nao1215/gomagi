@@ -295,9 +295,12 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	if len(pkgs) != 1 {
 		t.Fatalf("got %d packages, want 1", len(pkgs))
 	}
-	const want = "example.com/partcollide: TestCap failed beside a copy of the suite and passed alone; the runs that include it run one at a time"
-	if !strings.Contains(progress.String(), want) {
-		t.Errorf("the progress does not name only TestCap:\n%s", progress.String())
+	// The first run of the suite without a mutant has a copy beside it,
+	// so TestCap may fail in either.
+	besideCopy := "example.com/partcollide: TestCap failed beside a copy of the suite and passed alone; the runs that include it run one at a time"
+	besideOthers := "example.com/partcollide: TestCap failed beside other test processes and passed alone; the runs that include it run one at a time"
+	if p := progress.String(); !strings.Contains(p, besideCopy) && !strings.Contains(p, besideOthers) {
+		t.Errorf("the progress does not name only TestCap:\n%s", p)
 	}
 	got := map[string]Status{}
 	for _, m := range pkgs[0].Mutants {
@@ -1156,7 +1159,7 @@ func TestBaselineRunsAFailingSuiteAgain(t *testing.T) { //nolint:tparallel // th
 			var progress notes
 			r := newRunner(Options{Observer: &progress}, "", 1)
 			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin, tests: []string{"TestFlaky"}, collides: []bool{false}}
-			_, err := r.baseline(context.Background(), u, &sync.Mutex{})
+			_, err := r.baseline(context.Background(), u, &sync.Mutex{}, &collision{})
 			if gotErr := fmt.Sprint(err); (c.wantErr == "" && err != nil) || (c.wantErr != "" && gotErr != c.wantErr) {
 				t.Fatalf("error %v, want %q", err, c.wantErr)
 			}
@@ -1189,7 +1192,7 @@ func TestBaselineStopsAtATimeLimitWithoutRunningAgain(t *testing.T) {
 		"printf 'panic: test timed out after 9m0s\\n\\trunning tests:\\n\\t\\tTestHang (9m0s)\\n'\nexit 2\n")
 	r := newRunner(Options{}, "", 1)
 	u := &unit{pkg: &load.Package{ImportPath: "example.com/p", Dir: dir}, bin: bin, tests: []string{"TestHang"}, collides: []bool{false}}
-	_, err := r.baseline(context.Background(), u, &sync.Mutex{})
+	_, err := r.baseline(context.Background(), u, &sync.Mutex{}, &collision{})
 	want := "the tests do not finish before any mutation: TestHang ran past the 9m0s limit"
 	if fmt.Sprint(err) != want {
 		t.Errorf("error %v, want %q", err, want)
@@ -2110,11 +2113,47 @@ func TestCollideFindsTestsThatFailBesideACopyOfTheSuite(t *testing.T) { //nolint
 			t.Parallel()
 			var progress notes
 			u := scriptUnit(bins[i], []string{"TestA", "TestB"})
-			if err := newRunner(Options{Workers: 2, Observer: &progress}, "", 1).collide(context.Background(), u); err != nil {
+			if err := newRunner(Options{Workers: 2, Observer: &progress}, "", 1).collide(context.Background(), u, collision{}); err != nil {
 				t.Fatal(err)
 			}
 			if !slices.Equal(u.collides, c.collides) || progress.String() != c.note {
 				t.Errorf("collides %v, notes %q; want %v, %q", u.collides, progress.String(), c.collides, c.note)
+			}
+		})
+	}
+}
+
+// TestWithCopyRunsTheCopyBesideTheSuite: the copy starts while the first
+// run of the suite runs, so a suite that takes a lock fails in the copy;
+// a suite that ends before the copy would start leaves it to collide.
+func TestWithCopyRunsTheCopyBesideTheSuite(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	locking := writeScript(t, `lock="$(dirname "$0")/lock"; mkdir "$lock" 2>/dev/null || { echo "--- FAIL: TestB"; exit 1; }; sleep 0.3; rmdir "$lock"; echo PASS`)
+	quick := writeScript(t, "echo PASS")
+	t.Parallel()
+	cases := []struct {
+		name       string
+		bin        string
+		overlapped bool
+		failed     []string
+	}{
+		{"a suite that takes a lock", locking, true, []string{"TestB"}},
+		{"a suite that ends at once", quick, false, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit(c.bin, []string{"TestA", "TestB"})
+			r := newRunner(Options{Workers: 2}, "", 1)
+			var copied collision
+			full, err := r.withCopy(context.Background(), u, gotool.Run{Bin: c.bin, Dir: u.pkg.Dir, Timeout: time.Minute}, &copied)
+			if err != nil || copied.err != nil {
+				t.Fatal(err, copied.err)
+			}
+			if !full.Passed || copied.overlapped != c.overlapped || !slices.Equal(copied.res.Failed, c.failed) {
+				t.Errorf("suite passed %v, copy overlapped %v failed %v; want true, %v, %v", full.Passed, copied.overlapped, copied.res.Failed, c.overlapped, c.failed)
 			}
 		})
 	}
