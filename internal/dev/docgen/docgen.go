@@ -197,8 +197,8 @@ func featuresBrief(text string) string {
 var speedLinkRE = regexp.MustCompile(`^\[([^\]]+)\]\(([^)]+)\) at `)
 
 // speedBrief turns the speed tables into one: a row per package with
-// gomagi's wall time and how many times as long each other tool took, every
-// tool run as it is by default.
+// each tool's wall time, the others' with how many times as long as
+// gomagi they took, every tool run as it is by default.
 func speedBrief(text string) string {
 	type row struct {
 		pkg, url string
@@ -231,7 +231,7 @@ func speedBrief(text string) string {
 	var table strings.Builder
 	table.WriteString("| Package | " + strings.Fields(base)[0] + " |")
 	for _, t := range tools[1:] {
-		table.WriteString(" Faster than " + t + " |")
+		table.WriteString(" " + t + " |")
 	}
 	table.WriteString("\n|---|" + strings.Repeat("---:|", len(tools)) + "\n")
 	for _, r := range rows {
@@ -240,10 +240,10 @@ func speedBrief(text string) string {
 		for _, t := range tools[1:] {
 			o, okO := wallSeconds(r.times[t])
 			if !okB || !okO || b == 0 {
-				table.WriteString(" |")
+				table.WriteString(" " + r.times[t] + " |")
 				continue
 			}
-			table.WriteString(" " + times(o/b) + " |")
+			table.WriteString(" " + r.times[t] + " (" + times(o/b) + ") |")
 		}
 		table.WriteString("\n")
 	}
