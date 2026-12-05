@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A package stopped with "failed with a mutant and fails without one too" when two runs beside each other failed by the same test without a mutant: the first set the test aside, and the second, finding nothing new to set aside, ended the package though the test no longer ran. It starts again without the test. A test set aside no longer runs in a test binary kept running either. Seen on google/uuid, whose tests depend on the order they run in.
+
 ### Changed
 
 - A kill whose first run finished only after its time limit, within the longer limit of its second chance, repeats with the longer limit at once, instead of waiting out the shorter one again first. A test that waits a few seconds before it fails, as one with its own deadline does, paid for the shorter limit on every repeat. With `--workers 4`, three runs each against v0.4.1, nao1215/embargo's internal/output went from 15.6s to 13.6s.

@@ -1012,6 +1012,43 @@ echo PASS`)
 	}
 }
 
+// TestMutantRunGoesOnWhenAnotherRunSetTheTestAside: on google/uuid with
+// four workers, two runs failed by TestVersion6 without the mutant at the
+// same time. The first set it aside; the second found nothing new to set
+// aside and stopped the package, though the test it failed by no longer
+// ran. It runs again instead.
+func TestMutantRunGoesOnWhenAnotherRunSetTheTestAside(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	// The runs with the mutant fail by TestElsewhere twelve times, as runs
+	// that started before it was set aside; the runs without the mutant
+	// fail by another test throughout.
+	bin := writeScript(t, `if [ -n "$GOMAGI_ACTIVE" ]; then
+n=$(cat count 2>/dev/null || echo 0); n=$((n+1)); echo $n > count; echo m >> log
+if [ $n -le 12 ]; then echo "--- FAIL: TestElsewhere (0.00s)"; echo FAIL; exit 1; fi
+echo PASS; exit 0
+fi
+echo c >> log; echo "--- FAIL: TestOther (0.00s)"; echo FAIL; exit 1`)
+	dir := t.TempDir()
+	var progress notes
+	r := newRunner(Options{Observer: &progress}, "", 1)
+	r.pauses = []time.Duration{0, 0, 0}
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, bin: bin, tests: []string{"TestSteady", "TestElsewhere", "TestOther"}, covering: [][]int{{0}}}
+	u.markBroken([]string{"TestElsewhere"})
+	res, err := r.mutantRun(context.Background(), u, gotool.Run{Bin: bin, Dir: dir, Env: []string{schemata.EnvActive + "=1"}, Timeout: 10 * time.Second}, share, job{})
+	if err != nil {
+		t.Fatalf("the run stopped: %v", err)
+	}
+	if !res.Passed {
+		t.Errorf("the run after the test was set aside did not pass: %+v", res)
+	}
+	if strings.Contains(progress.String(), "no longer runs") {
+		t.Errorf("the progress sets the test aside again:\n%s", progress.String())
+	}
+}
+
 func TestSkipBrokenAddsToTheSkippedTests(t *testing.T) {
 	t.Parallel()
 	u := &unit{}
@@ -1026,6 +1063,16 @@ func TestSkipBrokenAddsToTheSkippedTests(t *testing.T) {
 	}
 	if got := u.skipBroken([]string{"-test.skip", "^(TestB)$", "-test.failfast"}); !slices.Equal(got, []string{"-test.skip", "^(TestB)$|^(TestA)$", "-test.failfast"}) {
 		t.Errorf("a skip already given: %q", got)
+	}
+	// A serving process runs the tests it is given by name.
+	if got := u.withoutBroken(gotool.Run{Resident: []string{"TestA", "TestB"}}); !slices.Equal(got.Resident, []string{"TestB"}) {
+		t.Errorf("served tests %q, want TestB alone", got.Resident)
+	}
+	if got := u.withoutBroken(gotool.Run{Resident: []string{"TestA"}}); got.Resident != nil {
+		t.Errorf("served tests %q, want none", got.Resident)
+	}
+	if !u.allBroken([]string{"TestA/sub"}) || u.allBroken([]string{"TestA", "TestB"}) {
+		t.Error("allBroken does not follow the top-level tests")
 	}
 }
 
