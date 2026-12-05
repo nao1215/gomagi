@@ -1479,6 +1479,11 @@ func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, par
 	}
 	alone := run
 	alone.Args = gotool.Selection{Only: first.Failed}.Args()
+	if run.Resident != nil {
+		// A serving process runs the failing tests alone too, instead
+		// of the whole batch up to them.
+		alone.Resident = u.topLevel(first.Failed)
+	}
 	res := first
 	for range repeats {
 		if res, err = r.execute(ctx, u, alone, parts, j.m.ID); err == nil && !failedByTests(res) && !slices.Equal(alone.Args, run.Args) {
@@ -1496,6 +1501,21 @@ func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, par
 		}
 	}
 	return res, alone.Args, unsure, err
+}
+
+// topLevel returns the top-level tests of names, the tests and subtests a
+// run reported, in source order.
+func (u *unit) topLevel(names []string) []string {
+	var out []string
+	for _, t := range u.tests {
+		for _, name := range names {
+			if top, _, _ := strings.Cut(name, "/"); top == t {
+				out = append(out, t)
+				break
+			}
+		}
+	}
+	return out
 }
 
 // failedByTests reports whether res failed because some of its tests did,
@@ -2644,7 +2664,7 @@ func (u *unit) execute(ctx context.Context, run gotool.Run, parts, mutant int) (
 	}
 	defer u.pool.release(parts)
 	if run.Resident != nil && u.serving && run.Bin == u.bin && mutant != 0 && !u.logInputs {
-		if res, decided, err := u.residentRun(ctx, run); err != nil || decided {
+		if res, decided, err := u.residentRun(ctx, run, mutant); err != nil || decided {
 			return res, err
 		}
 	}

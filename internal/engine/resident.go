@@ -43,6 +43,9 @@ type residents struct {
 	saved time.Duration
 	// errs holds what starting or ending a serving process returned.
 	errs []error
+	// died holds the mutants whose run ended a serving process undecided:
+	// a run of theirs ends it again, so they run in processes of their own.
+	died map[int]bool
 }
 
 // account adds a served run that took spent, which a process of its own
@@ -64,6 +67,24 @@ func (rs *residents) account(alone, spent time.Duration, decided bool) {
 }
 
 // stop ends serving, after err if it is not nil, and closes the idle
+// noteEnder records that a run of mutant ended a serving process without
+// deciding the run.
+func (rs *residents) noteEnder(mutant int) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.died == nil {
+		rs.died = map[int]bool{}
+	}
+	rs.died[mutant] = true
+}
+
+// endedOne reports whether a run of mutant ended a serving process.
+func (rs *residents) endedOne(mutant int) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.died[mutant]
+}
+
 // serving processes.
 func (rs *residents) stop(err error) {
 	rs.mu.Lock()
@@ -215,13 +236,13 @@ func (r *runner) startServing(u *unit) {
 // A run that takes longer than twice a test's median run is not served:
 // when the mutant lives, its tests run again in a process of their own, and
 // the time they took served is lost.
-func (u *unit) residentRun(ctx context.Context, run gotool.Run) (gotool.Result, bool, error) {
+func (u *unit) residentRun(ctx context.Context, run gotool.Run, mutant int) (gotool.Result, bool, error) {
 	alone := u.alone(run.Resident)
-	if alone > u.residents.longest {
+	if alone > u.residents.longest || u.residents.endedOne(mutant) {
 		return gotool.Result{}, false, nil
 	}
 	start := time.Now()
-	res, decided, err := u.serve(ctx, run)
+	res, decided, err := u.serve(ctx, run, mutant)
 	if mark := provisional(ctx); err == nil && !decided && res.Passed && mark != nil {
 		// The caller confirms the pass in a process of its own later,
 		// and only when no later run kills the mutant.
@@ -269,7 +290,7 @@ func (u *unit) alone(tests []string) time.Duration {
 }
 
 // serve is residentRun without the accounting.
-func (u *unit) serve(ctx context.Context, run gotool.Run) (gotool.Result, bool, error) {
+func (u *unit) serve(ctx context.Context, run gotool.Run, mutant int) (gotool.Result, bool, error) {
 	p := u.residents.take(ctx)
 	if p == nil {
 		return gotool.Result{}, false, nil
@@ -292,7 +313,11 @@ func (u *unit) serve(ctx context.Context, run gotool.Run) (gotool.Result, bool, 
 			// decides the run: its endless loop, or the time running out. A
 			// panic or an exit may come from a goroutine an earlier run left
 			// behind, which a process of the run's own would not hold.
-			return res, res.TimedOut || res.ExitCode == schemata.ExitEndless, nil
+			decided := res.TimedOut || res.ExitCode == schemata.ExitEndless
+			if !decided {
+				u.residents.noteEnder(mutant)
+			}
+			return res, decided, nil
 		}
 		if res.Passed {
 			continue
