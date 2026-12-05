@@ -168,7 +168,7 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 		return Result{}, 0, false, err
 	}
 	w.runs++
-	before, beforeKnown := runDelay(w.cmd.Process.Pid)
+	ranBefore, before, beforeKnown := schedTimes(w.cmd.Process.Pid)
 	start := time.Now()
 	if _, err := w.in.Write(append(line, '\n')); err != nil {
 		return w.ended(start, false)
@@ -181,13 +181,13 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 	case <-w.done:
 		return w.ended(start, false)
 	case <-limit.C:
-		after, afterKnown := runDelay(w.cmd.Process.Pid)
+		ranAfter, after, afterKnown := schedTimes(w.cmd.Process.Pid)
 		if err := w.g.kill(); err != nil {
 			return Result{}, 0, false, err
 		}
 		res, hits, alive, err := w.ended(start, true)
 		if beforeKnown && afterKnown {
-			res.Waited, res.WaitedKnown = after-before, true
+			res.Ran, res.Waited, res.WaitedKnown = ranAfter-ranBefore, after-before, true
 		}
 		return res, hits, alive, err
 	case <-ctx.Done():

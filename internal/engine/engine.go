@@ -3026,12 +3026,17 @@ const loadShare = 10
 
 // slowedByLoad reports whether the run res, which hit the time limit, may
 // have been slowed down by a busy machine, which the second run's longer
-// limit is for: unless its processes waited for a processor less than a
-// tenth of the limit. Those of a run that blocked hardly wait at all, and
-// more time does not end such a run. Where gomagi cannot tell, a run may
+// limit is for. It was not when its processes waited for a processor less
+// than a tenth of the limit, as those of a run that blocked do, or when
+// they ran on processors for the whole limit or longer, as those of a run
+// that spins do, though spinning threads that outnumber their processors
+// wait as well: more time ends neither. Where gomagi cannot tell, a run may
 // always have been.
 func slowedByLoad(res gotool.Result, limit time.Duration) bool {
-	return !res.WaitedKnown || res.Waited*loadShare >= limit
+	if !res.WaitedKnown {
+		return true
+	}
+	return res.Waited*loadShare >= limit && res.Ran < limit
 }
 
 // retryLimit is the time limit of the second run of run, which hit its

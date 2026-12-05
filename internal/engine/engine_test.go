@@ -1424,6 +1424,7 @@ func TestSlowedByLoadFollowsTheWaitForAProcessor(t *testing.T) {
 		{gotool.Result{}, true},
 		{gotool.Result{WaitedKnown: true, Waited: 100 * time.Millisecond}, false},
 		{gotool.Result{WaitedKnown: true, Waited: time.Second}, true},
+		{gotool.Result{WaitedKnown: true, Waited: 3 * time.Second, Ran: 12 * time.Second}, false},
 	}
 	for _, c := range cases {
 		if got := slowedByLoad(c.res, limit); got != c.want {
