@@ -26,14 +26,25 @@ const testLogHeader = "# test log\n"
 // Relative paths resolve against dir, or against the directory of the last
 // chdir line before them. An unfinished last line is left out.
 func ReadTestLog(path, dir string) (TestLog, error) {
+	return readTestLog(path, dir, true)
+}
+
+// ReadServedLog reads the log a run served by a Worker wrote at path,
+// which has the header only when it is the first log of its process: the
+// testing package writes it once.
+func ReadServedLog(path, dir string) (TestLog, error) {
+	return readTestLog(path, dir, false)
+}
+
+func readTestLog(path, dir string, header bool) (TestLog, error) {
 	b, err := os.ReadFile(path) // #nosec G304 -- the log is in gomagi's work directory.
 	if err != nil {
 		return TestLog{}, fmt.Errorf("read test log: %w", err)
 	}
-	if !bytes.HasPrefix(b, []byte(testLogHeader)) {
+	body, found := bytes.CutPrefix(b, []byte(testLogHeader))
+	if header && !found {
 		return TestLog{}, fmt.Errorf("%s is not a test log", path)
 	}
-	body := b[len(testLogHeader):]
 	// A process stopped while it wrote can leave its last line unfinished.
 	if i := bytes.LastIndexByte(body, '\n'); i < len(body)-1 {
 		body = body[:i+1]

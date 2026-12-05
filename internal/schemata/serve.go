@@ -158,6 +158,7 @@ func _gomagiServeRun(m *_gomagiTesting.M) int {
 			Test  string
 			Set   []string
 			Unset []string
+			Log   string
 		}
 		if err := _gomagiJSON.Unmarshal(line, &req); err != nil {
 			_gomagiFmt.Fprintln(_gomagiServeOS.Stderr, "gomagi: bad request:", err)
@@ -176,6 +177,13 @@ func _gomagiServeRun(m *_gomagiTesting.M) int {
 		_gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[5]q))
 		_gomagiLoops.Store(0)
 		_ = _gomagiFlag.Set("test.run", "^"+_gomagiRegexp.QuoteMeta(req.Test)+"$")
+		// Each run that logs has a log of its own, which gomagi creates:
+		// m.Run() creates only the first and appends to the others. Set
+		// here, the flag is not among the arguments a test passes to a
+		// process it starts from its own binary.
+		if req.Log != "" {
+			_ = _gomagiFlag.Set("test.testlogfile", req.Log)
+		}
 		code := m.Run()
 		_gomagiFmt.Fprintf(out, "\n%%s %%d %%d\n", token, code, _gomagiHits.Load())
 	}

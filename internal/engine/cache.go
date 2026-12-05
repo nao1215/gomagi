@@ -32,18 +32,8 @@ import (
 // neither.
 func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.Site) (string, error) {
 	h := sha256.New()
-	keyLine(h, "gomagi %s\n", r.self)
-	keyLine(h, "options tags=%q covering-only=%t whole-suite=%t matrix=%t verify=%d memory=%d\n",
-		r.opts.Tags, r.opts.SkipSuite, r.opts.WholeSuite, r.opts.Matrix, r.opts.Verify, r.opts.MemoryLimit)
-	env, err := gotool.Env(ctx, p.ModuleDir)
-	if err != nil {
+	if err := r.keyBase(ctx, h, p.ModuleDir); err != nil {
 		return "", err
-	}
-	keyLine(h, "env\n%s", env)
-	for _, name := range gotool.ModuleFiles {
-		if err := hashFile(h, p.ModuleDir, name); err != nil && !os.IsNotExist(err) {
-			return "", err
-		}
 	}
 	for i := range sites {
 		s := &sites[i]
@@ -150,24 +140,30 @@ func relocate(p Package, move func(string) string) Package {
 // relative to moduleDir and what its tests read; a rename makes it appear
 // whole or not at all.
 func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs, again []int) error {
-	if err := os.MkdirAll(r.opts.CacheDir, 0o750); err != nil {
-		return err
-	}
-	b, err := json.Marshal(cacheEntry{
+	return r.writeCache(key, cacheEntry{
 		Inputs: in, InputsHash: in.hash(moduleDir),
 		Result: relocate(p, func(path string) string { return relTo(moduleDir, path) }),
 		Again:  again,
 	})
+}
+
+// writeCache writes v as JSON to the file name.json of the cache
+// directory; a rename makes it appear whole or not at all.
+func (r *runner) writeCache(name string, v any) error {
+	if err := os.MkdirAll(r.opts.CacheDir, 0o750); err != nil {
+		return err
+	}
+	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(r.opts.CacheDir, key+".*.tmp")
+	tmp, err := os.CreateTemp(r.opts.CacheDir, name+".*.tmp")
 	if err != nil {
 		return err
 	}
 	_, err = tmp.Write(b)
 	if err = errors.Join(err, tmp.Close()); err == nil {
-		err = os.Rename(tmp.Name(), filepath.Join(r.opts.CacheDir, key+".json"))
+		err = os.Rename(tmp.Name(), filepath.Join(r.opts.CacheDir, name+".json"))
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(tmp.Name()))
@@ -193,4 +189,24 @@ func selfHash() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// keyBase writes to h what every result of a package in moduleDir depends
+// on: the gomagi executable, the flags that change outcomes, the go
+// command's settings and the module's go.mod and go.sum.
+func (r *runner) keyBase(ctx context.Context, h hash.Hash, moduleDir string) error {
+	keyLine(h, "gomagi %s\n", r.self)
+	keyLine(h, "options tags=%q covering-only=%t whole-suite=%t matrix=%t verify=%d memory=%d\n",
+		r.opts.Tags, r.opts.SkipSuite, r.opts.WholeSuite, r.opts.Matrix, r.opts.Verify, r.opts.MemoryLimit)
+	env, err := gotool.Env(ctx, moduleDir)
+	if err != nil {
+		return err
+	}
+	keyLine(h, "env\n%s", env)
+	for _, name := range gotool.ModuleFiles {
+		if err := hashFile(h, moduleDir, name); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
 }

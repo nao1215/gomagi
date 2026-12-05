@@ -66,3 +66,23 @@ func TestReadTestLogReadsALongLine(t *testing.T) {
 		t.Errorf("ReadTestLog read %d stat entries, want the one long path", len(got.Stat))
 	}
 }
+
+// TestReadServedLogTakesALogWithoutTheHeader: after the first run of a
+// process, m.Run() appends to a log without writing the header again.
+func TestReadServedLogTakesALogWithoutTheHeader(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(t.TempDir(), "testlog")
+	for _, log := range []string{"open data.txt\n", testLogHeader + "open data.txt\n"} {
+		if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := ReadServedLog(path, dir)
+		if err != nil || !slices.Equal(got.Open, []string{filepath.Join(dir, "data.txt")}) {
+			t.Errorf("ReadServedLog of %q = %+v, %v", log, got, err)
+		}
+	}
+	if _, err := ReadServedLog(filepath.Join(dir, "missing"), dir); err == nil {
+		t.Error("ReadServedLog of a missing log returned no error")
+	}
+}

@@ -54,6 +54,15 @@ func (in *testInputs) add(log gotool.TestLog, moduleDir string) {
 	}
 }
 
+// merge adds what o holds to in.
+func (in *testInputs) merge(o testInputs) {
+	for _, p := range []struct{ to, from *[]string }{{&in.Env, &o.Env}, {&in.Open, &o.Open}, {&in.Stat, &o.Stat}} {
+		*p.to = append(*p.to, *p.from...)
+		slices.Sort(*p.to)
+		*p.to = slices.Compact(*p.to)
+	}
+}
+
 // within returns path relative to root, slash-separated, and whether path
 // lies inside root.
 func within(root, path string) (string, bool) {

@@ -79,6 +79,8 @@ tests whose coverage reaches it.
                             outcome differs
   --cache                   reuse the result of a package whose code, tests, go.mod and flags have
                             not changed since a run with --cache, kept in the user cache directory
+  --cache-mutants           --cache, and in a package that changed, reuse the outcome of each mutant
+                            whose function, test files and the code its tests ran have not changed
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent;
                             a run with no killed or lived mutant passes unless some are not covered
   --min-coverage P          exit 3 when the share of mutants some test reaches, killed, lived or timed
@@ -123,6 +125,7 @@ type runFlags struct {
 	matrix       bool
 	shard        string
 	cache        bool
+	cacheMutants bool
 	exclude      []*regexp.Regexp
 	mutators     []mutant.Kind
 	patterns     []string
@@ -155,6 +158,7 @@ func parseRun(args []string) (*runFlags, error) {
 	fs.Uint64Var(&f.memory, "memory-limit", 4096, "")
 	fs.StringVar(&f.shard, "shard", "", "")
 	fs.BoolVar(&f.cache, "cache", false, "")
+	fs.BoolVar(&f.cacheMutants, "cache-mutants", false, "")
 	// The flag package hides why a value is invalid, which for a regular
 	// expression the user needs to know.
 	var invalid error
@@ -387,7 +391,8 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 	if len(f.exclude) > 0 {
 		opts.Include = f.leaveOut(dir, opts.Include)
 	}
-	if f.cache {
+	if f.cache || f.cacheMutants {
+		opts.CacheMutants = f.cacheMutants
 		base, err := os.UserCacheDir()
 		if err != nil {
 			return engine.Options{}, fmt.Errorf("cache directory: %w", err)
