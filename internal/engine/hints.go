@@ -126,7 +126,7 @@ func (u *unit) hints(mutants []Mutant) []Hint {
 		return d >= hintMinimum && float64(d) >= hintShare*float64(total)
 	}
 	share := func(d time.Duration) string {
-		return fmt.Sprintf("%s in all, %d%% of the time the mutants' runs took", d.Round(time.Second), int(100*float64(d)/float64(total)+0.5))
+		return fmt.Sprintf("%d%% of the mutants' time", int(100*float64(d)/float64(total)+0.5))
 	}
 	excluded := u.excluded
 	if excluded == nil {
@@ -144,7 +144,7 @@ func (u *unit) hints(mutants []Mutant) []Hint {
 		}
 		slow = append(slow, Hint{
 			Kind: HintSlowTest, Tests: []string{name}, Spent: t.spent,
-			Text: fmt.Sprintf("%s ran %d times, %s; it takes %s alone", name, t.runs, share(t.spent), alone.Round(10*time.Millisecond)),
+			Text: fmt.Sprintf("%s: %d runs of %s, %s", name, t.runs, alone.Round(10*time.Millisecond), share(t.spent)),
 		})
 	}
 	var blocking []Mutant
@@ -161,7 +161,7 @@ func (u *unit) hints(mutants []Mutant) []Hint {
 	if matters(blocked) {
 		out = append(out, Hint{
 			Kind: HintBlocking, Mutants: blocking, Spent: blocked,
-			Text: fmt.Sprintf("the mutants at %s ran until the time limit, %s; a test that stops waiting sooner would fail them sooner", places(blocking), share(blocked)),
+			Text: fmt.Sprintf("%s: mutants blocked until the time limit, %s", places(blocking), share(blocked)),
 		})
 	}
 	slices.SortStableFunc(out, func(a, b Hint) int { return cmp.Compare(b.Spent, a.Spent) })
@@ -178,20 +178,20 @@ func (u *unit) hints(mutants []Mutant) []Hint {
 	if len(colliding) > 0 {
 		out = append(out, Hint{
 			Kind: HintColliding, Tests: colliding,
-			Text: fmt.Sprintf("%s %s beside another copy of the suite and %s alone, so the runs with %s go one at a time; a shared port, file or environment variable does this",
-				listOrNone(colliding), plural(colliding, "fails", "fail"), plural(colliding, "passes", "pass"), plural(colliding, "it", "them")),
+			Text: fmt.Sprintf("%s: %s beside a second copy of the suite, so %s runs go one at a time",
+				listOrNone(colliding), plural(colliding, "fails", "fail"), plural(colliding, "its", "their")),
 		})
 	}
 	if len(flaky) > 0 {
 		out = append(out, Hint{
 			Kind: HintFlaky, Tests: flaky,
-			Text: fmt.Sprintf("%s failed without a mutant and then passed; a kill by %s counts only when it repeats", listOrNone(flaky), plural(flaky, "it", "them")),
+			Text: fmt.Sprintf("%s: failed without a mutant, then passed; %s kills count only when repeated", listOrNone(flaky), plural(flaky, "its", "their")),
 		})
 	}
 	if len(broken) > 0 {
 		out = append(out, Hint{
 			Kind: HintOrder, Tests: broken,
-			Text: fmt.Sprintf("%s kept failing without a mutant after other tests and no longer ran; %s on what an earlier test leaves behind", listOrNone(broken), plural(broken, "it depends", "they depend")),
+			Text: fmt.Sprintf("%s: failed without a mutant after other tests, and stopped running", listOrNone(broken)),
 		})
 	}
 	return out

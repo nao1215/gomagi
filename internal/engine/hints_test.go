@@ -37,7 +37,7 @@ func TestHintsNameWhatTookTheTimeAndTheTestsTraits(t *testing.T) {
 	// TestSleep took almost all of the six runs it shared with TestFast.
 	// TestFast took more than 20% too, in the run of the mutant that
 	// blocked, but it is not slow alone, so it is not named.
-	if len(got[0].Tests) != 1 || got[0].Tests[0] != "TestSleep" || !strings.Contains(got[0].Text, "ran 6 times") {
+	if len(got[0].Tests) != 1 || got[0].Tests[0] != "TestSleep" || !strings.Contains(got[0].Text, "6 runs of 10s") {
 		t.Errorf("slow test hint %+v", got[0])
 	}
 	if !strings.Contains(got[1].Text, "p.go:7:2") {

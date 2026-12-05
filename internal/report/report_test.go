@@ -443,13 +443,13 @@ func TestHintsComeBeforeTheTotalsAndInTheJSON(t *testing.T) {
 	pkgs := results(root)
 	pkgs[0].Hints = []engine.Hint{{
 		Kind: engine.HintBlocking, Mutants: pkgs[0].Mutants[3:], Spent: 2 * time.Second,
-		Text: "the mutants at calc.go:12:2 ran until the time limit",
+		Text: "calc.go:12:2: mutants blocked until the time limit",
 	}}
 	var b bytes.Buffer
 	if err := Text(&b, root, pkgs, time.Second, false); err != nil {
 		t.Fatal(err)
 	}
-	if want := "HINT example.com/calc: the mutants at calc.go:12:2 ran until the time limit\n\nKilled:"; !strings.Contains(b.String(), want) {
+	if want := "HINT example.com/calc: calc.go:12:2: mutants blocked until the time limit\n\nKilled:"; !strings.Contains(b.String(), want) {
 		t.Errorf("Text:\n%s\nwant it to hold %q", b.String(), want)
 	}
 	b.Reset()
