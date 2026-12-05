@@ -127,6 +127,12 @@ type Site struct {
 	// iteration, as the body does, while the statement at the anchor runs
 	// once per entry to the loop.
 	Body [4]int
+	// Loops holds the braces of the bodies of the loops in the top-level
+	// function declaration around the site, function literals included,
+	// as Body holds them. A mutant can make any of them endless, and they
+	// run, while it is active, in the switched copy of the function, which
+	// counts their iterations.
+	Loops [][4]int
 	// Start and End are byte offsets of the rewritten expression or
 	// statement; OpOffset is the byte offset of the operator token.
 	Start    int
@@ -170,7 +176,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
 			continue
 		}
-		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info)}
+		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
@@ -178,6 +184,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 				site.Body = f.loopBody(n, stack)
 				site.Init = packageInit(stack)
 				site.Func = f.enclosingFunc(stack)
+				site.Loops = f.funcLoops(stack)
 				sites = append(sites, site)
 			}
 			return true
@@ -276,6 +283,7 @@ type finder struct {
 	info  *types.Info
 	pkg   *types.Package
 	names map[string]string
+	loops map[*ast.FuncDecl][][4]int
 }
 
 func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
@@ -841,6 +849,38 @@ func (f *finder) loopBody(n ast.Node, stack []ast.Node) [4]int {
 		return [4]int{}
 	}
 	return [4]int{}
+}
+
+// funcLoops returns the braces of the loop bodies of the top-level function
+// declaration in stack, or nil.
+func (f *finder) funcLoops(stack []ast.Node) [][4]int {
+	for _, n := range stack {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok {
+			continue
+		}
+		if loops, ok := f.loops[fn]; ok {
+			return loops
+		}
+		var loops [][4]int
+		ast.Inspect(fn, func(n ast.Node) bool {
+			var body *ast.BlockStmt
+			switch n := n.(type) {
+			case *ast.ForStmt:
+				body = n.Body
+			case *ast.RangeStmt:
+				body = n.Body
+			}
+			if body != nil {
+				open, closing := f.fset.Position(body.Lbrace), f.fset.Position(body.Rbrace)
+				loops = append(loops, [4]int{open.Line, open.Column, closing.Line, closing.Column})
+			}
+			return true
+		})
+		f.loops[fn] = loops
+		return loops
+	}
+	return nil
 }
 
 // enclosingFunc returns the byte offsets of the top-level function

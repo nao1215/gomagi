@@ -134,6 +134,10 @@ func _gomagiSame[T _gomagiNumber](a, b T) bool {
 // _gomagiIn runs every switched copy, so every operator reaches a helper.
 func _gomagiIn(lo, hi int) bool { return true }
 
+// _gomagiTick and _gomagiTicks count nothing: no mutant is active.
+func _gomagiTick()          {}
+func _gomagiTicks(n int64) {}
+
 // _gomagiOn notes id, whose mutant changes what runs whenever it runs.
 func _gomagiOn(id int) bool {
 	if !_gomagiNoted[id] {

@@ -367,7 +367,7 @@ func TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne(t *testing.T) {
 		{
 			name: "labels of the copy are renamed, since a function has one label namespace",
 			src:  "package p\n\nfunc f(n int) int {\nL:\n\tfor n > 0 {\n\t\tn--\n\t\tcontinue L\n\t}\n\treturn n\n}\n",
-			want: "package p\n\nfunc f(n int) int {if !_gomagiIn(1, 3) {\nL:\n\tfor n > 0 {\n\t\tn--\n\t\tcontinue L\n\t}\n\treturn n\n} else {\n//line /p/p.go:3:20\n\nL_gomagi:\n\tfor _gomagiGtr(1, 2, n , 0) {\n\t\t_gomagiDec(3, &(n))\n\t\tcontinue L_gomagi\n\t}\n\treturn n\n}}\n",
+			want: "package p\n\nfunc f(n int) int {if !_gomagiIn(1, 3) {\nL:\n\tfor n > 0 {\n\t\tn--\n\t\tcontinue L\n\t}\n\treturn n\n} else {\n//line /p/p.go:3:20\n\nL_gomagi:\n\tfor _gomagiGtr(1, 2, n , 0) {_gomagiTick();\n\t\t_gomagiDec(3, &(n))\n\t\tcontinue L_gomagi\n\t}\n\treturn n\n}}\n",
 		},
 		{
 			name: "a function with a compiler directive keeps the helpers in place",

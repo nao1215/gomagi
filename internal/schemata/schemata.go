@@ -11,6 +11,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -75,6 +76,17 @@ func rewriteFile(path string, src []byte, sites []*mutant.Site) []byte {
 type body struct {
 	lbrace, rbrace int
 	labels         []label
+	// loops holds the loops in it, function literals included.
+	loops []loop
+}
+
+// loop is a for statement's offsets: where it starts and ends, and the
+// opening brace of its body. A labeled loop counts each iteration on its
+// own, since the counter of the others goes before the statement, where
+// the label is.
+type loop struct {
+	start, end, lbrace int
+	labeled            bool
 }
 
 // label is the name of a label and the offset of one of its uses.
@@ -98,13 +110,27 @@ func cloneable(src []byte) map[int]body {
 			continue
 		}
 		b := body{lbrace: fset.Position(fn.Body.Lbrace).Offset, rbrace: fset.Position(fn.Body.Rbrace).Offset}
+		labeled := map[ast.Stmt]bool{}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			var id *ast.Ident
+			var body *ast.BlockStmt
+			var st ast.Stmt
 			switch n := n.(type) {
 			case *ast.LabeledStmt:
 				id = n.Label
+				labeled[n.Stmt] = true
 			case *ast.BranchStmt:
 				id = n.Label
+			case *ast.ForStmt:
+				body, st = n.Body, n
+			case *ast.RangeStmt:
+				body, st = n.Body, n
+			}
+			if body != nil {
+				b.loops = append(b.loops, loop{
+					start: fset.Position(st.Pos()).Offset, end: fset.Position(st.End()).Offset,
+					lbrace: fset.Position(body.Lbrace).Offset, labeled: labeled[st],
+				})
 			}
 			if id != nil {
 				b.labels = append(b.labels, label{offset: fset.Position(id.Pos()).Offset, name: id.Name})
@@ -178,6 +204,9 @@ func (b body) split(path string, src []byte, sites []*mutant.Site) edit {
 		// A function has one namespace of labels, which both copies share.
 		es = append(es, edit{offset: l.offset - start, class: replace, cut: len(l.name), text: l.name + "_gomagi"})
 	}
+	for _, l := range b.loops {
+		es = append(es, l.count(start)...)
+	}
 	line := bytes.Count(src[:b.lbrace], []byte("\n")) + 1
 	column := b.lbrace - bytes.LastIndexByte(src[:b.lbrace], '\n') + 1
 	var t strings.Builder
@@ -187,6 +216,27 @@ func (b body) split(path string, src []byte, sites []*mutant.Site) edit {
 	t.Write(apply(original, es))
 	t.WriteString("}")
 	return edit{offset: start, class: replace, cut: len(original), text: t.String()}
+}
+
+// count returns the edits, in a body copied from offset start, that count
+// the iterations of l, so a mutant that makes another loop of its function
+// endless stops by the count too. The loop gets a block of its own holding
+// a counter, which adds to the shared one every 1024 iterations: an atomic
+// add on each would slow a loop that scans bytes several times over. The
+// block keeps the counter out of reach of a goto past the loop.
+func (l loop) count(start int) []edit {
+	span := l.end - l.start
+	body := edit{offset: l.lbrace + 1 - start, class: prefix, span: math.MaxInt}
+	if l.labeled {
+		body.text = "_gomagiTick();"
+		return []edit{body}
+	}
+	body.text = "_gomagiN++; if _gomagiN&1023 == 0 { _gomagiTicks(1024) };"
+	return []edit{
+		{offset: l.start - start, class: prefix, span: span, text: "{_gomagiN := 0;"},
+		body,
+		{offset: l.end - start, class: closer, span: span, text: "}"},
+	}
 }
 
 type class int

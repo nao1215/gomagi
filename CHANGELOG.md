@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - The copy of the suite that finds tests colliding with themselves, as a test on a fixed port does, starts 50ms after the first run of the suite without a mutant, beside it, instead of two copies after the tests are measured with every other run held. Both take their workers before either starts, so the copy cannot wait for one while the suite runs; a suite that ends before the copy would start still gets the two copies. With `--workers 4`, three runs each against the previous commit, samber/lo, whose suite mostly sleeps, went from 29.8s to 22.3s and tidwall/gjson from 100s to 83s.
 
+- A mutant that makes another loop of its function endless stops by counting, as one that loops on its own line does, instead of waiting out the time limit and then four times as long. The loops of the function count their iterations while one of its mutants is active, and the run stops once they run a hundred times as often as without it, and at least a million times. In go-playground/validator, `b += 5` turned into `b -= 5` wraps an unsigned counter and the loop below it never ends; with `--workers 4`, three runs each against the previous commit, validator went from 11.8s to 4.6s.
+
 ### Fixed
 
 - A test binary kept running runs the covering tests of a mutant in source order, as `-test.run` does in a process of its own. It ran them fastest first, so a test that hangs with the mutant could run there before one that fails, and the mutant time out where a process of its own reports it killed.

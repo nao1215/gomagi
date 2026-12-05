@@ -28,7 +28,7 @@ func ServeFile(src []byte, ownMain bool) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the package clause: %w", err)
 	}
-	out := fmt.Appendf(nil, serveCore, file.Name.Name, EnvServe, EnvActive, EnvHitLimit)
+	out := fmt.Appendf(nil, serveCore, file.Name.Name, EnvServe, EnvActive, EnvHitLimit, EnvLoopLimit)
 	if ownMain {
 		out = fmt.Appendf(out, serveValue, EnvServe)
 	} else {
@@ -173,6 +173,8 @@ func _gomagiServeRun(m *_gomagiTesting.M) int {
 		_gomagiActive = int(_gomagiEnv(%[3]q))
 		_gomagiLimit = _gomagiNoLimit(_gomagiEnv(%[4]q))
 		_gomagiHits.Store(0)
+		_gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[5]q))
+		_gomagiLoops.Store(0)
 		_ = _gomagiFlag.Set("test.run", "^"+_gomagiRegexp.QuoteMeta(req.Test)+"$")
 		code := m.Run()
 		_gomagiFmt.Fprintf(out, "\n%%s %%d %%d\n", token, code, _gomagiHits.Load())
