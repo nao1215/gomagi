@@ -2649,3 +2649,38 @@ func TestResidentsServeNoMoreAMutantThatEndedAProcess(t *testing.T) {
 		t.Errorf("endedOne(7), endedOne(8) = %v, %v, want true, false", rs.endedOne(7), rs.endedOne(8))
 	}
 }
+
+func TestGroupHitLimitCountsOnlyTheTestsOfTheRun(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		runs:     []int64{10_000_010},
+		testRuns: [][]testRun{{{test: 0, runs: 10}, {test: 1, runs: 10_000_000}}},
+	}
+	suite := hitLimit(u.runs[0])
+	env := []string{"A=1", schemata.EnvHitLimit + "=" + strconv.FormatInt(suite, 10)}
+	limitOf := func(env []string) string {
+		for _, kv := range env {
+			if v, ok := strings.CutPrefix(kv, schemata.EnvHitLimit+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	cases := []struct {
+		name string
+		env  []string
+		g    []int
+		want int64
+	}{
+		{"the fast test alone", env, []int{0}, minHits},
+		{"both tests", env, []int{0, 1}, suite},
+		{"the slow test", env, []int{1}, hitLimit(10_000_000)},
+		{"a limit raised tenfold", raiseHitLimit(env, 10), []int{0}, 10 * minHits},
+		{"a test that never ran the site", env, []int{2}, suite},
+	}
+	for _, c := range cases {
+		if got := limitOf(u.groupHitLimit(c.env, 0, c.g)); got != strconv.FormatInt(c.want, 10) {
+			t.Errorf("%s: limit %s, want %d", c.name, got, c.want)
+		}
+	}
+}
