@@ -2124,38 +2124,28 @@ func TestCollideFindsTestsThatFailBesideACopyOfTheSuite(t *testing.T) { //nolint
 }
 
 // TestWithCopyRunsTheCopyBesideTheSuite: the copy starts while the first
-// run of the suite runs, so a suite that takes a lock fails in the copy;
-// a suite that ends before the copy would start leaves it to collide.
-func TestWithCopyRunsTheCopyBesideTheSuite(t *testing.T) { //nolint:tparallel // t.Parallel comes after the scripts are written; see TestBaselineRunsAFailingSuiteAgain.
+// run of the suite still holds a lock, so one of the two fails. Which one
+// depends on how fast each process starts; a suite that ends before the
+// copy would start is left to collide, which
+// TestCollideFindsTestsThatFailBesideACopyOfTheSuite covers.
+func TestWithCopyRunsTheCopyBesideTheSuite(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
-	locking := writeScript(t, `lock="$(dirname "$0")/lock"; mkdir "$lock" 2>/dev/null || { echo "--- FAIL: TestB"; exit 1; }; sleep 0.3; rmdir "$lock"; echo PASS`)
-	quick := writeScript(t, "echo PASS")
+	bin := writeScript(t, `lock="$(dirname "$0")/lock"; mkdir "$lock" 2>/dev/null || { echo "--- FAIL: TestB"; exit 1; }; sleep 1; rmdir "$lock"; echo PASS`)
 	t.Parallel()
-	cases := []struct {
-		name       string
-		bin        string
-		overlapped bool
-		failed     []string
-	}{
-		{"a suite that takes a lock", locking, true, []string{"TestB"}},
-		{"a suite that ends at once", quick, false, nil},
+	u := scriptUnit(bin, []string{"TestA", "TestB"})
+	r := newRunner(Options{Workers: 2}, "", 1)
+	var copied collision
+	full, err := r.withCopy(context.Background(), u, gotool.Run{Bin: bin, Dir: u.pkg.Dir, Timeout: time.Minute}, &copied)
+	if err != nil || copied.err != nil {
+		t.Fatal(err, copied.err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			u := scriptUnit(c.bin, []string{"TestA", "TestB"})
-			r := newRunner(Options{Workers: 2}, "", 1)
-			var copied collision
-			full, err := r.withCopy(context.Background(), u, gotool.Run{Bin: c.bin, Dir: u.pkg.Dir, Timeout: time.Minute}, &copied)
-			if err != nil || copied.err != nil {
-				t.Fatal(err, copied.err)
-			}
-			if !full.Passed || copied.overlapped != c.overlapped || !slices.Equal(copied.res.Failed, c.failed) {
-				t.Errorf("suite passed %v, copy overlapped %v failed %v; want true, %v, %v", full.Passed, copied.overlapped, copied.res.Failed, c.overlapped, c.failed)
-			}
-		})
+	if !copied.overlapped {
+		t.Fatal("the copy did not start while the suite ran")
+	}
+	if full.Passed == copied.res.Passed {
+		t.Errorf("suite passed %v (failed %v), copy passed %v (failed %v); want one of them to fail", full.Passed, full.Failed, copied.res.Passed, copied.res.Failed)
 	}
 }
 
