@@ -130,7 +130,7 @@ func TestCPUTimeAddsTheSystemTime(t *testing.T) {
 	}
 }
 
-func TestRunDelayOfABlockedRunIsSmall(t *testing.T) {
+func TestSchedTimesOfABlockedRunAreSmall(t *testing.T) {
 	t.Parallel()
 	res, err := Execute(t.Context(), Run{Bin: "/bin/sh", Args: []string{"-c", "exec sleep 5"}, Timeout: 300 * time.Millisecond})
 	if err != nil {
@@ -139,7 +139,21 @@ func TestRunDelayOfABlockedRunIsSmall(t *testing.T) {
 	if !res.TimedOut || !res.WaitedKnown {
 		t.Fatalf("timed out %t, waited known %t; want both", res.TimedOut, res.WaitedKnown)
 	}
-	if res.Waited > 100*time.Millisecond {
-		t.Errorf("a sleeping process waited %v for a processor", res.Waited)
+	if res.Waited > 100*time.Millisecond || res.Ran > 100*time.Millisecond {
+		t.Errorf("a sleeping process ran %v and waited %v for a processor", res.Ran, res.Waited)
+	}
+}
+
+func TestSchedTimesOfASpinningRunCoverTheLimit(t *testing.T) {
+	t.Parallel()
+	res, err := Execute(t.Context(), Run{Bin: "/bin/sh", Args: []string{"-c", "while :; do :; done"}, Timeout: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.TimedOut || !res.WaitedKnown {
+		t.Fatalf("timed out %t, waited known %t; want both", res.TimedOut, res.WaitedKnown)
+	}
+	if res.Ran < 150*time.Millisecond {
+		t.Errorf("a spinning process ran %v of its 300ms", res.Ran)
 	}
 }

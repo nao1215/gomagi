@@ -16,6 +16,6 @@ func watchMemory(context.Context, int, uint64, func()) {}
 // what its children used, which would make a busy test look idle.
 func cpuTime(*os.ProcessState) time.Duration { return 0 }
 
-// runDelay reports false: elsewhere gomagi does not read how long a
-// process waited for a processor.
-func runDelay(int) (time.Duration, bool) { return 0, false }
+// schedTimes reports false: elsewhere gomagi does not read how long a
+// process ran on a processor or waited for one.
+func schedTimes(int) (ran, waited time.Duration, ok bool) { return 0, 0, false }

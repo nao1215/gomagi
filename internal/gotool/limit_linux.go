@@ -61,17 +61,16 @@ func cpuTime(ps *os.ProcessState) time.Duration {
 	return ps.UserTime() + ps.SystemTime()
 }
 
-// runDelay returns how long the threads of the processes in the process
-// group pgid waited for a processor, all told, since each started: a run
-// that a busy machine slowed down waits long, one that blocked hardly at
-// all. It reports false when /proc does not tell.
-func runDelay(pgid int) (time.Duration, bool) {
+// schedTimes returns how long the threads of the processes in the process
+// group pgid ran on a processor and how long they waited for one, all told,
+// since each started: a run that a busy machine slowed down waits long, one
+// that blocked hardly at all, and one that spun ran the whole time. It
+// reports false when /proc does not tell.
+func schedTimes(pgid int) (ran, waited time.Duration, ok bool) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
-	var total time.Duration
-	found := false
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || !inGroup(pid, pgid) {
@@ -92,13 +91,16 @@ func runDelay(pgid int) (time.Duration, bool) {
 			if len(fields) < 2 {
 				continue
 			}
-			if ns, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
-				total += time.Duration(ns)
-				found = true
+			r, errR := strconv.ParseInt(fields[0], 10, 64)
+			w, errW := strconv.ParseInt(fields[1], 10, 64)
+			if errR == nil && errW == nil {
+				ran += time.Duration(r)
+				waited += time.Duration(w)
+				ok = true
 			}
 		}
 	}
-	return total, found
+	return ran, waited, ok
 }
 
 // inGroup reports whether the process pid is in the process group pgid.

@@ -363,10 +363,10 @@ type Result struct {
 	Hung []string
 	// Output is what the process printed, up to its first megabyte.
 	Output []byte
-	// Waited is how long the run's processes waited for a processor before
-	// its time limit stopped it, where WaitedKnown reports that gomagi could
-	// tell: on Linux, for a run that timed out.
-	Waited      time.Duration
+	// Ran and Waited are how long the run's processes ran on a processor and
+	// waited for one before its time limit stopped it, where WaitedKnown
+	// reports that gomagi could tell: on Linux, for a run that timed out.
+	Ran, Waited time.Duration
 	WaitedKnown bool
 }
 
@@ -411,12 +411,12 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
-	var waited time.Duration
+	var ran, waited time.Duration
 	var waitedKnown atomic.Bool
 	pid := cmd.Process.Pid
 	limit := time.AfterFunc(r.Timeout, func() {
-		if d, ok := runDelay(pid); ok {
-			waited = d
+		if r, w, ok := schedTimes(pid); ok {
+			ran, waited = r, w
 			waitedKnown.Store(true)
 		}
 		cancel()
@@ -437,7 +437,7 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	// The limit stores waited before it stops the process, so a run it
 	// stopped finds it set.
 	if waitedKnown.Load() {
-		res.Waited, res.WaitedKnown = waited, true
+		res.Ran, res.Waited, res.WaitedKnown = ran, waited, true
 	}
 	return settle(res, r.Bin, cmd, err, exceeded, ctx.Err() != nil, killErr)
 }
