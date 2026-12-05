@@ -1392,6 +1392,20 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 	}
 }
 
+func TestRetryLimitLeavesOutTheFirstStartAllowance(t *testing.T) {
+	t.Parallel()
+	u := &unit{bin: "shared.test"}
+	took := 300 * time.Millisecond
+	if got, want := u.retryLimit(gotool.Run{Bin: u.bin, Timeout: u.limit(u.bin, took)}), (took*timeoutFactor+slack)*retryFactor; got != want {
+		t.Errorf("the shared binary: %v, want %v", got, want)
+	}
+	// A binary compiled for one mutant started once already; its second
+	// run gets the shared binary's limit.
+	if got, want := u.retryLimit(gotool.Run{Bin: "one.test", Timeout: u.limit("one.test", took)}), (took*timeoutFactor+slack)*retryFactor; got != want {
+		t.Errorf("a binary of one mutant: %v, want %v", got, want)
+	}
+}
+
 // TestRepeatStartsWithTheLimitTheFirstRunNeeded: a kill whose first run
 // finished only with the longer time limit repeats with that limit at once,
 // instead of waiting out the shorter one again.
