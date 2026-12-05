@@ -1375,6 +1375,8 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			r := newRunner(Options{}, "", 1)
+			// The sleeping script stands for a run a busy machine slowed.
+			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
 			run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", c.script}, Timeout: 300 * time.Millisecond}
 			res, err := r.execute(context.Background(), &unit{}, run, share, 0)
 			if err != nil {
@@ -1389,6 +1391,44 @@ func TestExecuteGivesATimedOutRunASecondChance(t *testing.T) {
 				t.Errorf("counted %d retries, %d in time; want 1 and %d", r.retried.Load(), r.retriedInTime.Load(), c.inTime)
 			}
 		})
+	}
+}
+
+// TestExecuteDoesNotRunABlockedRunAgain: on google/uuid, gorilla/mux,
+// spf13/pflag and go-chi/chi, mutants that deadlock took a fifth to more
+// than half of the time, four fifths of it in second runs that a longer
+// limit could not end.
+func TestExecuteDoesNotRunABlockedRunAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux tells how long a process waited for a processor")
+	}
+	r := newRunner(Options{}, "", 1)
+	run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", "exec sleep 5"}, Timeout: 300 * time.Millisecond}
+	res, err := r.execute(context.Background(), &unit{}, run, share, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.TimedOut || r.retried.Load() != 0 || r.blocked.Load() != 1 {
+		t.Errorf("timed out %t, %d second runs, %d blocked; want a timeout, no second run and one blocked", res.TimedOut, r.retried.Load(), r.blocked.Load())
+	}
+}
+
+func TestSlowedByLoadFollowsTheWaitForAProcessor(t *testing.T) {
+	t.Parallel()
+	limit := 10 * time.Second
+	cases := []struct {
+		res  gotool.Result
+		want bool
+	}{
+		{gotool.Result{}, true},
+		{gotool.Result{WaitedKnown: true, Waited: 100 * time.Millisecond}, false},
+		{gotool.Result{WaitedKnown: true, Waited: time.Second}, true},
+	}
+	for _, c := range cases {
+		if got := slowedByLoad(c.res, limit); got != c.want {
+			t.Errorf("slowedByLoad(%+v) = %t, want %t", c.res, got, c.want)
+		}
 	}
 }
 
@@ -1417,6 +1457,7 @@ func TestRepeatStartsWithTheLimitTheFirstRunNeeded(t *testing.T) {
 	bin := mutantScript(t, `"1 "*TestA*) sleep 0.6; `+failing("TestA")+";;")
 	u := scriptUnit(bin, []string{"TestA"})
 	r := newRunner(Options{}, "", 1)
+	r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
 	run := gotool.Run{Bin: bin, Dir: filepath.Dir(bin), Env: []string{schemata.EnvActive + "=1"}, Args: gotool.Selection{Only: []string{"TestA"}}.Args(), Timeout: 300 * time.Millisecond}
 	res, err := r.mutantRun(context.Background(), u, run, share, job{site: -1, m: mutant.Mutant{ID: 1}})
 	if err != nil {

@@ -129,3 +129,17 @@ func TestCPUTimeAddsTheSystemTime(t *testing.T) {
 		t.Errorf("cpuTime = %v, below the user time %v or the system time %v", got, ps.UserTime(), ps.SystemTime())
 	}
 }
+
+func TestRunDelayOfABlockedRunIsSmall(t *testing.T) {
+	t.Parallel()
+	res, err := Execute(t.Context(), Run{Bin: "/bin/sh", Args: []string{"-c", "exec sleep 5"}, Timeout: 300 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.TimedOut || !res.WaitedKnown {
+		t.Fatalf("timed out %t, waited known %t; want both", res.TimedOut, res.WaitedKnown)
+	}
+	if res.Waited > 100*time.Millisecond {
+		t.Errorf("a sleeping process waited %v for a processor", res.Waited)
+	}
+}

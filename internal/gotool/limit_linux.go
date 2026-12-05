@@ -7,6 +7,7 @@ import (
 	"context"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -58,4 +59,60 @@ func cpuTime(ps *os.ProcessState) time.Duration {
 		return 0
 	}
 	return ps.UserTime() + ps.SystemTime()
+}
+
+// runDelay returns how long the threads of the processes in the process
+// group pgid waited for a processor, all told, since each started: a run
+// that a busy machine slowed down waits long, one that blocked hardly at
+// all. It reports false when /proc does not tell.
+func runDelay(pgid int) (time.Duration, bool) {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return 0, false
+	}
+	var total time.Duration
+	found := false
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || !inGroup(pid, pgid) {
+			continue
+		}
+		tasks, err := os.ReadDir("/proc/" + e.Name() + "/task")
+		if err != nil {
+			continue
+		}
+		for _, t := range tasks {
+			b, err := os.ReadFile("/proc/" + e.Name() + "/task/" + t.Name() + "/schedstat") // #nosec G304 -- a file of /proc.
+			if err != nil {
+				continue
+			}
+			// The fields are the time on a processor, the time waiting for
+			// one and the number of slices, the times in nanoseconds.
+			fields := strings.Fields(string(b))
+			if len(fields) < 2 {
+				continue
+			}
+			if ns, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+				total += time.Duration(ns)
+				found = true
+			}
+		}
+	}
+	return total, found
+}
+
+// inGroup reports whether the process pid is in the process group pgid.
+func inGroup(pid, pgid int) bool {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat") // #nosec G304 -- a file of /proc.
+	if err != nil {
+		return false
+	}
+	// The command name, in parentheses, may hold spaces; the process
+	// group is the third field after it.
+	i := bytes.LastIndexByte(b, ')')
+	if i < 0 {
+		return false
+	}
+	fields := strings.Fields(string(b[i+1:]))
+	return len(fields) > 2 && fields[2] == strconv.Itoa(pgid)
 }
