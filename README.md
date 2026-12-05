@@ -24,10 +24,10 @@ Documentation: https://nao1215.github.io/gomagi/
 
 ## Speed
 
-Every tool with its defaults and four workers, one run at a time on the same machine. [Compare](https://nao1215.github.io/gomagi/compare/) has the versions, the counts and scores of each run, and other settings of each tool.
+Every tool with its defaults and four workers, one run at a time on the same machine. [Compare](https://nao1215.github.io/gomagi/compare/) has the counts and scores of each run and other settings of each tool.
 
 <!-- BEGIN GENERATED: speed-brief -->
-| Package | gomagi | Faster than gremlins | Faster than go-mutesting |
+| Package | gomagi | Faster than gremlins 0.7.0 | Faster than go-mutesting 2.10.46 |
 |---|---:|---:|---:|
 | [nao1215/imaging](https://github.com/nao1215/imaging/tree/ef8bef5f1a49010be465d109964dbef5de37fc68) | 11.3s | 30x | 84x |
 | [nao1215/jose/internal/cmd](https://github.com/nao1215/jose/tree/3cc5388acfa992235102c282af1498c00fd9a22d/internal/cmd) | 5.6s | 18x | 100x |

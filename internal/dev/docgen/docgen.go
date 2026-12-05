@@ -231,7 +231,7 @@ func speedBrief(text string) string {
 	var table strings.Builder
 	table.WriteString("| Package | " + strings.Fields(base)[0] + " |")
 	for _, t := range tools[1:] {
-		table.WriteString(" Faster than " + strings.Fields(t)[0] + " |")
+		table.WriteString(" Faster than " + t + " |")
 	}
 	table.WriteString("\n|---|" + strings.Repeat("---:|", len(tools)) + "\n")
 	for _, r := range rows {
