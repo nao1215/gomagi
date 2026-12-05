@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-06
+
 ### Fixed
 
 - A run that hit its time limit while its threads spun on the processors the whole time, as a mutant that loops without end in several goroutines does, ran a second time with four times the limit: its threads, more than the processors it had, also waited for one, which counted as a busy machine. It now counts as timed out at once. gorilla/mux took 3.3s in some runs and 11.8s in others with `--workers 4`, and now takes 3.3s in each of five.
