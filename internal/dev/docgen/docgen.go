@@ -275,7 +275,13 @@ func speedBrief(text string) string {
 		table.WriteString(" " + strings.Join(ratios, " / ") + " |\n")
 	}
 	if stood {
-		table.WriteString("\n† The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; the time is with `" + standIn + "`.\n")
+		// The flag is the other tool's, so it is not set as code, which
+		// the check of gomagi's flags reads.
+		note := "the time is with its " + standIn
+		if strings.Contains(table.String(), "| >") {
+			note = "with its " + standIn + " it ran until the one-hour limit of the measurement stopped it"
+		}
+		table.WriteString("\n† The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; " + note + ".\n")
 	}
 	return table.String()
 }

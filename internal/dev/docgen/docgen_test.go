@@ -146,7 +146,7 @@ func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
 	}
 	// A run stopped at the limit gives a lower bound.
 	capped := strings.Replace(stood, "| 1m00s | 4 |", "| >1h | stopped at the limit |", 1)
-	if got := briefly("speed", capped); !strings.Contains(got, "| 2.0s | >1h † | >1800x |") {
+	if got := briefly("speed", capped); !strings.Contains(got, "| 2.0s | >1h † | >1800x |") || !strings.Contains(got, "one-hour limit") {
 		t.Errorf("briefly(speed) with a run stopped at the limit = %q", got)
 	}
 }

@@ -9,14 +9,14 @@ toc: true
 <!-- BEGIN GENERATED: speed -->
 Measured on 2026-12-06 with [bench/compare/compare.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/compare.sh): AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, 32 threads, go1.26.4, power profile performance, four workers per tool, one run at a time.
 
-On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x faster than go-mutesting, each in its fastest configuration measured.
+On these packages gomagi was 2.4x to 26x faster than gremlins and 3.8x to 48x faster than go-mutesting, each in its fastest configuration measured.
 
 [github.com/spf13/cobra/...](https://github.com/spf13/cobra/tree/adbc8813901bba65827259daa8e22ff94ec1f30e) at adbc881
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 6.4s | 607 | 11 ms | 440 | 121 | 1 | 45 | 78.4% | 0 |
-| gomagi v0.5.0 `--covering-only` | 6.1s | 607 | 10 ms | 439 | 121 | 2 | 45 | 78.4% | 0 |
+| gomagi v0.5.1 | 5.8s | 607 | 10 ms | 439 | 121 | 2 | 45 | 78.4% | 0 |
+| gomagi v0.5.1 `--covering-only` | 5.6s | 607 | 9 ms | 439 | 121 | 2 | 45 | 78.4% | 0 |
 | gremlins 0.7.0 | 1m54s | 758 | 150 ms | 537 | 125 | 1 | 95 | 81.1% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 1m59s | 758 | 156 ms | 536 | 126 | 1 | 95 | 81.0% | 0 |
 | go-mutesting 2.10.46 | 4m37s | 2885 | 96 ms | 1918 | 962 | 0 | 0 | 66.6% | 0 |
@@ -26,8 +26,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 2.9s | 415 | 7 ms | 338 | 59 | 2 | 16 | 85.1% | 0 |
-| gomagi v0.5.0 `--covering-only` | 2.9s | 415 | 7 ms | 338 | 59 | 2 | 16 | 85.1% | 0 |
+| gomagi v0.5.1 | 2.9s | 415 | 7 ms | 338 | 59 | 2 | 16 | 85.1% | 0 |
+| gomagi v0.5.1 `--covering-only` | 3.1s | 415 | 7 ms | 337 | 59 | 3 | 16 | 85.1% | 0 |
 | gremlins 0.7.0 | 1m08s | 574 | 119 ms | 438 | 60 | 2 | 74 | 88.0% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 1m11s | 574 | 124 ms | 438 | 60 | 2 | 74 | 88.0% | 0 |
 | go-mutesting 2.10.46 | 1m33s | 2394 | 39 ms | 1441 | 949 | 0 | 0 | 60.3% | 0 |
@@ -37,8 +37,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 7.0s | 194 | 36 ms | 147 | 35 | 1 | 10 | 80.8% | 0 |
-| gomagi v0.5.0 `--covering-only` | 4.2s | 194 | 22 ms | 147 | 35 | 1 | 10 | 80.8% | 0 |
+| gomagi v0.5.1 | 6.9s | 194 | 36 ms | 147 | 35 | 1 | 10 | 80.8% | 0 |
+| gomagi v0.5.1 `--covering-only` | 4.2s | 194 | 22 ms | 147 | 35 | 1 | 10 | 80.8% | 0 |
 | gremlins 0.7.0 | 33.3s | 246 | 135 ms | 179 | 37 | 1 | 29 | 82.9% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 34.8s | 246 | 141 ms | 179 | 37 | 1 | 29 | 82.9% | 0 |
 | go-mutesting 2.10.46 | 1m34s | 1099 | 85 ms | 690 | 406 | 0 | 0 | 63.0% | 0 |
@@ -48,8 +48,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 5m09s | 530 | 582 ms | 398 | 109 | 8 | 14 | 78.5% | 0 |
-| gomagi v0.5.0 `--covering-only` | 5m08s | 530 | 582 ms | 398 | 109 | 8 | 14 | 78.5% | 0 |
+| gomagi v0.5.1 | 5m08s | 530 | 582 ms | 399 | 109 | 7 | 14 | 78.5% | 0 |
+| gomagi v0.5.1 `--covering-only` | 5m08s | 530 | 582 ms | 399 | 109 | 7 | 14 | 78.5% | 0 |
 | gremlins 0.7.0 | 17m53s | 685 | 1566 ms | 466 | 101 | 10 | 108 | 82.2% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 25m50s | 685 | 2263 ms | 463 | 103 | 11 | 108 | 81.8% | 0 |
 | go-mutesting 2.10.46 | 10.4s | no report (exit=3) | | | | | | | |
@@ -60,8 +60,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 11.8s | 246 | 48 ms | 212 | 26 | 4 | 4 | 89.1% | 0 |
-| gomagi v0.5.0 `--covering-only` | 3.3s | 246 | 13 ms | 212 | 26 | 4 | 4 | 89.1% | 0 |
+| gomagi v0.5.1 | 3.3s | 246 | 13 ms | 212 | 26 | 4 | 4 | 89.1% | 0 |
+| gomagi v0.5.1 `--covering-only` | 3.3s | 246 | 13 ms | 212 | 26 | 4 | 4 | 89.1% | 0 |
 | gremlins 0.7.0 | 33.2s | 285 | 116 ms | 250 | 26 | 4 | 5 | 90.6% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 40.7s | 285 | 143 ms | 250 | 26 | 4 | 5 | 90.6% | 0 |
 | go-mutesting 2.10.46 | 1m07s | 1013 | 66 ms | 754 | 250 | 0 | 0 | 75.1% | 0 |
@@ -71,8 +71,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 4.2s | 842 | 5 ms | 607 | 59 | 9 | 167 | 91.1% | 0 |
-| gomagi v0.5.0 `--covering-only` | 4.2s | 842 | 5 ms | 607 | 59 | 9 | 167 | 91.1% | 0 |
+| gomagi v0.5.1 | 4.8s | 842 | 6 ms | 606 | 59 | 10 | 167 | 91.1% | 0 |
+| gomagi v0.5.1 `--covering-only` | 4.5s | 842 | 5 ms | 607 | 59 | 9 | 167 | 91.1% | 0 |
 | gremlins 0.7.0 | 1m47s | 993 | 108 ms | 668 | 58 | 11 | 256 | 92.0% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 2m04s | 993 | 125 ms | 668 | 58 | 11 | 256 | 92.0% | 0 |
 | go-mutesting 2.10.46 | 1m39s | 1988 | 50 ms | 1676 | 293 | 0 | 0 | 85.1% | 0 |
@@ -82,8 +82,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 12.9s | 205 | 63 ms | 157 | 32 | 6 | 10 | 83.1% | 0 |
-| gomagi v0.5.0 `--covering-only` | 13.4s | 205 | 65 ms | 155 | 34 | 6 | 10 | 82.0% | 0 |
+| gomagi v0.5.1 | 10.4s | 205 | 51 ms | 159 | 32 | 4 | 10 | 83.2% | 0 |
+| gomagi v0.5.1 `--covering-only` | 13.3s | 205 | 65 ms | 157 | 33 | 5 | 10 | 82.6% | 0 |
 | gremlins 0.7.0 | 25.1s | 217 | 116 ms | 158 | 35 | 5 | 19 | 81.9% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 30.6s | 217 | 141 ms | 160 | 33 | 5 | 19 | 82.9% | 0 |
 | go-mutesting 2.10.46 | 40.3s | 800 | 50 ms | 597 | 195 | 0 | 0 | 75.4% | 0 |
@@ -93,8 +93,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 12.9s | 428 | 30 ms | 353 | 26 | 11 | 36 | 93.1% | 0 |
-| gomagi v0.5.0 `--covering-only` | 15.7s | 428 | 37 ms | 349 | 32 | 9 | 36 | 91.6% | 0 |
+| gomagi v0.5.1 | 13.4s | 428 | 31 ms | 348 | 32 | 10 | 36 | 91.6% | 0 |
+| gomagi v0.5.1 `--covering-only` | 13.6s | 428 | 32 ms | 348 | 32 | 10 | 36 | 91.6% | 0 |
 | gremlins 0.7.0 | 1m47s | 543 | 197 ms | 415 | 32 | 9 | 87 | 92.8% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 1m57s | 543 | 215 ms | 415 | 32 | 9 | 87 | 92.8% | 0 |
 | go-mutesting 2.10.46 | 9m59s | 2612 | 229 ms | 2229 | 374 | 0 | 0 | 85.6% | 0 |
@@ -104,8 +104,8 @@ On these packages gomagi was 1.9x to 30x faster than gremlins and 3.1x to 46x fa
 
 | Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| gomagi v0.5.0 | 42.3s | 939 | 45 ms | 768 | 143 | 18 | 7 | 84.3% | 0 |
-| gomagi v0.5.0 `--covering-only` | 24.9s | 939 | 27 ms | 769 | 139 | 17 | 11 | 84.7% | 0 |
+| gomagi v0.5.1 | 43.0s | 939 | 46 ms | 767 | 143 | 19 | 7 | 84.3% | 0 |
+| gomagi v0.5.1 `--covering-only` | 23.8s | 939 | 25 ms | 769 | 143 | 17 | 7 | 84.3% | 0 |
 | gremlins 0.7.0 | 4m55s | 1132 | 261 ms | 954 | 104 | 17 | 57 | 90.2% | 0 |
 | gremlins 0.7.0 with --timeout-coefficient 10 | 5m11s | 1132 | 275 ms | 964 | 95 | 16 | 57 | 91.0% | 0 |
 | go-mutesting 2.10.46 | 13m31s | 3645 | 222 ms | 3155 | 437 | 0 | 0 | 87.8% | 0 |

@@ -16,7 +16,7 @@ On a terminal gomagi draws a row per package with one mark per mutant. Written t
 
 <!-- output: testdata/calc -->
 ```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 122ms, coverage 74ms
+example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 133ms, coverage 71ms
 1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
 LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
@@ -25,7 +25,7 @@ Killed: 22, Lived: 2, Not covered: 2
 Timed out: 1, Not viable: 0
 Mutation score: 91.67%
 Mutant coverage: 92.59%
-Elapsed: 534ms
+Elapsed: 550ms
 ```
 
 ## Read the result
