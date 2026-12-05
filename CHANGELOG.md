@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A mutant whose batches of covering tests all passed in a kept-running test binary runs them again in one process of its own, instead of one process for each batch. With `--workers 4`, three runs each against the previous commit, disintegration/imaging went from 14.4s to 13.0s.
 
+- The copy of the suite that finds tests colliding with themselves, as a test on a fixed port does, starts 50ms after the first run of the suite without a mutant, beside it, instead of two copies after the tests are measured with every other run held. Both take their workers before either starts, so the copy cannot wait for one while the suite runs; a suite that ends before the copy would start still gets the two copies. With `--workers 4`, three runs each against the previous commit, samber/lo, whose suite mostly sleeps, went from 29.8s to 22.3s and tidwall/gjson from 100s to 83s.
+
 ### Fixed
 
 - A test binary kept running runs the covering tests of a mutant in source order, as `-test.run` does in a process of its own. It ran them fastest first, so a test that hangs with the mutant could run there before one that fails, and the mutant time out where a process of its own reports it killed.

@@ -1038,8 +1038,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	measuring, stop := context.WithCancel(ctx)
 	defer stop()
 	base := make(chan error, 1)
+	var copied collision
 	go func() {
-		full, err := r.baseline(measuring, u, &mu)
+		full, err := r.baseline(measuring, u, &mu, &copied)
 		if err != nil {
 			stop()
 		}
@@ -1062,7 +1063,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err != nil {
 		return err
 	}
-	if err := r.collide(ctx, u); err != nil {
+	if err := r.collide(ctx, u, copied); err != nil {
 		return err
 	}
 	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
@@ -1265,17 +1266,24 @@ const baselineTries = 3
 // file or port another package's tests take; one that failed alone and
 // then passed is flaky: a kill by it alone counts only when it repeats. mu
 // guards what the tests measured meanwhile change of u.
-func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex) (gotool.Result, error) {
+func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex, copied *collision) (gotool.Result, error) {
 	var beside, failed []string
 	for try := range baselineTries {
 		alone := try > 0
 		release := r.hold(alone)
 		starts, err := startsFile(u, "suite-"+strconv.Itoa(try))
 		if err != nil {
+			release()
 			return gotool.Result{}, err
 		}
 		env := append(overlayEnv(u.bin), schemata.EnvChildLog+"="+starts)
-		full, err := u.execute(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}, share, 0)
+		run := gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}
+		var full gotool.Result
+		if try == 0 && r.opts.Workers >= 2 {
+			full, err = r.withCopy(ctx, u, run, copied)
+		} else {
+			full, err = u.execute(ctx, run, share, 0)
+		}
 		release()
 		if err == nil && full.Passed {
 			mu.Lock()
@@ -1635,16 +1643,61 @@ func (r *runner) coverRun(ctx context.Context, u *unit, i int, run gotool.Run, a
 	return res, err
 }
 
-// collide runs two copies of the whole suite at once, as mutants run the
-// same tests side by side, the second collideSkew after the first. Each
-// test ran once while it was measured, so a test that holds a fixed
-// resource, such as a port or a file, never met a copy of itself; when a
-// copy fails here, though the suite passed alone,
-// the runs that include a failing test run alone, and every run does when
-// no test is named.
-func (r *runner) collide(ctx context.Context, u *unit) error {
+// collision is a run of a copy of the whole suite collideSkew after the
+// first run of the suite without a mutant started, and whether it started
+// before that run ended.
+type collision struct {
+	res        gotool.Result
+	err        error
+	overlapped bool
+}
+
+// withCopy runs run, the first run of the suite without a mutant, with a
+// copy of the suite starting collideSkew after it, and keeps the copy's run
+// in copied. It takes the pool's parts for both before either starts, so
+// the copy cannot wait for a worker while the suite runs.
+func (r *runner) withCopy(ctx context.Context, u *unit, run gotool.Run, copied *collision) (gotool.Result, error) {
+	if err := u.pool.acquire(ctx, u.rank, 2*share); err != nil {
+		return gotool.Result{}, err
+	}
+	defer u.pool.release(2 * share)
+	ended := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		select {
+		case <-time.After(collideSkew):
+		case <-ended:
+			return
+		case <-ctx.Done():
+			return
+		}
+		select {
+		case <-ended:
+			return
+		default:
+		}
+		copied.overlapped = true
+		copied.res, copied.err = u.launch(ctx, gotool.Run{
+			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{Timeout: suiteLimit}.Args(),
+			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		}, 0)
+	}()
+	full, err := u.launch(ctx, run, 0)
+	close(ended)
+	<-done
+	return full, err
+}
+
+func (r *runner) collide(ctx context.Context, u *unit, copied collision) error {
 	if r.opts.Workers < 2 {
 		return nil
+	}
+	if copied.err != nil {
+		return copied.err
+	}
+	if copied.overlapped {
+		return r.collided(u, []gotool.Result{copied.res, {Passed: true}})
 	}
 	runs := make([]gotool.Result, 2)
 	// Only the two copies run, so a failure is theirs.
@@ -1668,13 +1721,20 @@ func (r *runner) collide(ctx context.Context, u *unit) error {
 	if err != nil {
 		return err
 	}
+	return r.collided(u, runs)
+}
+
+// collided marks the tests that failed in the copies of the suite runs,
+// though the suite passed alone, as colliding: the runs that include one
+// run alone, and every run does when a copy failed naming no test.
+func (r *runner) collided(u *unit, runs []gotool.Result) error {
 	var failed []string
 	for _, run := range runs {
 		if !run.Passed {
 			failed = append(failed, run.Failed...)
 		}
 	}
-	if len(failed) == 0 && runs[0].Passed && runs[1].Passed {
+	if len(failed) == 0 && !slices.ContainsFunc(runs, func(run gotool.Result) bool { return !run.Passed }) {
 		return nil
 	}
 	slices.Sort(failed)
@@ -2682,6 +2742,12 @@ func (u *unit) execute(ctx context.Context, run gotool.Run, parts, mutant int) (
 		return gotool.Result{}, err
 	}
 	defer u.pool.release(parts)
+	return u.launch(ctx, run, mutant)
+}
+
+// launch starts one test process of u, as execute does, once the caller
+// holds its part of the pool.
+func (u *unit) launch(ctx context.Context, run gotool.Run, mutant int) (gotool.Result, error) {
 	if run.Resident != nil && u.serving && run.Bin == u.bin && mutant != 0 && !u.logInputs {
 		if res, decided, err := u.residentRun(ctx, run, mutant); err != nil || decided {
 			return res, err
