@@ -2,7 +2,12 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"go/token"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -228,5 +233,342 @@ func TestRunReusesTheMutantsAnEditDoesNotReach(t *testing.T) {
 	fresh, _ = run(Options{})
 	if got, want := outcomes(cached), outcomes(fresh); !reflect.DeepEqual(got, want) {
 		t.Errorf("outcomes with the cache\n%v\nwithout it\n%v", got, want)
+	}
+}
+
+func TestTestsOfRequiresCompleteCoverageDigests(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		edit func(*unit)
+		want map[string]string
+	}{
+		{"covering tests", func(*unit) {}, map[string]string{"TestB": "b"}},
+		{"suite reaches site", func(u *unit) { u.reach[0] = true }, map[string]string{"TestA": "a", "TestB": "b"}},
+		{"whole suite", func(u *unit) { u.wholeSuite = true }, map[string]string{"TestA": "a", "TestB": "b"}},
+		{"child processes", func(u *unit) { u.starters = []int{0} }, map[string]string{"TestA": "a", "TestB": "b"}},
+		{"excluded test", func(u *unit) { u.excluded[0] = true }, nil},
+		{"missing digest", func(u *unit) { u.digests = []string{"a"} }, nil},
+		{"empty covering digest", func(u *unit) { u.digests[1] = "" }, nil},
+		{"no covering tests", func(u *unit) { u.covering[0] = nil }, map[string]string{}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: []string{"TestA", "TestB"}, digests: []string{"a", "b"}, excluded: []bool{false, false}, covering: [][]int{{1}}, reach: []bool{false}}
+			c.edit(u)
+			if got := u.testsOf(0); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("testsOf = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestEntryOfKeepsOnlyReusableOutcomes(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name  string
+		edit  func(*unit, *Mutant)
+		want  bool
+		alone bool
+	}{
+		{"survived", func(*unit, *Mutant) {}, true, false},
+		{"kill confirmed alone", func(u *unit, m *Mutant) { m.Status = Killed; m.KilledBy = []string{"TestA"}; u.noteKilledAlone(1) }, true, true},
+		{"suite kill", func(u *unit, m *Mutant) {
+			m.Status = Killed
+			m.KilledBy = []string{"TestA"}
+			u.noteKilledAlone(1)
+			m.SuiteOnly = true
+		}, true, false},
+		{"memory kill", func(u *unit, m *Mutant) {
+			m.Status = Killed
+			m.KilledBy = []string{"TestA"}
+			u.noteKilledAlone(1)
+			m.OutOfMemory = true
+		}, true, false},
+		{"unconfirmed kill", func(_ *unit, m *Mutant) { m.Status = Killed; m.KilledBy = []string{"TestA"} }, true, false},
+		{"kill without named tests", func(u *unit, m *Mutant) { m.Status = Killed; u.noteKilledAlone(1) }, true, false},
+		{"missing key", func(u *unit, _ *Mutant) { delete(u.mutantKeys, 1) }, false, false},
+		{"must run again", func(u *unit, _ *Mutant) { u.again = []int{1} }, false, false},
+		{"not viable", func(_ *unit, m *Mutant) { m.Status = NotViable }, false, false},
+		{"not covered", func(_ *unit, m *Mutant) { m.Status = NotCovered }, false, false},
+		{"missing test digest", func(u *unit, _ *Mutant) { u.digests[1] = "" }, false, false},
+		{"unknown killer", func(u *unit, m *Mutant) {
+			m.Status = Killed
+			m.KilledBy = []string{"TestMissing"}
+			u.noteKilledAlone(1)
+		}, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: []string{"TestA", "TestB"}, digests: []string{"a", "b"}, excluded: []bool{false, false}, covering: [][]int{{0, 1}}, reach: []bool{false}, mutantKeys: map[int]string{1: "key"}, mutantSites: map[int]int{1: 0}}
+			m := Mutant{ID: 1, Status: Lived}
+			c.edit(u, &m)
+			e, ok := u.entryOf(m)
+			if ok != c.want {
+				t.Fatalf("entryOf = %+v, %t, want %t", e, ok, c.want)
+			}
+			if !ok {
+				return
+			}
+			want := map[string]string{"TestA": "a", "TestB": "b"}
+			if c.alone {
+				want = map[string]string{"TestA": "a"}
+			}
+			if e.Alone != c.alone || !reflect.DeepEqual(e.Tests, want) || e.Status != m.Status || e.SuiteOnly != m.SuiteOnly || e.OutOfMemory != m.OutOfMemory || !reflect.DeepEqual(e.KilledBy, m.KilledBy) {
+				t.Errorf("entry = %+v for %+v, want alone %t, tests %v", e, m, c.alone, want)
+			}
+		})
+	}
+}
+
+func TestDeclChangedNamesTheFirstChange(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"import", "const", "type", "func", "fixed"} {
+		for _, operation := range []string{"add", "remove", "edit", "unchanged"} {
+			t.Run(kind+"/"+operation, func(t *testing.T) {
+				t.Parallel()
+				was, now := map[string]string{}, map[string]string{}
+				if operation != "add" {
+					was["src z.go var value,"] = kind + " old"
+					was["src a.go var first,"] = kind + " old"
+				}
+				if operation != "remove" {
+					now["src z.go var value,"] = kind + " old"
+					now["src a.go var first,"] = kind + " old"
+				}
+				if operation == "edit" {
+					now["src z.go var value,"] = kind + " new"
+					now["src a.go var first,"] = kind + " new"
+				}
+				want := ""
+				if operation == "edit" || kind == "fixed" && operation != "unchanged" {
+					want = "a.go: var first"
+				}
+				if got := declChanged(was, now); got != want {
+					t.Errorf("declChanged = %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestOffsetOfCoveragePositions(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		pos  coverage.Pos
+		want int
+	}{
+		{coverage.Pos{Line: 0, Column: 1}, -1}, {coverage.Pos{Line: 1, Column: 1}, 0}, {coverage.Pos{Line: 2, Column: 3}, 12}, {coverage.Pos{Line: 3, Column: 1}, 24}, {coverage.Pos{Line: 4, Column: 1}, -1},
+	} {
+		if got := offsetOf([]int{0, 10, 24}, c.pos); got != c.want {
+			t.Errorf("offsetOf(%+v) = %d, want %d", c.pos, got, c.want)
+		}
+	}
+}
+
+func TestMutantKeyTracksFunctionAndRelativeSite(t *testing.T) {
+	t.Parallel()
+	const src = "package p\nfunc F() int { return 1+2 }\n"
+	file := filepath.Join(t.TempDir(), "p.go")
+	makeUnit := func() *unit {
+		start := strings.Index(src, "1+2")
+		return &unit{pkg: &load.Package{Sources: map[string][]byte{file: []byte(src)}}, sites: []mutant.Site{{File: file, Func: [2]int{10, len(src) - 1}, Start: start, End: start + 3, OpOffset: start + 1}}}
+	}
+	m := mutant.Mutant{Kind: mutant.ArithmeticBase, From: token.ADD, To: token.SUB}
+	original := makeUnit().mutantKey("common", 0, m)
+	for _, c := range []struct {
+		name        string
+		edit        func(*unit, *mutant.Mutant)
+		common      string
+		same, empty bool
+	}{
+		{"unchanged", func(*unit, *mutant.Mutant) {}, "common", true, false},
+		{"common inputs", func(*unit, *mutant.Mutant) {}, "changed", false, false},
+		{"outside a function", func(u *unit, _ *mutant.Mutant) { u.sites[0].Func = [2]int{} }, "common", false, true},
+		{"function outside source", func(u *unit, _ *mutant.Mutant) { u.sites[0].Func[1] = len(src) + 1 }, "common", false, true},
+		{"function at end of source", func(u *unit, _ *mutant.Mutant) { u.sites[0].Func[1] = len(src) }, "common", false, false},
+		{"operator", func(_ *unit, m *mutant.Mutant) { m.To = token.MUL }, "common", false, false},
+		{"site start", func(u *unit, _ *mutant.Mutant) { u.sites[0].Start++ }, "common", false, false},
+		{"site end", func(u *unit, _ *mutant.Mutant) { u.sites[0].End++ }, "common", false, false},
+		{"operator position", func(u *unit, _ *mutant.Mutant) { u.sites[0].OpOffset++ }, "common", false, false},
+		{"function changed", func(u *unit, _ *mutant.Mutant) { u.pkg.Sources[file] = []byte(strings.Replace(src, "1+2", "2+2", 1)) }, "common", false, false},
+		{"function moved", func(u *unit, _ *mutant.Mutant) {
+			u.pkg.Sources[file] = []byte("\n" + src)
+			s := &u.sites[0]
+			s.Func[0]++
+			s.Func[1]++
+			s.Start++
+			s.End++
+			s.OpOffset++
+		}, "common", true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u, mut := makeUnit(), m
+			c.edit(u, &mut)
+			got := u.mutantKey(c.common, 0, mut)
+			if (got == "") != c.empty || (got == original) != c.same {
+				t.Errorf("key=%q, same=%t empty=%t; want same=%t empty=%t", got, got == original, got == "", c.same, c.empty)
+			}
+		})
+	}
+}
+
+func TestDeclsDistinguishInitializersImportsAndMethods(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, src, changed string
+		hold               bool
+	}{
+		{"dot import", "package p\nimport . \"fmt\"\n", "package p\n", false},
+		{"cgo preamble", "package p\n// #define N 1\nimport \"C\"\n", "package p\n// #define N 2\nimport \"C\"\n", false},
+		{"grouped constants", "package p\nconst ( A=iota; B )\n", "package p\n", false},
+		{"blank declarations", "package p\nvar _=f()\nvar _=g()\n", "package p\nvar _=f()\nvar _=h()\n", false},
+		{"test method", "package p\nfunc (x T) TestF() { f() }\n", "package p\nfunc (x T) TestF() { g() }\n", false},
+		{"helper receiver", "package p\nfunc (x T) Help() {}\n", "package p\nfunc (x U) Help() {}\n", true},
+		{"helper directive", "package p\n//go:noinline\nfunc help() {}\n", "package p\nfunc help() {}\n", false},
+		{"ordinary helper comment", "package p\n// helper\nfunc help() {}\n", "package p\nfunc help() {}\n", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			was, now := decls(t, c.src, true), decls(t, c.changed, true)
+			if got := declChanged(was, now) == ""; got != c.hold {
+				t.Errorf("hold=%t, want %t; before=%v after=%v", got, c.hold, was, now)
+			}
+		})
+	}
+}
+
+func TestFoldTestsKeepsMissingDigestsUnknown(t *testing.T) {
+	t.Parallel()
+	u := &unit{tests: []string{"TestA", "TestB", "TestC", "TestD"}, digests: []string{"a", "", "c"}}
+	foldTests(u, map[string][]byte{"TestA": []byte("body"), "TestB": []byte("body"), "TestD": []byte("body")})
+	if u.digests[0] == "a" || u.digests[0] == "" || u.digests[1] != "" || u.digests[2] != "c" {
+		t.Fatalf("folded=%v", u.digests)
+	}
+	other := &unit{tests: []string{"TestA"}, digests: []string{"a"}}
+	foldTests(other, map[string][]byte{"TestA": []byte("changed")})
+	if other.digests[0] == u.digests[0] {
+		t.Error("changed test body did not invalidate its digest")
+	}
+	for _, c := range []struct{ name, want string }{{"TestA", u.digests[0]}, {"TestB", ""}, {"TestC", "c"}, {"TestD", ""}, {"Missing", ""}} {
+		if got := u.digestOf(c.name); got != c.want {
+			t.Errorf("digestOf(%s)=%q, want %q", c.name, got, c.want)
+		}
+	}
+	if u.holds(mutantEntry{}, 0) {
+		t.Error("entry without test digests holds")
+	}
+}
+
+func TestLoadMutantsInvalidatesChangedInputs(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		edit   func(*mutantFile)
+		want   bool
+		reason string
+	}{
+		{"unchanged", func(*mutantFile) {}, true, ""},
+		{"different common inputs", func(f *mutantFile) { f.Common = "old" }, false, "go.mod, the flags"},
+		{"changed declaration", func(f *mutantFile) { f.Decls = map[string]string{"src p.go var x,": "fixed old"} }, false, "p.go: var x changed"},
+		{"changed file input", func(f *mutantFile) { f.InputsHash = "old" }, false, "a file or variable the tests read changed"},
+		{"missing inputs hash", func(f *mutantFile) { f.InputsHash = "" }, false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var progress notes
+			cache, mod := t.TempDir(), t.TempDir()
+			r := newRunner(Options{CacheDir: cache, Observer: &progress}, "", 1)
+			r.self = "self"
+			u := &unit{pkg: &load.Package{ImportPath: "example.com/p", ModuleDir: mod}, mutantCommon: "common", decls: map[string]string{"src p.go var x,": "fixed new"}}
+			f := mutantFile{Common: "common", Decls: u.decls, InputsHash: (testInputs{}).hash(mod), Mutants: map[string]mutantEntry{"key": {Status: Lived}}}
+			c.edit(&f)
+			b, err := json.Marshal(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(cache, mutantCacheName(r.self, u.pkg.ImportPath)+".json"), string(b))
+			got, ok := r.loadMutants(u)
+			if ok != c.want {
+				t.Fatalf("loadMutants=%+v,%t, want %t", got, ok, c.want)
+			}
+			if ok && !reflect.DeepEqual(got, f) {
+				t.Errorf("loaded=%+v, want %+v", got, f)
+			}
+			if c.reason != "" && !strings.Contains(progress.String(), c.reason) {
+				t.Errorf("note=%q, want %q", progress.String(), c.reason)
+			}
+		})
+	}
+}
+
+func TestHashBuildFileSeparatesDeclarationsTestBodiesAndDependencies(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "p.go")
+	testFile := filepath.Join(dir, "p_test.go")
+	dep := filepath.Join(t.TempDir(), "p.go")
+	write(t, testFile, "package p\nfunc TestA(t *testing.T) { f() }\nfunc helper() { g() }\n")
+	write(t, dep, "package q\nfunc F() { f() }\n")
+	u := &unit{pkg: &load.Package{Dir: dir, ModuleDir: dir, Sources: map[string][]byte{file: []byte("package p\nconst N=1\nfunc F() { f() }\n")}}, decls: map[string]string{}}
+	tests := map[string][]byte{"TestA": nil}
+	h := sha256.New()
+	empty := hex.EncodeToString(h.Sum(nil))
+	if err := hashBuildFile(u, h, file, tests); err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(h.Sum(nil)) != empty || len(u.decls) != 1 || u.decls["src p.go const N,"] == "" {
+		t.Fatalf("own source: declarations=%v, hash=%x", u.decls, h.Sum(nil))
+	}
+	if err := hashBuildFile(u, h, testFile, tests); err != nil {
+		t.Fatal(err)
+	}
+	if len(tests["TestA"]) == 0 || u.decls["test p_test.go func helper"] == "" || hex.EncodeToString(h.Sum(nil)) != empty {
+		t.Fatalf("test file: declarations=%v, tests=%v, hash=%x", u.decls, tests, h.Sum(nil))
+	}
+	if err := hashBuildFile(u, h, dep, tests); err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(h.Sum(nil)) == empty {
+		t.Error("dependency content not hashed")
+	}
+	if err := hashBuildFile(u, h, filepath.Join(dir, "missing"), tests); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing file error=%v", err)
+	}
+}
+
+func TestStoreMutantsPreservesReusedEntriesAndDropsUncacheableOnes(t *testing.T) {
+	t.Parallel()
+	cache, mod := t.TempDir(), t.TempDir()
+	r := newRunner(Options{CacheDir: cache}, "", 1)
+	r.self = "self"
+	reused := mutantEntry{Status: Killed, KilledBy: []string{"TestA"}, Alone: true, Tests: map[string]string{"TestA": "a"}}
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p", ModuleDir: mod}, mutantCommon: "common", tests: []string{"TestA"}, digests: []string{"a"}, excluded: []bool{false}, reach: []bool{false}, covering: [][]int{{0}}, mutantKeys: map[int]string{1: "reused", 2: "new", 3: "invalid"}, mutantSites: map[int]int{1: 0, 2: 0, 3: 0}, reusedEntries: map[int]mutantEntry{1: reused}, decls: map[string]string{"src p.go const N,": "const abc"}}
+	res := Package{Mutants: []Mutant{{ID: 1, Status: Killed}, {ID: 2, Status: Lived}, {ID: 3, Status: NotViable}, {ID: 4, Status: Killed}}}
+	if err := r.storeMutants(u, res); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(cache, mutantCacheName(r.self, u.pkg.ImportPath)+".json")) // #nosec G304 -- the cache file this test wrote.
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got mutantFile
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	want := mutantFile{Common: "common", Decls: u.decls, InputsHash: (testInputs{}).hash(mod), Mutants: map[string]mutantEntry{"reused": reused, "new": {Status: Lived, Tests: map[string]string{"TestA": "a"}}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("stored=%+v, want %+v", got, want)
+	}
+	// The next run replaces the old outcomes, including ones no longer present.
+	if err := r.storeMutants(u, Package{}); err != nil {
+		t.Fatal(err)
+	}
+	stored, ok := r.loadMutants(u)
+	if !ok || len(stored.Mutants) != 0 {
+		t.Errorf("replacement=%+v,%t", stored, ok)
 	}
 }
