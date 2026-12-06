@@ -2,6 +2,7 @@ package gotool
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -686,5 +687,88 @@ func TestSelectedReadsWhatSelectionArgsWrote(t *testing.T) {
 	}
 	if _, ok := Selected(Selection{Skip: []string{"TestA"}}.Args()); ok {
 		t.Error("a run that skips tests selects none by name")
+	}
+}
+
+func TestSelectedRejectsIncompleteSelections(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name string
+		args []string
+		want []string
+		ok   bool
+	}{
+		{"empty", nil, nil, false}, {"missing value", []string{"-test.run"}, nil, false}, {"missing prefix", []string{"-test.run", "TestA)$"}, nil, false}, {"missing suffix", []string{"-test.run", "^(TestA"}, nil, false}, {"empty group", []string{"-test.run", "^()$"}, nil, false}, {"first argument", []string{"-test.run", "^(TestA|TestB)$"}, []string{"TestA", "TestB"}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := Selected(c.args)
+			if ok != c.ok || !slices.Equal(got, c.want) {
+				t.Errorf("Selected=%v,%t, want %v,%t", got, ok, c.want, c.ok)
+			}
+		})
+	}
+}
+
+func TestBuildFilesFollowsTaggedTestDependencies(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{"go.mod": "module example.com/m\n\ngo 1.26\n", "a/a.go": "package a\n", "a/a_test.go": "//go:build extra\n\npackage a\n\nimport _ \"example.com/m/b\"\n", "b/b.go": "package b\n"})
+	for _, c := range []struct {
+		tags  string
+		files []string
+	}{{"", []string{"a/a.go"}}, {"extra", []string{"a/a.go", "a/a_test.go", "b/b.go"}}} {
+		got, err := BuildFiles(t.Context(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/m/a", Tags: c.tags})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := make([]string, len(c.files))
+		for i, f := range c.files {
+			want[i] = filepath.Join(dir, filepath.FromSlash(f))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("tags %q: files=%v, want %v", c.tags, got, want)
+		}
+	}
+}
+
+func TestMajorSuffixRequiresACanonicalVersion(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		part string
+		want bool
+	}{{"v2", true}, {"v20", true}, {"v1", false}, {"v02", false}, {"2", false}, {"v+2", false}, {"v", false}, {"v2.0", false}} {
+		if got := majorSuffix(c.part); got != c.want {
+			t.Errorf("majorSuffix(%q)=%t, want %t", c.part, got, c.want)
+		}
+	}
+}
+
+func TestBuildFilesKeepsOnlyLocallyChangeableModules(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, module string
+		want         bool
+	}{
+		{"standard library", `null`, false},
+		{"main module", `{"Main":true}`, true},
+		{"versioned dependency", `{"Main":false}`, false},
+		{"local replacement", `{"Replace":{"Version":""}}`, true},
+		{"versioned replacement", `{"Replace":{"Version":"v1.2.3"}}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var p listedPackage
+			if err := json.Unmarshal([]byte(`{"Module":`+c.module+`}`), &p); err != nil {
+				t.Fatal(err)
+			}
+			p.Dir, p.ImportPath, p.GoFiles = t.TempDir(), "example.com/p", []string{"p.go"}
+			var want []string
+			if c.want {
+				want = []string{filepath.Join(p.Dir, "p.go")}
+			}
+			if got := p.buildFiles(p.ImportPath); !slices.Equal(got, want) {
+				t.Errorf("buildFiles = %v, want %v", got, want)
+			}
+		})
 	}
 }

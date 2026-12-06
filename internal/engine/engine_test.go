@@ -2857,3 +2857,527 @@ func TestGroupHitLimitCountsOnlyTheTestsOfTheRun(t *testing.T) {
 		}
 	}
 }
+
+func TestSlowedByLoadBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name        string
+		known       bool
+		waited, ran time.Duration
+		want        bool
+	}{
+		{"unknown scheduler", false, 0, 10 * time.Second, true},
+		{"just below waiting share", true, time.Second - time.Nanosecond, 0, false},
+		{"at waiting share", true, time.Second, 0, true},
+		{"just below full CPU time", true, time.Second, 10*time.Second - time.Nanosecond, true},
+		{"at full CPU time", true, time.Second, 10 * time.Second, false},
+		{"no wait despite little CPU", true, 0, time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := slowedByLoad(gotool.Result{WaitedKnown: c.known, Waited: c.waited, Ran: c.ran}, 10*time.Second); got != c.want {
+				t.Errorf("slowedByLoad=%t, want %t", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRepeatsServedRequiresTheSameReliableFailure(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name                  string
+		resident, serving     bool
+		served, failed, flaky []string
+		want                  bool
+	}{
+		{"repeated failure", true, true, []string{"TestA"}, []string{"TestA"}, nil, true},
+		{"different failure", true, true, []string{"TestA"}, []string{"TestB"}, nil, false},
+		{"flaky failure", true, true, []string{"TestA"}, []string{"TestA"}, []string{"TestA"}, false},
+		{"no recorded failure", true, true, nil, nil, nil, false},
+		{"fresh process", false, true, []string{"TestA"}, []string{"TestA"}, nil, false},
+		{"serving disabled", true, false, []string{"TestA"}, []string{"TestA"}, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{serving: c.serving, flaky: c.flaky}
+			u.residents.noteEnder(1, c.served)
+			run := gotool.Run{}
+			if c.resident {
+				run.Resident = []string{"TestA"}
+			}
+			if got := u.repeatsServed(run, 1, gotool.Result{Failed: c.failed}); got != c.want {
+				t.Errorf("repeatsServed=%t, want %t", got, c.want)
+			}
+			if c.resident && c.serving && u.residents.takeFailed(1) != nil {
+				t.Error("recorded failure was not consumed")
+			}
+		})
+	}
+}
+
+func TestBrokenTestsAreRemovedFromBothRunModes(t *testing.T) {
+	t.Parallel()
+	u := &unit{}
+	if !u.markBroken([]string{"TestA/sub", "TestA/other"}) || u.markBroken([]string{"TestA"}) {
+		t.Fatal("markBroken must report only newly broken top-level tests")
+	}
+	if !slices.Equal(u.broken, []string{"TestA"}) {
+		t.Fatalf("broken=%v", u.broken)
+	}
+	for _, c := range []struct {
+		names []string
+		want  bool
+	}{{nil, true}, {[]string{"TestA/sub"}, true}, {[]string{"TestB"}, false}, {[]string{"TestA", "TestB"}, false}} {
+		if got := u.allBroken(c.names); got != c.want {
+			t.Errorf("allBroken(%v)=%t", c.names, got)
+		}
+	}
+	for _, names := range [][]string{nil, {"TestA/sub", "TestB"}, {"TestA"}} {
+		before := slices.Clone(names)
+		run := gotool.Run{Args: gotool.Selection{}.Args(), Resident: names}
+		got := u.withoutBroken(run)
+		want := []string(nil)
+		if len(names) == 2 {
+			want = []string{"TestB"}
+		}
+		if !slices.Equal(got.Resident, want) || (want == nil && got.Resident != nil) {
+			t.Errorf("resident=%v, want %v", got.Resident, want)
+		}
+		if !slices.Contains(got.Args, "-test.skip") {
+			t.Errorf("args=%v", got.Args)
+		}
+		if !slices.Equal(run.Resident, before) {
+			t.Error("input run changed")
+		}
+	}
+}
+
+func TestFailingAloneSelectsSubtestsAndTheirResidentParents(t *testing.T) {
+	t.Parallel()
+	u := &unit{tests: []string{"TestA", "TestB", "TestC"}}
+	failed := []string{"TestC/sub", "TestA/one", "TestA/two"}
+	for _, resident := range []bool{false, true} {
+		run := gotool.Run{Bin: "tests", Timeout: time.Second, Env: []string{"X=Y"}, Args: gotool.Selection{}.Args()}
+		if resident {
+			run.Resident = []string{"TestA", "TestB", "TestC"}
+		}
+		got := u.failingAlone(run, failed)
+		if !slices.Equal(got.Args, gotool.Selection{Only: failed}.Args()) || got.Bin != run.Bin || got.Timeout != run.Timeout || !slices.Equal(got.Env, run.Env) {
+			t.Errorf("run=%+v", got)
+		}
+		if resident && !slices.Equal(got.Resident, []string{"TestA", "TestC"}) || !resident && got.Resident != nil {
+			t.Errorf("resident=%v", got.Resident)
+		}
+	}
+}
+
+func TestGroupHitLimitTracksFunctionLoopsAndUnknownSites(t *testing.T) {
+	t.Parallel()
+	u := &unit{runs: []int64{1000000}, loops: []int64{5000000}, testRuns: [][]testRun{{{test: 0, runs: 100, loops: 20000}, {test: 1, runs: 999900, loops: 4980000}}}}
+	env := []string{schemata.EnvHitLimit + "=100000000", schemata.EnvLoopLimit + "=500000000", "OTHER=42"}
+	for _, c := range []struct {
+		name  string
+		site  int
+		tests []int
+		want  []string
+	}{
+		{"unknown negative site", -1, []int{0}, env},
+		{"past last site", 1, []int{0}, env},
+		{"one test", 0, []int{0}, []string{schemata.EnvHitLimit + "=1000000", schemata.EnvLoopLimit + "=2000000", "OTHER=42"}},
+		{"all tests", 0, []int{0, 1}, env},
+		{"no measured test", 0, []int{2}, env},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := u.groupHitLimit(env, c.site, c.tests)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("limits=%v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestLowerLimitKeepsDisabledAndRaisedLimits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, value  string
+		count, suite int64
+		want         string
+	}{
+		{"invalid", "bad", 100, 1000000, "bad"},
+		{"disabled", "0", 100, 1000000, "0"},
+		{"negative", "-1", 100, 1000000, "-1"},
+		{"unknown count", "100000000", 0, 1000000, "100000000"},
+		{"count lower than suite", "100000000", 100, 1000000, "1000000"},
+		{"raised tenfold", "1000000000", 100, 1000000, "10000000"},
+		{"below suite limit", "50000000", 100, 1000000, "1000000"},
+		{"already lower", "1", 100, 1000000, "1"},
+		{"same limit", "1000000", 100, 100, "1000000"},
+		{"higher test count", "1000000", 200, 100, "1000000"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			env := []string{"OTHER=7", schemata.EnvHitLimit + "=" + c.value}
+			got := lowerLimit(env, schemata.EnvHitLimit, c.count, c.suite)
+			want := []string{"OTHER=7", schemata.EnvHitLimit + "=" + c.want}
+			if !slices.Equal(got, want) || env[1] != schemata.EnvHitLimit+"="+c.value {
+				t.Errorf("limits=%v input=%v, want %v", got, env, want)
+			}
+		})
+	}
+}
+
+func TestAddRunsAccumulatesHitsAndKeepsEachTestsLoops(t *testing.T) {
+	t.Parallel()
+	u := &unit{sites: []mutant.Site{{}, {Constant: true}, {Init: true}, {}}, runs: make([]int64, 4), covering: make([][]int, 4)}
+	u.addRuns(2, []int64{3, 0, 0, 0}, []int64{7, 0, 0, 0})
+	u.addRuns(5, []int64{11, 0, 0, 0}, []int64{13, 0, 0, 0})
+	if !slices.Equal(u.runs, []int64{14, 0, 0, 0}) || !slices.Equal(u.loops, []int64{20, 0, 0, 0}) {
+		t.Errorf("hits=%v loops=%v", u.runs, u.loops)
+	}
+	wantRuns := [][]testRun{{{test: 2, runs: 3, loops: 7}, {test: 5, runs: 11, loops: 13}}, nil, nil, nil}
+	wantCover := [][]int{{2, 5}, {2, 5}, {2, 5}, nil}
+	if !reflect.DeepEqual(u.testRuns, wantRuns) || !reflect.DeepEqual(u.covering, wantCover) {
+		t.Errorf("per-test runs=%v covering=%v", u.testRuns, u.covering)
+	}
+}
+
+func TestSurvivorRunBudgetsAndSelection(t *testing.T) {
+	t.Parallel()
+	u := scriptUnit("p.test", []string{"TestA", "TestB"}, []int{0, 1})
+	u.duration = []time.Duration{time.Second, 2 * time.Second}
+	if got := sumDurations(u.duration); got != 3*time.Second {
+		t.Errorf("total=%v", got)
+	}
+	for _, c := range []struct {
+		name     string
+		matrix   bool
+		apart    []int
+		covering []int
+		skip     []string
+	}{
+		{"ordinary", false, nil, []int{0, 1}, nil},
+		{"colliding test deferred", false, []int{0}, []int{1}, []string{"TestA"}},
+		{"matrix includes colliding tests", true, []int{0}, []int{0, 1}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := scriptUnit("p.test", []string{"TestA", "TestB"}, []int{0, 1})
+			u.apart = c.apart
+			got, skip := newRunner(Options{Matrix: c.matrix}, "", 1).withoutApart(u, job{site: 0})
+			if !reflect.DeepEqual(got, c.covering) || !reflect.DeepEqual(skip, c.skip) || !reflect.DeepEqual(u.covering[0], []int{0, 1}) {
+				t.Errorf("covering=%v skip=%v input=%v", got, skip, u.covering[0])
+			}
+		})
+	}
+	r := newRunner(Options{}, "", 1)
+	for _, skip := range [][]string{nil, {}, {"TestA"}} {
+		_, indexes := r.suiteRun(u, u.bin, nil, skip)
+		if (indexes == nil) != (skip == nil) {
+			t.Errorf("skip=%#v locks=%#v", skip, indexes)
+		}
+	}
+	for _, c := range []struct{ timeout, want time.Duration }{{freshSlack, freshSlack * retryFactor}, {freshSlack + time.Second, (slack + time.Second) * retryFactor}} {
+		if got := u.retryLimit(gotool.Run{Bin: "separate.test", Timeout: c.timeout}); got != c.want {
+			t.Errorf("retry(%v)=%v want %v", c.timeout, got, c.want)
+		}
+	}
+}
+
+func TestSurvivorLoopCountsAccumulate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lines, err := coverage.Parse([]byte("mode: count\np/p.go:2.1,2.9 1 3\np/p.go:3.1,3.9 1 7\n"), "p", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &mutant.Site{File: filepath.Join(dir, "p.go"), Loops: [][4]int{{2, 1, 2, 9}, {3, 1, 3, 9}}}
+	if got := loopRuns(lines, s); got != 10 {
+		t.Errorf("loop iterations=%d", got)
+	}
+}
+
+func TestSurvivorPromotionAndKillerAtIndexZero(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		duration []time.Duration
+		want     [][]int
+	}{
+		{"equal cost stays", []time.Duration{3, 1, 2}, [][]int{{1, 2}, {0}}},
+		{"cheaper moves", []time.Duration{2, 1, 2}, [][]int{{0}, {1, 2}}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			groups := [][]int{{1, 2}, {0}}
+			if got := promote(groups, 0, c.duration); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("groups=%v", got)
+			}
+			if !reflect.DeepEqual(groups, [][]int{{1, 2}, {0}}) {
+				t.Fatal("input groups changed")
+			}
+		})
+	}
+	u := &unit{tests: []string{"TestFirst"}, sites: []mutant.Site{{File: "p.go", Line: 3, Func: [2]int{1, 10}}}}
+	u.noteKiller(0, []string{"TestFirst"})
+	if got := u.killerOf(0, []int{0}); got != 0 {
+		t.Errorf("killer=%d", got)
+	}
+	if got := u.killerOf(0, nil); got != -1 {
+		t.Errorf("unselected killer=%d", got)
+	}
+}
+
+func TestSurvivorBatchesSkipEmptyGroups(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	bin := mutantScript(t, `"1 "*) `+failing("TestB")+` ;;`)
+	u := scriptUnit(bin, []string{"TestA", "TestB"}, []int{1})
+	r := newRunner(Options{}, "", 1)
+	res := Mutant{ID: 1, Status: Lived}
+	decided, _, err := r.batches(t.Context(), u, job{site: 0}, &res, [][]int{nil, {1}}, bin, []string{schemata.EnvActive + "=1"}, false)
+	if err != nil || !decided || res.Status != Killed || !reflect.DeepEqual(res.KilledBy, []string{"TestB"}) {
+		t.Fatalf("result=%+v decided=%t err=%v", res, decided, err)
+	}
+	if got := u.killerOf(0, []int{1}); got != 1 {
+		t.Errorf("killer=%d", got)
+	}
+}
+
+func TestSurvivorStartsFileReplacement(t *testing.T) {
+	t.Parallel()
+	u := &unit{work: t.TempDir()}
+	path, err := startsFile(u, "suite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old child"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := startsFile(u, "suite")
+	if err != nil || got != path {
+		t.Fatalf("path=%q err=%v", got, err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale record remains: %v", err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "child"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startsFile(u, "suite"); err == nil {
+		t.Fatal("nonempty directory accepted as starts file")
+	}
+}
+
+func TestSurvivorExecuteLongerChargesOnlyMutants(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	bin := writeScript(t, "echo PASS")
+	for _, id := range []int{0, 7} {
+		u := scriptUnit(bin, []string{"TestA"})
+		run := gotool.Run{Bin: bin, Dir: u.pkg.Dir, Timeout: time.Second}
+		res, err := newRunner(Options{}, "", 1).executeLonger(t.Context(), u, run, share, id)
+		if err != nil || !res.Passed {
+			t.Fatalf("run=%+v err=%v", res, err)
+		}
+		if (u.costs.total > 0) != (id != 0) {
+			t.Errorf("mutant=%d total=%v", id, u.costs.total)
+		}
+	}
+}
+
+func TestSurvivorLaunchChoosesEligibleResidentRuns(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	bin := writeScript(t, "echo fresh")
+	other := writeScript(t, "echo fresh")
+	for _, c := range []struct {
+		name                      string
+		serving, selected, shared bool
+		mutant                    int
+		served                    bool
+	}{
+		{"eligible", true, true, true, 7, true},
+		{"no selection", true, false, true, 7, false},
+		{"serving disabled", false, true, true, 7, false},
+		{"separate mutant binary", true, true, false, 7, false},
+		{"unmutated run", true, true, true, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := residentFixture(t)
+			u.bin, u.serving = bin, c.serving
+			run := gotool.Run{Bin: bin, Timeout: 5 * time.Second}
+			if c.selected {
+				run.Resident = []string{"TestPass"}
+			}
+			if !c.shared {
+				run.Bin = other
+			}
+			mark := false
+			res, err := u.launch(provisionally(t.Context(), &mark), run, c.mutant)
+			if err != nil || !res.Passed || mark != c.served || strings.Contains(string(res.Output), "fresh") == c.served {
+				t.Fatalf("run=%+v provisional=%t err=%v", res, mark, err)
+			}
+		})
+	}
+}
+
+func TestSurvivorRecorderRejectsInvalidIDs(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	for _, c := range []struct {
+		name, ids string
+		valid     bool
+	}{
+		{"positive IDs", "1\n3\n", true}, {"zero", "0\n", false}, {"not a number", "bad\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			bin := writeScript(t, "printf '"+c.ids+"' > \"$GOMAGI_RECORD\"\necho PASS")
+			u := scriptUnit(bin, []string{"TestA"})
+			u.recorder, u.work = bin, t.TempDir()
+			err := newRunner(Options{}, "", 1).record(t.Context(), u)
+			if (err == nil) != c.valid || u.recorded != c.valid {
+				t.Fatalf("recorded=%t err=%v", u.recorded, err)
+			}
+			if c.valid && (!u.changed[1] || !u.changed[3] || !u.unchanged(2)) {
+				t.Errorf("changed=%v", u.changed)
+			}
+		})
+	}
+}
+
+func TestSurvivorCoverageCountsLoopsOutsideTheSite(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	alone := coverScript(t, "PASS")
+	whole := writeScript(t, "while [ $# -gt 0 ]; do [ \"$1\" = -test.coverprofile ] && profile=$2; shift; done\nprintf 'mode: count\\nexample.com/p/p.go:3.1,3.20 1 11\\nexample.com/p/p.go:9.1,9.20 1 2\\n' > \"$profile\"")
+	u := scriptUnit(alone, []string{"TestA"}, nil)
+	u.work = t.TempDir()
+	u.sites[0] = mutant.Site{File: filepath.Join(u.pkg.Dir, "p.go"), Line: 9, Column: 2, Loops: [][4]int{{3, 1, 3, 20}}}
+	r := newRunner(Options{}, "", 1)
+	var mu sync.Mutex
+	if clean, err := r.cover(t.Context(), u, 0, t.TempDir(), &mu, true); err != nil || !clean {
+		t.Fatalf("clean=%t err=%v", clean, err)
+	}
+	if u.loops[0] != 7 || u.runs[0] != 0 || len(u.covering[0]) != 0 {
+		t.Fatalf("loops=%v runs=%v covering=%v", u.loops, u.runs, u.covering)
+	}
+	// A test can exercise another loop of the same function without reaching
+	// the mutation site. The whole suite later reaches both.
+	u.coverBin, u.skippedAlone = whole, true
+	if err := r.reachBySuite(t.Context(), u, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if u.loops[0] != 18 || u.runs[0] != 2 || !u.reach[0] {
+		t.Errorf("loops=%v runs=%v reach=%v", u.loops, u.runs, u.reach)
+	}
+}
+
+func TestSurvivorFindStartersRequiresPassingChildRuns(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	for _, c := range []struct {
+		name              string
+		child, pass, want bool
+	}{
+		{"passing child", true, true, true},
+		{"no child", false, true, false},
+		{"failing child", true, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			parent := strconv.Itoa(os.Getpid())
+			if c.child {
+				parent = "different-parent"
+			}
+			code := "0"
+			if !c.pass {
+				code = "1"
+			}
+			bin := writeScript(t, "echo '"+parent+"' > \"$GOMAGI_CHILDLOG\"\nexit "+code)
+			u := scriptUnit(bin, []string{"TestA"})
+			u.work, u.started, u.starter = t.TempDir(), true, make([]bool, 1)
+			if err := newRunner(Options{Workers: 1}, "", 1).findStarters(t.Context(), u); err != nil {
+				t.Fatal(err)
+			}
+			if u.starter[0] != c.want {
+				t.Errorf("starter=%t", u.starter[0])
+			}
+		})
+	}
+}
+
+func TestSurvivorKillRequiresTheFailingTestAlone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name             string
+		matrix           bool
+		failed, selected []string
+		want             bool
+	}{
+		{"one failing test alone", false, []string{"TestA"}, []string{"TestA"}, true},
+		{"other selected tests", false, []string{"TestA"}, []string{"TestA", "TestB"}, false},
+		{"multiple failures", false, []string{"TestA", "TestB"}, []string{"TestA", "TestB"}, false},
+		{"no failure", false, nil, nil, false},
+		{"matrix needs all killers", true, []string{"TestA"}, []string{"TestA"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := newRunner(Options{Matrix: c.matrix}, "", 1).killedAlone(gotool.Result{Failed: c.failed}, gotool.Selection{Only: c.selected}.Args())
+			if got != c.want {
+				t.Errorf("killed alone=%t", got)
+			}
+		})
+	}
+}
+
+func TestSurvivorLongerRunRetriesOnlyAnEndlessMutant(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	for _, endless := range []bool{false, true} {
+		t.Run(strconv.FormatBool(endless), func(t *testing.T) {
+			t.Parallel()
+			body := "echo run >> \"$(dirname \"$0\")/runs\"\n"
+			if endless {
+				body += fmt.Sprintf("if [ \"$GOMAGI_HIT_LIMIT\" = 100 ]; then exit %d; fi\n", schemata.ExitEndless)
+			}
+			bin := writeScript(t, body+"echo PASS")
+			u := scriptUnit(bin, []string{"TestA"})
+			r := newRunner(Options{}, "", 1)
+			res, err := r.executeLonger(t.Context(), u, gotool.Run{Bin: bin, Timeout: 5 * time.Second, Env: []string{schemata.EnvHitLimit + "=100"}}, share, 7)
+			if err != nil || !res.Passed {
+				t.Fatalf("result=%+v err=%v", res, err)
+			}
+			log, err := os.ReadFile(filepath.Join(u.pkg.Dir, "runs"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := 1
+			if endless {
+				want = 2
+			}
+			if strings.Count(string(log), "run\n") != want {
+				t.Errorf("runs=%q want %d runs", log, want)
+			}
+		})
+	}
+}

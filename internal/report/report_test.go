@@ -470,3 +470,13 @@ func TestHintsComeBeforeTheTotalsAndInTheJSON(t *testing.T) {
 		t.Errorf("hints %+v", r.Hints)
 	}
 }
+
+func TestHintsResolveTheFirstMutantAndIgnoreMissingOnes(t *testing.T) {
+	t.Parallel()
+	ms := []engine.Mutant{{ID: 7, File: "a.go"}, {ID: 7, File: "b.go"}}
+	pkgs := []engine.Package{{ImportPath: "p", Hints: []engine.Hint{{Kind: engine.HintBlocking, Mutants: []engine.Mutant{ms[0], ms[1], {ID: 8, File: "a.go"}}}}}}
+	got := hints(pkgs, ms)
+	if len(got) != 1 || !slices.Equal(got[0].Mutants, []string{"1", "2"}) {
+		t.Errorf("hints=%+v", got)
+	}
+}

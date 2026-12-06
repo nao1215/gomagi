@@ -71,6 +71,16 @@ func TestEnv(t *testing.T) {
 	}
 }
 
+func TestPWD(t *testing.T) {
+	want, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv("PWD"); got != want {
+		t.Fatalf("PWD = %q, want the working directory %q", got, want)
+	}
+}
+
 func TestStdin(t *testing.T) {
 	if b, err := io.ReadAll(os.Stdin); err != nil || len(b) != 0 {
 		t.Fatalf("standard input held %q, %v", b, err)
@@ -125,6 +135,7 @@ func TestWorkerRunsOneTestPerRequest(t *testing.T) {
 		{WorkerRequest{Test: "TestEnv"}, false, []string{"TestEnv"}},
 		{WorkerRequest{Test: "TestEnv", Set: []string{"X=1"}}, true, nil},
 		{WorkerRequest{Test: "TestEnv", Unset: []string{"X"}}, false, []string{"TestEnv"}},
+		{WorkerRequest{Test: "TestPWD"}, true, nil},
 		{WorkerRequest{Test: "TestStdin"}, true, nil},
 	}
 	for _, s := range steps {

@@ -169,3 +169,31 @@ func TestExitCodesReadsATableOfOneColumn(t *testing.T) {
 		t.Errorf("exitCodes = %v, want %v", codes, want)
 	}
 }
+
+func TestRatioHandlesMissingAndBoundaryMeasurements(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ base, other, want string }{
+		{"1s", "9.9s", "9.9x"}, {"1s", "10s", "10x"}, {"2s", ">1h", ">1800x"}, {"", "1s", "-"}, {"1s", "", "-"}, {"0s", "1s", "-"}, {"1s", "0s", "0.0x"},
+	} {
+		if got := ratio(c.base, c.other); got != c.want {
+			t.Errorf("ratio(%q,%q)=%q, want %q", c.base, c.other, got, c.want)
+		}
+	}
+}
+
+func TestFeaturesBriefKeepsAnEmptyTable(t *testing.T) {
+	t.Parallel()
+	text := "| Feature | gomagi | gremlins |\n|---|---|---|\n"
+	if got := featuresBrief(text); got != text {
+		t.Errorf("featuresBrief=%q, want %q", got, text)
+	}
+}
+
+func TestSpeedRowsIgnoresTextAndIncompleteTables(t *testing.T) {
+	t.Parallel()
+	text := "| before package | 1s | 2 |\n[github.com/a/b](https://example.com/b) at abc123\nshort\nnot a table|1s|2\n| incomplete |\n| Tool | Time | Mutants |\n| gomagi v1 | 2s | 3 |\n"
+	tools, rows := speedRows(text)
+	if !slices.Equal(tools, []string{"gomagi v1"}) || len(rows) != 1 || len(rows[0].times) != 1 || rows[0].times["gomagi v1"] != "2s" {
+		t.Errorf("tools=%v rows=%+v", tools, rows)
+	}
+}
