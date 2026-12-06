@@ -97,9 +97,9 @@ func TestHintsThresholds(t *testing.T) {
 
 func TestHintsSortAndLimitSlowTests(t *testing.T) {
 	t.Parallel()
-	u := &unit{tests: []string{"TestD", "TestC", "TestB", "TestA", "TestFast"}, duration: []time.Duration{4 * time.Second, 4 * time.Second, 4 * time.Second, 4 * time.Second, time.Second}, excluded: []bool{true, true, true, true, false}, costs: costs{total: 100 * time.Second, tests: map[string]*testCost{"TestD": {spent: 20 * time.Second, runs: 2}, "TestC": {spent: 20 * time.Second, runs: 3}, "TestB": {spent: 20 * time.Second, runs: 4}, "TestA": {spent: 25 * time.Second, runs: 5}}, mutants: map[int]time.Duration{7: 30 * time.Second, 8: time.Second}}}
-	got := u.hints([]Mutant{{ID: 7, File: "p.go", Line: 3, Column: 4, Status: TimedOut}, {ID: 8, Status: Killed}})
-	want := []string{"p.go:3:4: mutants blocked until the time limit, 30% of the mutants' time", "TestA: 5 runs of 4s, 25% of the mutants' time", "TestB: 4 runs of 4s, 20% of the mutants' time", "TestC: 3 runs of 4s, 20% of the mutants' time"}
+	u := &unit{tests: []string{"TestA", "TestC", "TestB", "TestD", "TestFast"}, duration: []time.Duration{4005 * time.Millisecond, 4 * time.Second, 4 * time.Second, 4 * time.Second, time.Second}, excluded: []bool{true, true, true, true, false}, costs: costs{total: 100 * time.Second, tests: map[string]*testCost{"TestD": {spent: 20 * time.Second, runs: 2}, "TestC": {spent: 20 * time.Second, runs: 3}, "TestB": {spent: 20 * time.Second, runs: 4}, "TestA": {spent: 25 * time.Second, runs: 5}}, mutants: map[int]time.Duration{7: 30 * time.Second, 8: time.Second, 9: 5 * time.Second}}}
+	got := u.hints([]Mutant{{ID: 7, File: "p.go", Line: 3, Column: 4, Status: TimedOut}, {ID: 8, Status: Killed}, {ID: 9, File: "q.go", Line: 5, Column: 6, Status: TimedOut}})
+	want := []string{"p.go:3:4, q.go:5:6: mutants blocked until the time limit, 35% of the mutants' time", "TestA: 5 runs of 4.01s, 25% of the mutants' time", "TestB: 4 runs of 4s, 20% of the mutants' time", "TestC: 3 runs of 4s, 20% of the mutants' time"}
 	if len(got) != len(want) {
 		t.Fatalf("hints = %+v", got)
 	}
