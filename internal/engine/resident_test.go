@@ -127,12 +127,53 @@ func TestResidentsRetainErrorsAndFailures(t *testing.T) {
 	}
 }
 
+// residentProtocolToken is captured before gomagi's generated TestMain runs.
+// Only the fixture child consumes GOMAGI_SERVE here: otherwise that TestMain
+// would read its requests before TestResidentProtocolProcess can read them.
+var residentProtocolToken = residentProtocolEnv()
+
+func residentProtocolEnv() string {
+	if os.Getenv("GOMAGI_RESIDENT_FIXTURE") != "1" {
+		return ""
+	}
+	token := os.Getenv(schemata.EnvServe)
+	if err := os.Unsetenv(schemata.EnvServe); err != nil {
+		panic(fmt.Errorf("isolate the resident fixture protocol: %w", err))
+	}
+	return token
+}
+
+func TestResidentProtocolEnvironment(t *testing.T) {
+	for _, c := range []struct {
+		name, fixture, wantToken string
+		wantServe                bool
+	}{
+		{"outer harness retains its token", "", "", true},
+		{"fixture consumes its token", "1", "worker-token", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("GOMAGI_RESIDENT_FIXTURE", c.fixture)
+			t.Setenv(schemata.EnvServe, "worker-token")
+			if got := residentProtocolEnv(); got != c.wantToken {
+				t.Errorf("fixture token = %q, want %q", got, c.wantToken)
+			}
+			serve, present := os.LookupEnv(schemata.EnvServe)
+			if present != c.wantServe || (present && serve != "worker-token") {
+				t.Errorf("outer serving token = %q, present = %t", serve, present)
+			}
+		})
+	}
+}
+
 // TestResidentProtocolProcess is a child test binary that speaks the serving
 // protocol. Its requests model passing, failing and interrupted tests without
 // compiling a separate fixture for each case.
 func TestResidentProtocolProcess(t *testing.T) {
 	if os.Getenv("GOMAGI_RESIDENT_FIXTURE") != "1" {
 		return
+	}
+	if residentProtocolToken == "" {
+		t.Fatal("the fixture child has no serving token")
 	}
 	requests := os.NewFile(3, "requests")
 	t.Cleanup(func() {
@@ -181,7 +222,7 @@ func TestResidentProtocolProcess(t *testing.T) {
 			}
 			os.Exit(2)
 		case "TestMalformed":
-			if _, err := fmt.Fprintln(os.Stdout, os.Getenv(schemata.EnvServe)+" invalid"); err != nil {
+			if _, err := fmt.Fprintln(os.Stdout, residentProtocolToken+" invalid"); err != nil {
 				t.Fatal(err)
 			}
 			continue
@@ -197,7 +238,7 @@ func TestResidentProtocolProcess(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, err := fmt.Fprintf(os.Stdout, "ran %s active=%s extra=%s\n%s %d 1\n", req.Test, os.Getenv(schemata.EnvActive), os.Getenv("GOMAGI_FIXTURE_EXTRA"), os.Getenv(schemata.EnvServe), code); err != nil {
+		if _, err := fmt.Fprintf(os.Stdout, "ran %s active=%s extra=%s\n%s %d 1\n", req.Test, os.Getenv(schemata.EnvActive), os.Getenv("GOMAGI_FIXTURE_EXTRA"), residentProtocolToken, code); err != nil {
 			t.Fatal(err)
 		}
 	}
