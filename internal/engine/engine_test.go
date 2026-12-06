@@ -2857,3 +2857,187 @@ func TestGroupHitLimitCountsOnlyTheTestsOfTheRun(t *testing.T) {
 		}
 	}
 }
+
+func TestSlowedByLoadBoundaries(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name        string
+		known       bool
+		waited, ran time.Duration
+		want        bool
+	}{
+		{"unknown scheduler", false, 0, 10 * time.Second, true},
+		{"just below waiting share", true, time.Second - time.Nanosecond, 0, false},
+		{"at waiting share", true, time.Second, 0, true},
+		{"just below full CPU time", true, time.Second, 10*time.Second - time.Nanosecond, true},
+		{"at full CPU time", true, time.Second, 10 * time.Second, false},
+		{"no wait despite little CPU", true, 0, time.Second, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := slowedByLoad(gotool.Result{WaitedKnown: c.known, Waited: c.waited, Ran: c.ran}, 10*time.Second); got != c.want {
+				t.Errorf("slowedByLoad=%t, want %t", got, c.want)
+			}
+		})
+	}
+}
+
+func TestRepeatsServedRequiresTheSameReliableFailure(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name                  string
+		resident, serving     bool
+		served, failed, flaky []string
+		want                  bool
+	}{
+		{"repeated failure", true, true, []string{"TestA"}, []string{"TestA"}, nil, true},
+		{"different failure", true, true, []string{"TestA"}, []string{"TestB"}, nil, false},
+		{"flaky failure", true, true, []string{"TestA"}, []string{"TestA"}, []string{"TestA"}, false},
+		{"no recorded failure", true, true, nil, nil, nil, false},
+		{"fresh process", false, true, []string{"TestA"}, []string{"TestA"}, nil, false},
+		{"serving disabled", true, false, []string{"TestA"}, []string{"TestA"}, nil, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{serving: c.serving, flaky: c.flaky}
+			u.residents.noteEnder(1, c.served)
+			run := gotool.Run{}
+			if c.resident {
+				run.Resident = []string{"TestA"}
+			}
+			if got := u.repeatsServed(run, 1, gotool.Result{Failed: c.failed}); got != c.want {
+				t.Errorf("repeatsServed=%t, want %t", got, c.want)
+			}
+			if c.resident && c.serving && u.residents.takeFailed(1) != nil {
+				t.Error("recorded failure was not consumed")
+			}
+		})
+	}
+}
+
+func TestBrokenTestsAreRemovedFromBothRunModes(t *testing.T) {
+	t.Parallel()
+	u := &unit{}
+	if !u.markBroken([]string{"TestA/sub", "TestA/other"}) || u.markBroken([]string{"TestA"}) {
+		t.Fatal("markBroken must report only newly broken top-level tests")
+	}
+	if !slices.Equal(u.broken, []string{"TestA"}) {
+		t.Fatalf("broken=%v", u.broken)
+	}
+	for _, c := range []struct {
+		names []string
+		want  bool
+	}{{nil, true}, {[]string{"TestA/sub"}, true}, {[]string{"TestB"}, false}, {[]string{"TestA", "TestB"}, false}} {
+		if got := u.allBroken(c.names); got != c.want {
+			t.Errorf("allBroken(%v)=%t", c.names, got)
+		}
+	}
+	for _, names := range [][]string{nil, {"TestA/sub", "TestB"}, {"TestA"}} {
+		before := slices.Clone(names)
+		run := gotool.Run{Args: gotool.Selection{}.Args(), Resident: names}
+		got := u.withoutBroken(run)
+		want := []string(nil)
+		if len(names) == 2 {
+			want = []string{"TestB"}
+		}
+		if !slices.Equal(got.Resident, want) || (want == nil && got.Resident != nil) {
+			t.Errorf("resident=%v, want %v", got.Resident, want)
+		}
+		if !slices.Contains(got.Args, "-test.skip") {
+			t.Errorf("args=%v", got.Args)
+		}
+		if !slices.Equal(run.Resident, before) {
+			t.Error("input run changed")
+		}
+	}
+}
+
+func TestFailingAloneSelectsSubtestsAndTheirResidentParents(t *testing.T) {
+	t.Parallel()
+	u := &unit{tests: []string{"TestA", "TestB", "TestC"}}
+	failed := []string{"TestC/sub", "TestA/one", "TestA/two"}
+	for _, resident := range []bool{false, true} {
+		run := gotool.Run{Bin: "tests", Timeout: time.Second, Env: []string{"X=Y"}, Args: gotool.Selection{}.Args()}
+		if resident {
+			run.Resident = []string{"TestA", "TestB", "TestC"}
+		}
+		got := u.failingAlone(run, failed)
+		if !slices.Equal(got.Args, gotool.Selection{Only: failed}.Args()) || got.Bin != run.Bin || got.Timeout != run.Timeout || !slices.Equal(got.Env, run.Env) {
+			t.Errorf("run=%+v", got)
+		}
+		if resident && !slices.Equal(got.Resident, []string{"TestA", "TestC"}) || !resident && got.Resident != nil {
+			t.Errorf("resident=%v", got.Resident)
+		}
+	}
+}
+
+func TestGroupHitLimitTracksFunctionLoopsAndUnknownSites(t *testing.T) {
+	t.Parallel()
+	u := &unit{runs: []int64{1000000}, loops: []int64{5000000}, testRuns: [][]testRun{{{test: 0, runs: 100, loops: 20000}, {test: 1, runs: 999900, loops: 4980000}}}}
+	env := []string{schemata.EnvHitLimit + "=100000000", schemata.EnvLoopLimit + "=500000000", "OTHER=42"}
+	for _, c := range []struct {
+		name  string
+		site  int
+		tests []int
+		want  []string
+	}{
+		{"unknown negative site", -1, []int{0}, env},
+		{"past last site", 1, []int{0}, env},
+		{"one test", 0, []int{0}, []string{schemata.EnvHitLimit + "=1000000", schemata.EnvLoopLimit + "=2000000", "OTHER=42"}},
+		{"all tests", 0, []int{0, 1}, env},
+		{"no measured test", 0, []int{2}, env},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := u.groupHitLimit(env, c.site, c.tests)
+			if !slices.Equal(got, c.want) {
+				t.Errorf("limits=%v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestLowerLimitKeepsDisabledAndRaisedLimits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, value  string
+		count, suite int64
+		want         string
+	}{
+		{"invalid", "bad", 100, 1000000, "bad"},
+		{"disabled", "0", 100, 1000000, "0"},
+		{"negative", "-1", 100, 1000000, "-1"},
+		{"unknown count", "100000000", 0, 1000000, "100000000"},
+		{"count lower than suite", "100000000", 100, 1000000, "1000000"},
+		{"raised tenfold", "1000000000", 100, 1000000, "10000000"},
+		{"below suite limit", "50000000", 100, 1000000, "1000000"},
+		{"already lower", "1", 100, 1000000, "1"},
+		{"same limit", "1000000", 100, 100, "1000000"},
+		{"higher test count", "1000000", 200, 100, "1000000"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			env := []string{"OTHER=7", schemata.EnvHitLimit + "=" + c.value}
+			got := lowerLimit(env, schemata.EnvHitLimit, c.count, c.suite)
+			want := []string{"OTHER=7", schemata.EnvHitLimit + "=" + c.want}
+			if !slices.Equal(got, want) || env[1] != schemata.EnvHitLimit+"="+c.value {
+				t.Errorf("limits=%v input=%v, want %v", got, env, want)
+			}
+		})
+	}
+}
+
+func TestAddRunsAccumulatesHitsAndKeepsEachTestsLoops(t *testing.T) {
+	t.Parallel()
+	u := &unit{sites: []mutant.Site{{}, {Constant: true}, {Init: true}, {}}, runs: make([]int64, 4), covering: make([][]int, 4)}
+	u.addRuns(2, []int64{3, 0, 0, 0}, []int64{7, 0, 0, 0})
+	u.addRuns(5, []int64{11, 0, 0, 0}, []int64{13, 0, 0, 0})
+	if !slices.Equal(u.runs, []int64{14, 0, 0, 0}) || !slices.Equal(u.loops, []int64{20, 0, 0, 0}) {
+		t.Errorf("hits=%v loops=%v", u.runs, u.loops)
+	}
+	wantRuns := [][]testRun{{{test: 2, runs: 3, loops: 7}, {test: 5, runs: 11, loops: 13}}, nil, nil, nil}
+	wantCover := [][]int{{2, 5}, {2, 5}, {2, 5}, nil}
+	if !reflect.DeepEqual(u.testRuns, wantRuns) || !reflect.DeepEqual(u.covering, wantCover) {
+		t.Errorf("per-test runs=%v covering=%v", u.testRuns, u.covering)
+	}
+}
