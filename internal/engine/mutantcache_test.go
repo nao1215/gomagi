@@ -572,3 +572,101 @@ func TestStoreMutantsPreservesReusedEntriesAndDropsUncacheableOnes(t *testing.T)
 		t.Errorf("replacement=%+v,%t", stored, ok)
 	}
 }
+
+func TestSurvivorCacheDeclarationDiagnostics(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ name, before, after, reason string }{
+		{"initialization", "func init() { f() }", "func init() { g() }", "f.go: func init 0"},
+		{"test main", "func TestMain(m *testing.M) { m.Run() }", "func TestMain(m *testing.M) { prepare(); m.Run() }", "f.go: func TestMain 0"},
+		{"multiple variable names", "var A,B = 1,2", "var A,B = 1,3", "f.go: var A,B"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			scan := func(body string) map[string]string {
+				out := map[string]string{}
+				if err := declsOf(out, "test f.go", []byte("package p\n"+body), map[string][]byte{}); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			was, now := scan(c.before), scan(c.after)
+			if got := declChanged(was, now); got != c.reason {
+				t.Errorf("invalidation reason=%q, want %q", got, c.reason)
+			}
+		})
+	}
+}
+
+func TestSurvivorCacheSemicolonsAndLiteralChanges(t *testing.T) {
+	t.Parallel()
+	base := decls(t, "package p\nfunc helper() {\nf(1)\ng(2)\n}\n", true)
+	if got := declChanged(base, decls(t, "package p; func helper() { f(1); g(2); };", true)); got != "" {
+		t.Errorf("explicit semicolons invalidated cache: %s", got)
+	}
+	if got := declChanged(base, decls(t, "package p\nfunc helper() {\nf(3)\ng(2)\n}\n", true)); got == "" {
+		t.Error("changed literal reused the cache")
+	}
+}
+
+func TestSurvivorCacheEmbeddedData(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "data.txt")
+	u := &unit{pkg: &load.Package{Dir: dir, ModuleDir: dir}, decls: map[string]string{}}
+	var sums []string
+	for _, data := range []string{"not Go source", "changed data"} {
+		write(t, file, data)
+		h := sha256.New()
+		if err := hashBuildFile(u, h, file, nil); err != nil {
+			t.Fatal(err)
+		}
+		sums = append(sums, hex.EncodeToString(h.Sum(nil)))
+	}
+	if sums[0] == sums[1] || len(u.decls) != 0 {
+		t.Errorf("embedded data not hashed as bytes: %v, %v", sums, u.decls)
+	}
+}
+
+func TestSurvivorCacheRejectsPartlyDecodedJSON(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	r := newRunner(Options{CacheDir: dir}, "", 1)
+	u := &unit{pkg: &load.Package{ImportPath: "example.com/p", ModuleDir: dir}}
+	data := fmt.Sprintf(`{"inputsHash":%q,"mutants":"not a map"}`, (testInputs{}).hash(dir))
+	write(t, filepath.Join(dir, mutantCacheName(r.self, u.pkg.ImportPath)+".json"), data)
+	if f, ok := r.loadMutants(u); ok {
+		t.Fatalf("partly decoded cache accepted: %+v", f)
+	}
+}
+
+func TestSurvivorBlockDigestBounds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "p.go")
+	for _, c := range []struct {
+		name, span string
+		changed    bool
+	}{
+		{"starts at first byte", "1.1,1.4", true},
+		{"ends at source length", "1.2,1.4", true},
+		{"missing line", "2.1,2.2", false},
+		{"reversed range", "1.3,1.2", false},
+		{"past source end", "1.1,1.5", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			lines, err := coverage.Parse([]byte("mode: count\np/p.go:"+c.span+" 1 1\n"), "p", dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := func(src string) string {
+				u := &unit{pkg: &load.Package{Sources: map[string][]byte{file: []byte(src)}}}
+				u.lines = lineStarts(u.pkg.Sources)
+				return blockDigest(u, lines)
+			}
+			if got := digest("abc") != digest("xyz"); got != c.changed {
+				t.Errorf("changed=%t want %t", got, c.changed)
+			}
+		})
+	}
+}
