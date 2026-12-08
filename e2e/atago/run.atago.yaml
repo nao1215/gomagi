@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/v0.31.0/schema/atago.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/nao1215/atago/main/schema/atago.schema.json
 # Black-box behavior of gomagi run on the calc fixture module (testdata/calc):
 # the summary, the JSON report, thresholds, verification and flag errors.
 # make e2e builds gomagi and passes its path in GOMAGI, and passes GOCACHE so
