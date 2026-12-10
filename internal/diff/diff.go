@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"math"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -34,7 +35,8 @@ func (l Lines) Contains(file string, line int) bool {
 
 // Since returns the lines that differ between base and the working tree of
 // the git repository that holds dir. Deleted lines have no place in the new
-// file and are not reported; untracked files are not part of the diff.
+// file and are not reported. A file git does not track yet and does not
+// ignore, such as a new file nobody has staged, changed in every line.
 func Since(ctx context.Context, dir, base string) (Lines, error) {
 	top, err := git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
@@ -53,7 +55,23 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parse(out, root)
+	lines, err := parse(out, root)
+	if err != nil {
+		return nil, err
+	}
+	// :/ names the whole repository, wherever in it dir lies, and -z keeps
+	// every path unquoted.
+	untracked, err := git(ctx, dir, "ls-files", "--others", "--exclude-standard", "--full-name", "-z", "--", ":/")
+	if err != nil {
+		return nil, err
+	}
+	for name := range strings.SplitSeq(string(untracked), "\x00") {
+		if name != "" {
+			file := filepath.Join(root, filepath.FromSlash(name))
+			lines[file] = []lineRange{{Start: 1, End: math.MaxInt}}
+		}
+	}
+	return lines, nil
 }
 
 // spelledLike returns the repository top as dir spells it. git names the

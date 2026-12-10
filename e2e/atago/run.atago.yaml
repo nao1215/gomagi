@@ -129,6 +129,29 @@ scenarios:
           stderr:
             contains: "example.com/calc: 1 mutants (0 rebuilt one at a time), 9 tests"
 
+  - name: --diff mutates a new file nobody has staged yet
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          shell: true
+          cwd: calc
+          command: >-
+            git init -q && git add . &&
+            git -c user.name=gomagi -c user.email=gomagi@example.com commit -qm base &&
+            printf 'package calc\n\nfunc Twice(v int) int {\n\treturn v * 2\n}\n' > twice.go
+      - assert:
+          exit_code: 0
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --diff HEAD .
+          cwd: calc
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 0, Lived: 0, Not covered: 1"
+
   - name: --exclude leaves out the files it matches
     steps:
       - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
