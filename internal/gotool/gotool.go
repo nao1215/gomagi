@@ -66,6 +66,9 @@ type BuildOptions struct {
 	Tags string
 	// Cover instruments the package so a run can write a coverage profile.
 	Cover bool
+	// CoverPkg, with Cover, instruments this package in place of the one
+	// whose tests are compiled.
+	CoverPkg string
 }
 
 // CompileError is a compiler diagnostic that names a source position.
@@ -90,6 +93,9 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	args := []string{"test", "-c", "-vet=off", "-o", o.Output}
 	if o.Cover {
 		args = append(args, "-cover", "-covermode=count")
+		if o.CoverPkg != "" {
+			args = append(args, "-coverpkg="+o.CoverPkg)
+		}
 	}
 	if o.OverlayFile != "" {
 		args = append(args, "-overlay", o.OverlayFile)

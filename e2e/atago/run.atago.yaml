@@ -155,6 +155,49 @@ scenarios:
           stdout:
             contains: "Killed: 0, Lived: 0, Not covered: 1"
 
+  - name: the tests of a package that imports another kill the survivors of its own tests
+    steps:
+      - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
+      - fixture: {path: shop/limit/limit.go, from: ../../testdata/elsewhere/limit/limit.go}
+      - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
+      - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
+      - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --output report.json ./...
+          cwd: shop
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 3, Lived: 0, Not covered: 1"
+          stderr:
+            contains: "2 mutants that the tests of their own package let live or never reached were killed by the tests of another package"
+          file:
+            path: shop/report.json
+            json:
+              - path: "$.files['limit/limit.go'].mutants[0].status"
+                equals: Killed
+              - path: "$.files['limit/limit.go'].mutants[0].killedBy[0]"
+                equals: TestDiscount
+              - path: "$.files['limit/limit.go'].mutants[0].killedIn"
+                equals: example.com/elsewhere/price
+
+  - name: --covering-only leaves the tests of other packages out
+    steps:
+      - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
+      - fixture: {path: shop/limit/limit.go, from: ../../testdata/elsewhere/limit/limit.go}
+      - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
+      - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
+      - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --covering-only ./...
+          cwd: shop
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 1, Not covered: 2"
+
   - name: in GitHub Actions each lived mutant is a warning on its line
     steps:
       - fixture: {path: repo/calc/go.mod, from: ../../testdata/calc/go.mod}
