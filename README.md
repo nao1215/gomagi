@@ -27,17 +27,17 @@ Documentation: https://nao1215.github.io/gomagi/
 Wall time of every tool with its defaults and four workers, one run at a time on the same machine; the last column is how many times as long the other tools took, in column order. [Compare](https://nao1215.github.io/gomagi/compare/) has the counts and scores of each run and other settings of each tool.
 
 <!-- BEGIN GENERATED: speed-brief -->
-| Package | gomagi v0.5.1 | gremlins 0.7.0 | go-mutesting 2.10.46 | gomagi is faster by |
+| Package | gomagi v0.6.1 | gremlins 0.8.0 | go-mutesting 2.10.46 | gomagi is faster by |
 |---|---:|---:|---:|---|
-| [spf13/cobra/...](https://github.com/spf13/cobra/tree/adbc8813901bba65827259daa8e22ff94ec1f30e) | 5.8s | 1m54s | 4m37s | 20x / 48x |
-| [spf13/pflag/...](https://github.com/spf13/pflag/tree/45c23e5380f6004325d018c001c548012bec00aa) | 2.9s | 1m08s | 1m33s | 23x / 32x |
-| [sirupsen/logrus/...](https://github.com/sirupsen/logrus/tree/954b418844d9dd2b6321f3fa09f8aad97e3015de) | 6.9s | 33.3s | 1m34s | 4.8x / 14x |
-| [go-chi/chi/...](https://github.com/go-chi/chi/tree/c64ed7d6635f33a8b2feaff7dcfa55677023ac7d) | 5m08s | 17m53s | >1h † | 3.5x / >12x |
-| [gorilla/mux/...](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | 3.3s | 33.2s | 1m07s | 10x / 20x |
-| [BurntSushi/toml/...](https://github.com/BurntSushi/toml/tree/d733fc535e4a9f3c454e421a87b90ade5d49bf31) | 4.8s | 1m47s | 1m39s | 22x / 21x |
-| [google/uuid/...](https://github.com/google/uuid/tree/2d3c2a9cc518326daf99a383f07c4d3c44317e4d) | 10.4s | 25.1s | 40.3s | 2.4x / 3.9x |
-| [uber-go/zap/...](https://github.com/uber-go/zap/tree/4892335e05f14bce8a98a69a577fcf3844a42623) | 13.4s | 1m47s | 9m59s | 8.0x / 45x |
-| [gin-gonic/gin/...](https://github.com/gin-gonic/gin/tree/eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8) | 43.0s | 4m55s | 13m31s | 6.9x / 19x |
+| [spf13/cobra/...](https://github.com/spf13/cobra/tree/adbc8813901bba65827259daa8e22ff94ec1f30e) | 5.5s | 5m23s | 4m37s | 59x / 50x |
+| [spf13/pflag/...](https://github.com/spf13/pflag/tree/45c23e5380f6004325d018c001c548012bec00aa) | 2.8s | 1m05s | 1m33s | 23x / 33x |
+| [sirupsen/logrus/...](https://github.com/sirupsen/logrus/tree/954b418844d9dd2b6321f3fa09f8aad97e3015de) | 7.7s | 20.4s | 1m34s | 2.6x / 12x |
+| [go-chi/chi/...](https://github.com/go-chi/chi/tree/c64ed7d6635f33a8b2feaff7dcfa55677023ac7d) | 1m39s | 16m52s | >1h † | 10x / >36x |
+| [gorilla/mux/...](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | 3.2s | 31.6s | 1m07s | 9.9x / 21x |
+| [BurntSushi/toml/...](https://github.com/BurntSushi/toml/tree/d733fc535e4a9f3c454e421a87b90ade5d49bf31) | 15.2s | 1m43s | 1m39s | 6.8x / 6.5x |
+| [google/uuid/...](https://github.com/google/uuid/tree/2d3c2a9cc518326daf99a383f07c4d3c44317e4d) | 10.8s | 24.5s | 40.3s | 2.3x / 3.7x |
+| [uber-go/zap/...](https://github.com/uber-go/zap/tree/4892335e05f14bce8a98a69a577fcf3844a42623) | 19.8s | 5m22s | 9m59s | 16x / 30x |
+| [gin-gonic/gin/...](https://github.com/gin-gonic/gin/tree/eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8) | 38.0s | 16m28s | 13m31s | 26x / 21x |
 
 † The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; with its --timeout-coefficient 10 it ran until the one-hour limit of the measurement stopped it.
 <!-- END GENERATED: speed-brief -->
