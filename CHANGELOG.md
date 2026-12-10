@@ -4,9 +4,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-11
+
 ### Changed
 
-- A mutant that runs with the tests of another package now runs only the tests of that package that reach its line, the quickest first, as a mutant does with the tests of its own package. The coverage build of each package's tests instruments the packages they link as well, so the runs that measure those tests one by one tell which of them reach each line, and no build or run without a mutant is added. A line only the whole suite reaches, as when a test skips something alone, still runs the whole suite. The packages whose tests run go side by side. In v0.6.0 every such mutant ran the whole suite of the other package: on go-chi/chi a test of the middleware package that takes 10 seconds ran for each mutant of the router, and the run took 8m13s against 5m08s for v0.5.1.
+- A mutant that runs with the tests of another package now runs only the tests of that package that reach its line, the quickest first, as a mutant does with the tests of its own package. The coverage build of each package's tests instruments the packages they link as well, so the runs that measure those tests one by one tell which of them reach each line, and no build or run without a mutant is added. A line only the whole suite reaches, as when a test skips something alone, still runs the whole suite. The packages whose tests run go side by side. In v0.6.0 every such mutant ran the whole suite of the other package: on go-chi/chi a test of the middleware package that takes 10 seconds ran for each mutant of the router, and the run took 8m13s against 5m08s for v0.5.1. It now takes 1m39s.
 
 ## [0.6.0] - 2026-12-10
 
