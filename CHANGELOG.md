@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- `--verify` failed a run when a test fed random input made the shared binary and a separate build disagree by chance: a difference counted once each side repeated its outcome in one more run. tidwall/gjson's TestRandomData, which reads crypto/rand, killed a mutant in two separate builds and in neither of two shared runs. Each side now runs up to four more times, stopping at the first run that does not repeat its outcome, and the difference counts only when every run repeats it; a wrong rewriting differs every time. Only mutants whose outcomes differ run again.
+
 ### Added
 
 - When no mutant finishes for a minute, a note names what the run still has going, by package and with how long each has gone: a build, the tests of a mutant or without one, moving the Go files mutants wrote, or a wait for a worker. A CI job stopped for its time otherwise ends without saying where gomagi was.
