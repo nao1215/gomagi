@@ -536,3 +536,28 @@ func TestAnnotations(t *testing.T) {
 		t.Errorf("Annotations:\n%s\nwant:\n%s", b.String(), want)
 	}
 }
+
+// TestAnnotationsThroughASymlink: the workspace can be named through a
+// symbolic link, as /var is /private/var on macOS, while gomagi names the
+// files by the real directory; the path must still start at the workspace.
+func TestAnnotationsThroughASymlink(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{Kind: mutant.ArithmeticBase, File: filepath.Join(target, "sub", "a.go"), Line: 4, Column: 5, From: "*", To: "/", Status: engine.Lived},
+	}}}
+	var b bytes.Buffer
+	if err := Annotations(&b, link, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	if want := "::warning file=sub/a.go,line=4,col=5,"; !strings.HasPrefix(b.String(), want) {
+		t.Errorf("Annotations:\n%s\nwant it to start with:\n%s", b.String(), want)
+	}
+}

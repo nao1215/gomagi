@@ -121,12 +121,15 @@ func coveredBy(tests []string) string {
 // repository the workflow checked out, so the warning shows on that line of
 // a pull request. GitHub shows only the first ten warnings of a step.
 func Annotations(w io.Writer, workspace string, pkgs []engine.Package) error {
+	// The workspace can be named through a symbolic link, as /var is
+	// /private/var on macOS, and the files by the real directory.
+	workspace = resolved(workspace)
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {
 			if m.Status != engine.Lived {
 				continue
 			}
-			file := commandProperty(rel(workspace, m.File))
+			file := commandProperty(rel(workspace, resolved(m.File)))
 			title := commandProperty("LIVED " + string(m.Kind))
 			text := commandData(m.From + " -> " + m.To + " survived the tests" + coveredBy(m.CoveredBy))
 			if _, err := fmt.Fprintf(w, "::warning file=%s,line=%d,col=%d,title=%s::%s\n", file, m.Line, m.Column, title, text); err != nil {
@@ -135,6 +138,19 @@ func Annotations(w io.Writer, workspace string, pkgs []engine.Package) error {
 		}
 	}
 	return nil
+}
+
+// resolved returns path with its symbolic links resolved, those of its
+// directory when the file itself is gone, or path itself when neither can
+// be.
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	if dir, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		return filepath.Join(dir, filepath.Base(path))
+	}
+	return path
 }
 
 // commandData escapes the message of a workflow command.
