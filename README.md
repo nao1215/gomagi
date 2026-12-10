@@ -45,7 +45,7 @@ Wall time of every tool with its defaults and four workers, one run at a time on
 ## What the other Go tools do not do
 
 <!-- BEGIN GENERATED: features-brief -->
-| Feature | gomagi | gremlins 0.7.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
+| Feature | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
 |---|---|---|---|---|
 | Builds once for all mutants instead of once per mutant | yes | no | no | no |
 | Runs the tests that reach the mutant fastest first | yes | no | no | no |
@@ -55,7 +55,7 @@ Wall time of every tool with its defaults and four workers, one run at a time on
 | Names the tests that killed each mutant | yes | no | no | no |
 | Names the tests that make the run slow, flaky or one at a time | yes | no | no | no |
 | Checks its mutant switching against separate builds | yes | no | no | no |
-| Undoes files the mutants wrote into the project | yes | partial | no | partial |
+| Undoes files the mutants wrote into the project | yes | no | no | partial |
 | Reuses the results of a previous run | yes | no | no | no |
 <!-- END GENERATED: features-brief -->
 
