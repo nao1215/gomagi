@@ -58,7 +58,7 @@ Most mutants run inside one shared test binary. `--verify N` compiles N of them 
 | 0 | the run finished and the score is at or above `--min-score` |
 | 1 | the run failed, for example a package whose tests fail without any mutant, or `--verify` found a difference |
 | 2 | the command line is invalid |
-| 3 | the mutation score is below `--min-score` |
+| 3 | the mutation score is below `--min-score`, or `--min-score` is set and the run had mutants but none was killed or lived |
 
 A package that cannot be mutated is reported after the others finish; its failure sets exit code 1.
 

@@ -182,6 +182,50 @@ func TestSinceIgnoresTheUsersDiffSettings(t *testing.T) {
 	}
 }
 
+// TestSinceReportsUntrackedFiles: a file the change adds but nobody has
+// staged yet is not in git diff, so --diff used to skip new code silently.
+// Ignored files stay out, and a file in another directory of the repository
+// is found from a subdirectory too.
+func TestSinceReportsUntrackedFiles(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, nil, "sub/a.go", ".gitignore")
+	for name, content := range map[string]string{
+		"sub/new.go":     "package a\n\nvar y = 2\n",
+		"other/other.go": "package other\n",
+		"sub/gen.go":     "package a\n",
+		".gitignore":     "sub/gen.go\n",
+	} {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines, err := Since(context.Background(), filepath.Join(dir, "sub"), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		file string
+		line int
+		want bool
+	}{
+		{"sub/new.go", 1, true},
+		{"sub/new.go", 3, true},
+		{"other/other.go", 1, true},
+		{"sub/gen.go", 1, false},
+		{"sub/a.go", 1, false},
+		{"sub/a.go", 3, true},
+	}
+	for _, c := range cases {
+		if got := lines.Contains(filepath.Join(dir, filepath.FromSlash(c.file)), c.line); got != c.want {
+			t.Errorf("Contains(%s, %d) = %v, want %v: %v", c.file, c.line, got, c.want, lines)
+		}
+	}
+}
+
 func TestSinceReadsARevisionThatLooksLikeAnOption(t *testing.T) {
 	t.Parallel()
 	dir := repo(t, nil, "a.go")

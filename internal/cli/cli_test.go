@@ -250,7 +250,11 @@ func TestJudge(t *testing.T) {
 		{"no threshold", 0, report.Totals{Lived: 1}, ExitOK, ""},
 		{"no threshold and only mutants no test covers", 0, report.Totals{NotCovered: 2}, ExitOK, ""},
 		{"a score beside mutants no test covers", 50, report.Totals{Killed: 1, Lived: 1, NotCovered: 1}, ExitOK, ""},
-		{"nothing to judge", 80, report.Totals{NotViable: 2, TimedOut: 1}, ExitOK, "nothing to judge"},
+		// Every mutant timed out or failed to build: the gate used to pass.
+		{"only mutants that timed out or were not viable", 80, report.Totals{NotViable: 2, TimedOut: 1}, ExitThreshold, "1 timed out and 2 were not viable"},
+		{"only mutants that timed out", 80, report.Totals{TimedOut: 4}, ExitThreshold, "4 timed out and 0 were not viable"},
+		{"a timed-out mutant beside a killed one", 80, report.Totals{Killed: 1, TimedOut: 4}, ExitOK, ""},
+		{"no threshold and only mutants that timed out", 0, report.Totals{TimedOut: 4}, ExitOK, ""},
 		{"no mutant at all", 80, report.Totals{}, ExitOK, "nothing to judge"},
 		// No test reaches the changed code: the gate used to pass.
 		{"only mutants no test covers", 80, report.Totals{NotCovered: 3}, ExitThreshold, "3 mutants are not covered by any test"},

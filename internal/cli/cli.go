@@ -312,15 +312,19 @@ func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 }
 
 // judgeScore applies --min-score. A run in which no mutant was killed or
-// lived has no score to judge: it fails when no test covers its mutants,
-// such as --diff on new code without tests, and passes otherwise, such as
-// --diff on a change that touches no Go code.
+// lived has no score to judge: it fails when it had mutants, all of them
+// uncovered, timed out or not viable, such as --diff on new code without
+// tests or a package whose every mutant hangs, and passes when it had none,
+// such as --diff on a change that touches no Go code.
 func (f *runFlags) judgeScore(stderr io.Writer, t report.Totals) int {
 	if f.minScore <= 0 {
 		return ExitOK
 	}
 	if t.Killed+t.Lived == 0 && t.NotCovered > 0 {
 		return diagnose(stderr, ExitThreshold, fmt.Sprintf("no mutant was killed or lived and %d mutants are not covered by any test; --min-score %.2f%% fails", t.NotCovered, f.minScore))
+	}
+	if t.Killed+t.Lived == 0 && t.TimedOut+t.NotViable > 0 {
+		return diagnose(stderr, ExitThreshold, fmt.Sprintf("no mutant was killed or lived: %d timed out and %d were not viable; --min-score %.2f%% fails", t.TimedOut, t.NotViable, f.minScore))
 	}
 	if t.Killed+t.Lived == 0 {
 		return exitAfter(printTo(stderr, "gomagi: no mutant was killed or lived; --min-score has nothing to judge\n"), ExitOK)
