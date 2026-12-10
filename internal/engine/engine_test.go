@@ -848,22 +848,30 @@ func TestSameOutcome(t *testing.T) {
 	}
 }
 
-// TestDisagreeOnlyWhenBothRunsRepeat: a flaky test, such as one with a
-// 30ms deadline on a busy machine, can kill a mutant in one run and let it
-// live in the next. A difference between the shared and the separate build
-// counts only when each side gives the same outcome a second time.
-func TestDisagreeOnlyWhenBothRunsRepeat(t *testing.T) {
+// TestDisagreeOnlyWhenEveryRunRepeats: a flaky test, such as one with a
+// 30ms deadline on a busy machine or one that feeds crypto/rand input, can
+// kill a mutant in one run and let it live in the next. A difference
+// between the shared and the separate build counts only when each side
+// gives the same outcome in every run again. tidwall/gjson's TestRandomData
+// killed a mutant in two separate builds and in neither of two shared runs.
+func TestDisagreeOnlyWhenEveryRunRepeats(t *testing.T) {
 	t.Parallel()
-	lived, killed := Mutant{Status: Lived}, Mutant{Status: Killed}
+	lived, killed, timedOut := Mutant{Status: Lived}, Mutant{Status: Killed}, Mutant{Status: TimedOut}
 	cases := []struct {
-		name                                       string
-		shared, rebuilt, sharedAgain, rebuiltAgain Mutant
-		want                                       bool
+		name                      string
+		shared, rebuilt           Mutant
+		sharedAgain, rebuiltAgain []Mutant
+		want                      bool
 	}{
-		{"both sides repeat and differ", lived, killed, lived, killed, true},
-		{"the separate build was flaky", lived, killed, lived, lived, false},
-		{"the shared binary was flaky", killed, lived, lived, lived, false},
-		{"both sides flipped", lived, killed, killed, lived, false},
+		{"both sides repeat once and differ", lived, killed, []Mutant{lived}, []Mutant{killed}, true},
+		{"both sides repeat four times and differ", lived, killed, []Mutant{lived, lived, lived, lived}, []Mutant{killed, killed, killed, killed}, true},
+		{"the separate build was flaky", lived, killed, []Mutant{lived}, []Mutant{lived}, false},
+		{"the shared binary was flaky", killed, lived, []Mutant{lived}, []Mutant{lived}, false},
+		{"both sides flipped", lived, killed, []Mutant{killed}, []Mutant{lived}, false},
+		{"the shared binary killed it on the third run again", lived, killed, []Mutant{lived, lived, killed}, []Mutant{killed, killed, killed}, false},
+		{"the separate build let it live on the last run again", lived, killed, []Mutant{lived, lived, lived, lived}, []Mutant{killed, killed, killed, lived}, false},
+		{"a timeout and a kill are the same outcome", lived, killed, []Mutant{lived, lived}, []Mutant{timedOut, killed}, true},
+		{"the sides agree", killed, timedOut, []Mutant{killed}, []Mutant{killed}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

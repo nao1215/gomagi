@@ -2251,42 +2251,83 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	if err != nil {
 		return err
 	}
-	var differ []int
-	var differing []job
+	var cases []*difference
 	for k, i := range picks {
 		if !sameOutcome(again[k], shared[i]) {
-			differ = append(differ, k)
-			differing = append(differing, picked[k])
+			cases = append(cases, &difference{j: picked[k], shared: shared[i], rebuilt: again[k]})
 		}
 	}
-	// A flaky test can kill a mutant in one run and not in the next, so a
-	// difference counts only when both sides give their outcome again.
-	sharedAgain, err := r.runEach(ctx, u, differing, r.alone)
-	if err != nil {
-		return err
-	}
-	rebuiltAgain, err := r.runEach(ctx, u, differing, r.rebuilt)
-	if err != nil {
+	if err := r.runAgain(ctx, u, cases); err != nil {
 		return err
 	}
 	e := &mismatchError{checked: len(picks)}
-	for d, k := range differ {
-		i := picks[k]
-		if !disagree(shared[i], again[k], sharedAgain[d], rebuiltAgain[d]) {
+	for _, c := range cases {
+		m := c.shared
+		if !c.disagree() {
 			r.note(u, "%s:%d %s -> %s: outcome not repeatable (shared %s then %s, rebuilt %s then %s); a test may be flaky",
-				shared[i].File, shared[i].Line, shared[i].From, shared[i].To,
-				shared[i].Status, sharedAgain[d].Status, again[k].Status, rebuiltAgain[d].Status)
+				m.File, m.Line, m.From, m.To, m.Status, runStatuses(c.sharedAgain), c.rebuilt.Status, runStatuses(c.rebuiltAgain))
 			continue
 		}
 		e.mismatches = append(e.mismatches, mismatch{
-			File: shared[i].File, Line: shared[i].Line,
-			Shared: shared[i].Status, Rebuilt: again[k].Status, Mutation: shared[i].From + " -> " + shared[i].To,
-			SharedKilledBy: shared[i].KilledBy, RebuiltKilledBy: again[k].KilledBy,
+			File: m.File, Line: m.Line,
+			Shared: m.Status, Rebuilt: c.rebuilt.Status, Mutation: m.From + " -> " + m.To,
+			SharedKilledBy: m.KilledBy, RebuiltKilledBy: c.rebuilt.KilledBy,
 		})
 	}
 	r.note(u, "%s: verified %d mutants against separate builds, %d disagree", u.pkg.ImportPath, len(picks), len(e.mismatches))
 	if len(e.mismatches) > 0 {
 		return e
+	}
+	return nil
+}
+
+// difference is a verified mutant whose shared and separate outcomes
+// differ, with the outcomes of each side when run again.
+type difference struct {
+	j                         job
+	shared, rebuilt           Mutant
+	sharedAgain, rebuiltAgain []Mutant
+}
+
+// disagree reports whether each side repeated its outcome in every run
+// again.
+func (c *difference) disagree() bool {
+	return disagree(c.shared, c.rebuilt, c.sharedAgain, c.rebuiltAgain)
+}
+
+// runAgain runs both sides of each difference again, verifyRuns times at
+// most, and stops for a difference at the first run that does not repeat
+// its side's outcome. A flaky test can kill a mutant in one run and not in
+// the next: a test fed random input, as tidwall/gjson's TestRandomData is
+// from crypto/rand, gave the same two outcomes on each side twice. A wrong
+// rewriting differs every time.
+func (r *runner) runAgain(ctx context.Context, u *unit, cases []*difference) error {
+	open := cases
+	for range verifyRuns {
+		if len(open) == 0 {
+			return nil
+		}
+		js := make([]job, 0, len(open))
+		for _, c := range open {
+			js = append(js, c.j)
+		}
+		sa, err := r.runEach(ctx, u, js, r.alone)
+		if err != nil {
+			return err
+		}
+		ra, err := r.runEach(ctx, u, js, r.rebuilt)
+		if err != nil {
+			return err
+		}
+		var still []*difference
+		for n, c := range open {
+			c.sharedAgain = append(c.sharedAgain, sa[n])
+			c.rebuiltAgain = append(c.rebuiltAgain, ra[n])
+			if c.disagree() {
+				still = append(still, c)
+			}
+		}
+		open = still
 	}
 	return nil
 }
@@ -2885,9 +2926,37 @@ func sameOutcome(a, b Mutant) bool {
 }
 
 // disagree reports whether the shared binary and a separate build give
-// different outcomes for one mutant that each of them repeats when run again.
-func disagree(shared, rebuilt, sharedAgain, rebuiltAgain Mutant) bool {
-	return sameOutcome(shared, sharedAgain) && sameOutcome(rebuilt, rebuiltAgain) && !sameOutcome(shared, rebuilt)
+// different outcomes for one mutant that each of them repeats in every run
+// again.
+func disagree(shared, rebuilt Mutant, sharedAgain, rebuiltAgain []Mutant) bool {
+	if sameOutcome(shared, rebuilt) {
+		return false
+	}
+	for _, m := range sharedAgain {
+		if !sameOutcome(shared, m) {
+			return false
+		}
+	}
+	for _, m := range rebuiltAgain {
+		if !sameOutcome(rebuilt, m) {
+			return false
+		}
+	}
+	return true
+}
+
+// verifyRuns is how many times each side of a verified mutant whose
+// outcomes differ runs again at most; runs stop at the first that does not
+// repeat its side's outcome.
+const verifyRuns = 4
+
+// runStatuses joins the statuses of runs with commas.
+func runStatuses(runs []Mutant) string {
+	names := make([]string, len(runs))
+	for i, m := range runs {
+		names[i] = string(m.Status)
+	}
+	return strings.Join(names, ", ")
 }
 
 func detected(m Mutant) bool {
