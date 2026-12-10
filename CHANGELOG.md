@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- When no mutant finishes for a minute, a note names what the run still has going, by package and with how long each has gone: a build, the tests of a mutant or without one, moving the Go files mutants wrote, or a wait for a worker. A CI job stopped for its time otherwise ends without saying where gomagi was.
+
 - A `LIVED` line names the tests that ran the mutant and let it live, the first three and how many more, such as `LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)`: a stronger assertion in one of them kills it. The JSON report lists them all in `coveredBy`, the field of the Stryker schema, for every mutant that ran. They come from the coverage gomagi already gathers, so the run takes no longer.
 
 ### Fixed

@@ -119,6 +119,14 @@ func (s *sequence) call(index int, f func(Observer)) {
 	s.queued[index] = append(s.queued[index], f)
 }
 
+// direct makes the observer call f now, whatever package is next: a note
+// about the whole run must not wait for a package that does not end.
+func (s *sequence) direct(f func(Observer)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f(s.obs)
+}
+
 // finish marks the package at index finished and passes on the calls of the
 // packages after it that may now go through.
 func (s *sequence) finish(index int) {
