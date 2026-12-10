@@ -424,7 +424,25 @@ func TestExcludeMutatorsRejectsAnUnknownKind(t *testing.T) {
 	t.Parallel()
 	_, err := parseRun([]string{"--exclude-mutators", "invert-bitwise,statement-removal"})
 	want := "--exclude-mutators has an unknown kind statement-removal; the kinds are arithmetic-base, conditionals-boundary, conditionals-negation, " +
-		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments" + seeHelp
+		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments, remove-calls, zero-returns" + seeHelp
+	if err == nil || err.Error() != want {
+		t.Errorf("parseRun error = %v, want %q", err, want)
+	}
+}
+
+// TestIncludeMutatorsTakesOnlyTheOptionalKinds: the kinds every run makes
+// need no flag, so --include-mutators names only the others.
+func TestIncludeMutatorsTakesOnlyTheOptionalKinds(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--include-mutators", "zero-returns", "--include-mutators", "remove-calls"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []mutant.Kind{mutant.ZeroReturns, mutant.RemoveCalls}; !slices.Equal(f.optional, want) {
+		t.Errorf("optional = %v, want %v", f.optional, want)
+	}
+	_, err = parseRun([]string{"--include-mutators", "invert-bitwise"})
+	want := "--include-mutators has an unknown kind invert-bitwise; the kinds are remove-calls, zero-returns" + seeHelp
 	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}

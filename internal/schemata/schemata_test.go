@@ -12,8 +12,9 @@ import (
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
-// rewrite type-checks src as package p, finds its sites and rewrites it.
-func rewrite(t *testing.T, src string) string {
+// rewrite type-checks src as package p, finds its sites, with the optional
+// kinds asked for, and rewrites it.
+func rewrite(t *testing.T, src string, optional ...mutant.Kind) string {
 	t.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
@@ -26,7 +27,7 @@ func rewrite(t *testing.T, src string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, optional...)
 	out := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)
 	return string(out["/p/p.go"])
 }
@@ -489,5 +490,125 @@ func TestServeMainRewritesOnlyATestMainThatRunsM(t *testing.T) {
 				t.Errorf("ServeMain = %v:\n%s\nwant %q", ok, got, c.want)
 			}
 		})
+	}
+}
+
+func TestRewriteStatementSites(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "a removed call goes in a block that runs unless its mutant is active",
+			src:  "package p\n\nfunc f(g func(int), x int) {\n\tg(x)\n}\n",
+			want: "package p\n\nfunc f(g func(int), x int) {\n\tif !_gomagiOn(1) { g(x) }\n}\n",
+		},
+		{
+			name: "an operator inside a removed call keeps its own switch",
+			src:  "package p\n\nfunc f(g func(int), x int) {\n\tg(x +\n\t\t1)\n}\n",
+			want: "package p\n\nfunc f(g func(int), x int) {\n\tif !_gomagiOn(1) { g(_gomagiAdd(2, x ,\n\t\t1)) }\n}\n",
+		},
+		{
+			name: "a return of zero values goes before the return",
+			src:  "package p\n\nfunc f(x int) (int, error) {\n\treturn x, nil\n}\n",
+			want: "package p\n\nfunc f(x int) (int, error) {\n\tif _gomagiOn(1) { return *new(int), *new(error) }; return x, nil\n}\n",
+		},
+		{
+			name: "a labeled return keeps its label on the statement that now comes first",
+			src:  "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\tif _gomagiOn(1) { return *new(int) }; return x\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := rewrite(t, c.src, mutant.Optional...)
+			if got != c.want {
+				t.Errorf("Rewrite:\n got %q\nwant %q", got, c.want)
+			}
+			if err := checkWithRuntime(t, got); err != nil {
+				t.Errorf("rewritten source does not type-check: %v\n%s", err, got)
+			}
+		})
+	}
+}
+
+// TestRewriteStatementSitesCompile rewrites, with every optional kind and
+// in the switched copy of each function, calls and returns in the places
+// a statement can stand: a block, a case of a switch and of a select, after
+// a label, in a function literal, with a type parameter and with named
+// results.
+func TestRewriteStatementSitesCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import (
+	"errors"
+	"fmt"
+)
+
+type pt struct{ x, y int }
+
+func f(ch chan int, n int, xs []int) (pt, error) {
+	fmt.Println(n)
+	for i := range xs {
+		switch {
+		case xs[i] > n:
+			fmt.Println(i)
+			return pt{x: i}, nil
+		}
+	}
+	select {
+	case v := <-ch:
+		fmt.Println(v)
+	default:
+	}
+	g := func() (int, bool) {
+		return n, true
+	}
+	if v, ok := g(); ok {
+		return pt{y: v}, nil
+	}
+	return pt{}, errors.New("none")
+}
+
+func h[T any](xs []T) (first T, ok bool) {
+	for _, x := range xs {
+		first, ok = x, true
+		return
+	}
+	return
+}
+`
+	sources := map[string][]byte{"/p/p.go": []byte(src)}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("p", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Optional...)
+	kinds := map[mutant.Kind]int{}
+	for _, s := range sites {
+		for _, m := range s.Mutants {
+			kinds[m.Kind]++
+		}
+	}
+	// The call in the init of the if has no block to go in.
+	if kinds[mutant.RemoveCalls] != 3 || kinds[mutant.ZeroReturns] != 6 {
+		t.Errorf("mutants by kind: %v, want 3 REMOVE_CALLS and 6 ZERO_RETURNS", kinds)
+	}
+	got := string(Rewrite(sources, sites)["/p/p.go"])
+	if err := checkWithRuntime(t, got); err != nil {
+		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
+	}
+	if !strings.Contains(got, "//line /p/p.go") {
+		t.Errorf("the functions were not copied:\n%s", got)
 	}
 }

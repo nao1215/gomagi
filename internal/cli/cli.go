@@ -72,6 +72,8 @@ tests whose coverage reaches it.
                             the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
   --exclude-mutators LIST   leave out the kinds of mutant LIST names, comma separated, each as the
                             report names it in lower case with dashes, such as invert-bitwise; may repeat
+  --include-mutators LIST   also make the kinds of mutant LIST names that runs leave out unless asked:
+                            remove-calls, zero-returns; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
@@ -129,6 +131,7 @@ type runFlags struct {
 	cacheMutants bool
 	exclude      []*regexp.Regexp
 	mutators     []mutant.Kind
+	optional     []mutant.Kind
 	patterns     []string
 }
 
@@ -173,12 +176,21 @@ func parseRun(args []string) (*runFlags, error) {
 		return nil
 	})
 	fs.Func("exclude-mutators", "", func(list string) error {
-		kinds, err := kindsNamed(list)
+		kinds, err := kindsNamed("--exclude-mutators", list, kindNames(mutant.Kinds))
 		if err != nil {
 			invalid = err
 			return err
 		}
 		f.mutators = append(f.mutators, kinds...)
+		return nil
+	})
+	fs.Func("include-mutators", "", func(list string) error {
+		kinds, err := kindsNamed("--include-mutators", list, mutant.Optional)
+		if err != nil {
+			invalid = err
+			return err
+		}
+		f.optional = append(f.optional, kinds...)
 		return nil
 	})
 	if err := singleDash(fs, args); err != nil {
@@ -384,7 +396,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), Observer: observer,
 		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, WholeSuite: f.wholeSuite, Matrix: f.matrix,
-		Disable: f.mutators,
+		Disable: f.mutators, Enable: f.optional,
 	}
 	if f.diff != "" {
 		changed, err := diff.Since(ctx, dir, f.diff)
@@ -426,25 +438,36 @@ func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool
 	}
 }
 
-// kindName is the name --exclude-mutators takes for kind: the kind in lower case with
-// dashes, such as invert-bitwise for INVERT_BITWISE.
+// kindName is the name --exclude-mutators and --include-mutators take for
+// kind: the kind in lower case with dashes, such as invert-bitwise for
+// INVERT_BITWISE.
 func kindName(kind mutant.Kind) string {
 	return strings.ReplaceAll(strings.ToLower(string(kind)), "_", "-")
 }
 
-// kindsNamed returns the kinds a comma-separated list of --exclude-mutators names.
-func kindsNamed(list string) ([]mutant.Kind, error) {
+// kindNames returns the kind of each entry of kinds.
+func kindNames(kinds []mutant.KindChange) []mutant.Kind {
+	out := make([]mutant.Kind, len(kinds))
+	for i, k := range kinds {
+		out[i] = k.Kind
+	}
+	return out
+}
+
+// kindsNamed returns the kinds that list, the comma-separated value of
+// flag, names, each one of allowed.
+func kindsNamed(flag, list string, allowed []mutant.Kind) ([]mutant.Kind, error) {
 	byName := map[string]mutant.Kind{}
-	names := make([]string, 0, len(mutant.Kinds))
-	for _, k := range mutant.Kinds {
-		byName[kindName(k.Kind)] = k.Kind
-		names = append(names, kindName(k.Kind))
+	names := make([]string, 0, len(allowed))
+	for _, k := range allowed {
+		byName[kindName(k)] = k
+		names = append(names, kindName(k))
 	}
 	var kinds []mutant.Kind
 	for name := range strings.SplitSeq(list, ",") {
 		kind, ok := byName[strings.TrimSpace(name)]
 		if !ok {
-			return nil, usageError("--exclude-mutators has an unknown kind " + name + "; the kinds are " + strings.Join(names, ", ") + seeHelp)
+			return nil, usageError(flag + " has an unknown kind " + name + "; the kinds are " + strings.Join(names, ", ") + seeHelp)
 		}
 		kinds = append(kinds, kind)
 	}

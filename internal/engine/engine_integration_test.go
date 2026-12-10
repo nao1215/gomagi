@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/nao1215/gomagi/internal/mutant"
 )
 
 // Changing how gomagi runs, such as its number of workers, must not change
@@ -304,5 +306,29 @@ func TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing(t *testing.T) {
 	note := "1 survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them"
 	if !slices.Contains(progress.lines, note) {
 		t.Errorf("the progress lacks %q:\n%s", note, strings.Join(progress.lines, "\n"))
+	}
+}
+
+// TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo: a removed call and a
+// return of zero values run in the shared binary, and every one of them
+// gives the outcome of a build of its own.
+func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "statements", Options{Verify: 100, Enable: mutant.Optional})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Status{
+		"15:2 REMOVE_CALLS removed":       Killed,
+		"16:2 REMOVE_CALLS removed":       Lived,
+		"21:32 INCREMENT_DECREMENT --":    Lived,
+		"26:8 CONDITIONALS_NEGATION !=":   Killed,
+		"27:4 ZERO_RETURNS return 0, nil": Killed,
+		"30:2 ZERO_RETURNS return 0, nil": Killed,
+		"30:9 INVERT_NEGATIVES +":         Lived,
+		"39:2 ZERO_RETURNS return nil":    Lived,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

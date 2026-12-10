@@ -198,6 +198,38 @@ scenarios:
           stdout:
             contains: "Killed: 1, Lived: 1, Not covered: 2"
 
+  - name: --include-mutators adds removed calls and zero returns
+    steps:
+      - fixture: {path: statements/go.mod, from: ../../testdata/statements/go.mod}
+      - fixture: {path: statements/box.go, from: ../../testdata/statements/box.go}
+      - fixture: {path: statements/box_test.go, from: ../../testdata/statements/box_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --include-mutators remove-calls,zero-returns .
+          cwd: statements
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "LIVED REMOVE_CALLS box.go:16:2 b.count() -> removed (covered by TestBox)"
+              - "LIVED ZERO_RETURNS box.go:39:2 return out -> return nil (covered by TestMap)"
+              - "Killed: 4, Lived: 4, Not covered: 0"
+
+  - name: without --include-mutators no call is removed and no return changed
+    steps:
+      - fixture: {path: statements/go.mod, from: ../../testdata/statements/go.mod}
+      - fixture: {path: statements/box.go, from: ../../testdata/statements/box.go}
+      - fixture: {path: statements/box_test.go, from: ../../testdata/statements/box_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: statements
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 2, Not covered: 0"
+            not_contains: [REMOVE_CALLS, ZERO_RETURNS]
+
   - name: in GitHub Actions each lived mutant is a warning on its line
     steps:
       - fixture: {path: repo/calc/go.mod, from: ../../testdata/calc/go.mod}

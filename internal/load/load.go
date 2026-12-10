@@ -45,6 +45,8 @@ type Filter struct {
 	// Kinds keeps the mutants of the kinds it accepts; a site left with no
 	// mutant goes.
 	Kinds func(mutant.Kind) bool
+	// Optional names the mutant.Optional kinds to make; the others are not.
+	Optional []mutant.Kind
 }
 
 // Packages loads the packages that patterns name, resolved from dir, with
@@ -111,7 +113,7 @@ func convert(p *packages.Package, keep Filter) (Package, error) {
 	}
 	// Before the viability checks, which type-check the package once per
 	// mutant they look at.
-	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types))
+	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, keep.Optional...))
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,

@@ -107,6 +107,9 @@ type Options struct {
 	Include func(file string, line int) bool
 	// Disable lists the kinds of mutant to leave out.
 	Disable []mutant.Kind
+	// Enable lists the kinds of mutant.Optional to make; the others of
+	// them are left out.
+	Enable []mutant.Kind
 	// Observer receives the progress; nil discards it.
 	Observer Observer
 	// SkipSuite reports a mutant that the covering tests let live as lived
@@ -246,6 +249,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if len(o.Disable) > 0 {
 		keep.Kinds = func(k mutant.Kind) bool { return !slices.Contains(o.Disable, k) }
 	}
+	keep.Optional = o.Enable
 	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
 	if err != nil {
 		return nil, err
@@ -3357,9 +3361,10 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 }
 
 func newResult(site *mutant.Site, m mutant.Mutant, status Status) Mutant {
+	from, to := site.Change(m)
 	return Mutant{
 		ID: m.ID, Kind: m.Kind, File: site.File, Line: site.Line, Column: site.Column,
-		From: m.From.String(), To: m.To.String(), Status: status, Rebuilt: site.Fallback,
+		From: from, To: to, Status: status, Rebuilt: site.Fallback,
 	}
 }
 
