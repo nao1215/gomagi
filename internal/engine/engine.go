@@ -263,7 +263,10 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	for i := range pkgs {
 		sites[i] = r.shard(pkgs[i].Sites)
 	}
+	stop := make(chan struct{})
+	go r.stall.watch(stop, stallAfter/6, func(line string) { r.seq.direct(func(o Observer) { o.Note(line) }) })
 	done, errs, finished := r.all(ctx, pkgs, sites)
+	close(stop)
 	results, failures := collect(ctx, pkgs, done, errs, finished)
 	if ctx.Err() != nil {
 		return results, ctx.Err()
@@ -386,6 +389,8 @@ type runner struct {
 	// unchanged counts the survivors whose whole-suite run was left out
 	// because the recorder saw their operators never give another value.
 	unchanged atomic.Int64
+	// stall names what is running when no mutant finishes for a while.
+	stall *stall
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -394,7 +399,7 @@ func newRunner(o Options, tmp string, packages int) *runner {
 	if o.Observer == nil {
 		o.Observer = discard{}
 	}
-	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir), pauses: environmentPauses, slowedByLoad: slowedByLoad}
+	return &runner{opts: o, tmp: tmp, pool: newPool(max(o.Workers, 1)), seq: newSequence(o.Observer, packages), moveDir: moveDir(o.MoveDir), pauses: environmentPauses, slowedByLoad: slowedByLoad, stall: newStall(time.Now())}
 }
 
 // moveDir returns dir, or when it is empty a directory for this run in the
@@ -424,6 +429,7 @@ func (r *runner) started(u *unit, st Start) {
 
 // finished sends a mutant that ran to the observer.
 func (r *runner) finished(u *unit, m Mutant) {
+	r.stall.finished(time.Now())
 	r.seq.call(u.rank, func(o Observer) { o.Finished(u.pkg.ImportPath, m) })
 }
 
@@ -457,6 +463,8 @@ type unit struct {
 	// order the packages start; a lower rank gets the next free worker.
 	index, rank int
 	pool        *pool
+	// stall is the runner's, to name what u runs when nothing finishes.
+	stall *stall
 	// builds and starts count the test binaries compiled and the test
 	// processes started for the package: the work of a run, which unlike
 	// its time does not depend on the machine.
@@ -587,7 +595,7 @@ type unit struct {
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, index, rank int) (Package, error) {
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
-	u := &unit{index: index, rank: rank, pool: r.pool, pkg: p, sites: sites, lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
+	u := &unit{index: index, rank: rank, pool: r.pool, stall: r.stall, pkg: p, sites: sites, lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
 	if mutant.Count(u.sites) == 0 {
 		r.started(u, Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
@@ -2939,11 +2947,34 @@ func (u *unit) execute(ctx context.Context, run gotool.Run, parts, mutant int) (
 	if parts <= 0 {
 		parts = share
 	}
-	if err := u.pool.acquire(ctx, u.rank, parts); err != nil {
+	if err := u.acquire(ctx, parts); err != nil {
 		return gotool.Result{}, err
 	}
 	defer u.pool.release(parts)
+	what := "tests without a mutant"
+	if mutant != 0 {
+		what = "tests of mutant " + strconv.Itoa(mutant)
+	}
+	defer u.track(what)()
 	return u.launch(ctx, run, mutant)
+}
+
+// acquire takes parts of the pool for u, noting the wait for the stall
+// note.
+func (u *unit) acquire(ctx context.Context, parts int) error {
+	defer u.track("waiting for a worker")()
+	return u.pool.acquire(ctx, u.rank, parts)
+}
+
+// track records that u started what, for the stall note, and returns the
+// function that records its end. A unit without a stall or a package, as
+// the tests build by hand, records nothing.
+func (u *unit) track(what string) func() {
+	if u.stall == nil || u.pkg == nil {
+		return func() {}
+	}
+	key := u.stall.begin(u.pkg.ImportPath, what, time.Now())
+	return func() { u.stall.end(key) }
 }
 
 // launch starts one test process of u, as execute does, once the caller
@@ -3006,16 +3037,20 @@ func stopped(res gotool.Result) bool {
 // build compiles one test binary of u and counts it. Once mutants run, it
 // first moves the Go files they wrote into the package directory.
 func (u *unit) build(ctx context.Context, o gotool.BuildOptions) error {
-	if err := u.pool.acquire(ctx, u.rank, share); err != nil {
+	if err := u.acquire(ctx, share); err != nil {
 		return err
 	}
 	defer u.pool.release(share)
 	u.builds.Add(1)
 	if u.guard != nil {
-		if err := u.guard.evict(); err != nil {
+		moved := u.track("moving the Go files mutants wrote")
+		err := u.guard.evict()
+		moved()
+		if err != nil {
 			return err
 		}
 	}
+	defer u.track("build")()
 	return gotool.BuildTest(ctx, o)
 }
 
