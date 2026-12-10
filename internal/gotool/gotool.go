@@ -66,8 +66,8 @@ type BuildOptions struct {
 	Tags string
 	// Cover instruments the package so a run can write a coverage profile.
 	Cover bool
-	// CoverPkg, with Cover, instruments this package in place of the one
-	// whose tests are compiled.
+	// CoverPkg, with Cover, names the packages to instrument, separated by
+	// commas, in place of the one whose tests are compiled.
 	CoverPkg string
 }
 
