@@ -25,8 +25,8 @@ scenarios:
             # one test takes a large share of the time.
             contains:
               - |
-                LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
-                LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
+                LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
+                LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
               - |
                 Killed: 22, Lived: 2, Not covered: 2
                 Timed out: 1, Not viable: 0
@@ -575,7 +575,7 @@ scenarios:
           exit_code: 0
           stdout:
             contains:
-              - "LIVED ARITHMETIC_BASE dependent.go:15:33 / -> *\n"
+              - "LIVED ARITHMETIC_BASE dependent.go:15:33 / -> * (covered by TestPrepare)\n"
               - "Killed: 0, Lived: 1, Not covered: 0\n"
           stderr:
             contains: "TestAfterPrepare fails when run alone; it is used only in whole-suite runs"

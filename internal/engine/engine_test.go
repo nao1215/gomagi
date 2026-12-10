@@ -2551,6 +2551,35 @@ func TestJobsListsTheResultsTakenFromTheCache(t *testing.T) {
 	}
 }
 
+// TestNameCoveringTests: every mutant that ran names the tests whose
+// coverage reaches its line, sorted, whether it ran now or came from the
+// cache; a mutant that did not run names none.
+func TestNameCoveringTests(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		tests: []string{"TestB", "TestA", "TestC"},
+		sites: []mutant.Site{
+			{Mutants: []mutant.Mutant{{ID: 1}, {ID: 2}}},
+			{Mutants: []mutant.Mutant{{ID: 3}}},
+			{Mutants: []mutant.Mutant{{ID: 4}}},
+		},
+		covering: [][]int{{0, 1}, {}, {2}},
+	}
+	results := []Mutant{
+		{ID: 1, Status: Lived},
+		{ID: 2, Status: Killed},
+		{ID: 3, Status: NotCovered},
+		{ID: 4, Status: NotViable},
+	}
+	nameCoveringTests(u, results)
+	want := [][]string{{"TestA", "TestB"}, {"TestA", "TestB"}, nil, nil}
+	for k, m := range results {
+		if !slices.Equal(m.CoveredBy, want[k]) {
+			t.Errorf("mutant %d: CoveredBy %v, want %v", m.ID, m.CoveredBy, want[k])
+		}
+	}
+}
+
 // TestStartedOthers: the test process notes gomagi as its parent, and any
 // other parent is a process the tests started. A note that cannot be read
 // counts as one, which costs only whole-suite runs.

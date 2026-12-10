@@ -23,7 +23,11 @@
               "column": 8
             }
           },
-          "status": "Survived"
+          "status": "Survived",
+          "coveredBy": [
+            "TestClamp",
+            "TestMean"
+          ]
         },
         {
           "id": "2",
@@ -41,6 +45,9 @@
           },
           "status": "Killed",
           "killedBy": [
+            "TestClamp"
+          ],
+          "coveredBy": [
             "TestClamp"
           ]
         },
