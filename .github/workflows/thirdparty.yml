@@ -94,4 +94,4 @@ jobs:
             bin="$PWD/gomagi"
           fi
           go build -trimpath -o "$bin" ./cmd/gomagi
-          GOCACHE="$(go env GOCACHE)" GOMAGI="$bin" atago run --ci --filter "$MODULE (" e2e/thirdparty
+          GOCACHE="$(go env GOCACHE)" GOMAGI="$bin" env -u GITHUB_ACTIONS atago run --ci --filter "$MODULE (" e2e/thirdparty

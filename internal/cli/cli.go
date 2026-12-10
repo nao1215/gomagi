@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -450,13 +451,22 @@ func kindsNamed(list string) ([]mutant.Kind, error) {
 	return kinds, nil
 }
 
-// report writes the summary to stdout and, with --output, the JSON report.
+// report writes the summary to stdout, in GitHub Actions a warning on the
+// line of each lived mutant, and with --output the JSON report.
 func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, elapsed time.Duration) error {
 	if err := report.Text(stdout, dir, pkgs, elapsed, colored(stdout)); err != nil {
 		return err
 	}
 	if f.matrix {
 		if err := report.Matrix(stdout, pkgs); err != nil {
+			return err
+		}
+	}
+	// GitHub Actions sets GITHUB_ACTIONS and GITHUB_WORKSPACE in every step,
+	// so a workflow that runs gomagi gets the warnings without asking.
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		workspace := cmp.Or(os.Getenv("GITHUB_WORKSPACE"), dir)
+		if err := report.Annotations(stdout, workspace, pkgs); err != nil {
 			return err
 		}
 	}

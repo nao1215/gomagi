@@ -116,6 +116,37 @@ func coveredBy(tests []string) string {
 	return fmt.Sprintf(" (covered by %s and %d more)", strings.Join(tests[:shown], ", "), len(tests)-shown)
 }
 
+// Annotations writes a GitHub Actions warning command for each lived
+// mutant, on its line, with its path relative to workspace, the root of the
+// repository the workflow checked out, so the warning shows on that line of
+// a pull request. GitHub shows only the first ten warnings of a step.
+func Annotations(w io.Writer, workspace string, pkgs []engine.Package) error {
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			if m.Status != engine.Lived {
+				continue
+			}
+			file := commandProperty(rel(workspace, m.File))
+			title := commandProperty("LIVED " + string(m.Kind))
+			text := commandData(m.From + " -> " + m.To + " survived the tests" + coveredBy(m.CoveredBy))
+			if _, err := fmt.Fprintf(w, "::warning file=%s,line=%d,col=%d,title=%s::%s\n", file, m.Line, m.Column, title, text); err != nil {
+				return fmt.Errorf("write annotations: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// commandData escapes the message of a workflow command.
+func commandData(s string) string {
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(s)
+}
+
+// commandProperty escapes a property value of a workflow command.
+func commandProperty(s string) string {
+	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C").Replace(s)
+}
+
 // lines writes a line for each lived mutant and then one for each hint.
 func lines(w io.Writer, root string, pkgs []engine.Package, paint func(code, text string) string) error {
 	for _, p := range pkgs {

@@ -513,3 +513,26 @@ func TestHintsResolveTheFirstMutantAndIgnoreMissingOnes(t *testing.T) {
 		t.Errorf("hints=%+v", got)
 	}
 }
+
+// TestAnnotations: each lived mutant becomes a GitHub Actions warning on
+// its line, with the path from the workspace root, so it lands on the line
+// of the pull request even when gomagi ran in a subdirectory. Characters
+// the workflow command syntax reserves are escaped.
+func TestAnnotations(t *testing.T) {
+	t.Parallel()
+	workspace := filepath.FromSlash("/ws")
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{Kind: mutant.ArithmeticBase, File: filepath.Join(workspace, "sub", "a.go"), Line: 1, Column: 2, From: "+", To: "-", Status: engine.Killed},
+		{Kind: mutant.ConditionalsBoundary, File: filepath.Join(workspace, "sub", "a.go"), Line: 4, Column: 5, From: "<", To: "<=", Status: engine.Lived, CoveredBy: []string{"TestA"}},
+		{Kind: mutant.ArithmeticBase, File: filepath.Join(workspace, "sub", "100%,b:c.go"), Line: 7, Column: 1, From: "%", To: "*", Status: engine.Lived},
+	}}}
+	var b bytes.Buffer
+	if err := Annotations(&b, workspace, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	want := "::warning file=sub/a.go,line=4,col=5,title=LIVED CONDITIONALS_BOUNDARY::< -> <= survived the tests (covered by TestA)\n" +
+		"::warning file=sub/100%25%2Cb%3Ac.go,line=7,col=1,title=LIVED ARITHMETIC_BASE::%25 -> * survived the tests\n"
+	if b.String() != want {
+		t.Errorf("Annotations:\n%s\nwant:\n%s", b.String(), want)
+	}
+}

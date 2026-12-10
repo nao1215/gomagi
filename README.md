@@ -83,7 +83,7 @@ A dot is a mutant a test killed, `L` one that lived and `T` one that ran past it
 - run: gomagi run --diff "origin/${{ github.base_ref }}" --min-score 80 ./...
 ```
 
-`--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
+Each lived mutant then shows as a warning on its line of the pull request. `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
 
 ## How it works and how it is tested
 

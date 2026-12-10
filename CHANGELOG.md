@@ -4,17 +4,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-### Fixed
-
-- `--verify` failed a run when a test fed random input made the shared binary and a separate build disagree by chance: a difference counted once each side repeated its outcome in one more run. tidwall/gjson's TestRandomData, which reads crypto/rand, killed a mutant in two separate builds and in neither of two shared runs. Each side now runs up to four more times, stopping at the first run that does not repeat its outcome, and the difference counts only when every run repeats it; a wrong rewriting differs every time. Only mutants whose outcomes differ run again.
-
 ### Added
+
+- In GitHub Actions, each lived mutant is also written as a warning command on its line, with its path from the repository root, so a pull request shows it in the changed files: `::warning file=calc/calc.go,line=13,col=7,title=LIVED CONDITIONALS_BOUNDARY::< -> <= survived the tests (covered by TestClamp)`. gomagi reads `GITHUB_ACTIONS` and `GITHUB_WORKSPACE`, which every step has; no flag is needed. GitHub shows the first ten warnings of a step.
 
 - When no mutant finishes for a minute, a note names what the run still has going, by package and with how long each has gone: a build, the tests of a mutant or without one, moving the Go files mutants wrote, or a wait for a worker. A CI job stopped for its time otherwise ends without saying where gomagi was.
 
 - A `LIVED` line names the tests that ran the mutant and let it live, the first three and how many more, such as `LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)`: a stronger assertion in one of them kills it. The JSON report lists them all in `coveredBy`, the field of the Stryker schema, for every mutant that ran. They come from the coverage gomagi already gathers, so the run takes no longer.
 
 ### Fixed
+
+- `--verify` failed a run when a test fed random input made the shared binary and a separate build disagree by chance: a difference counted once each side repeated its outcome in one more run. tidwall/gjson's TestRandomData, which reads crypto/rand, killed a mutant in two separate builds and in neither of two shared runs. Each side now runs up to four more times, stopping at the first run that does not repeat its outcome, and the difference counts only when every run repeats it; a wrong rewriting differs every time. Only mutants whose outcomes differ run again.
 
 - `--diff` left out files git does not track yet, so a pull request's new file was not mutated when the run came before `git add`, as it does in a working tree or in CI steps that generate code. A file that is neither tracked nor ignored now counts as changed in every line.
 
