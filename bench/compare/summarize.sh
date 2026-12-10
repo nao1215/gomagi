@@ -60,8 +60,9 @@ label() {
 	case "$1" in
 	gomagi) echo "gomagi $gomagi_version" ;;
 	gomagi-covering-only) echo "gomagi $gomagi_version \`--covering-only\`" ;;
-	gremlins) echo "gremlins 0.7.0" ;;
-	gremlins-timeout-10) echo "gremlins 0.7.0 with --timeout-coefficient 10" ;;
+	gremlins) echo "gremlins 0.8.0" ;;
+	gremlins-timeout-10) echo "gremlins 0.8.0 with --timeout-coefficient 10" ;;
+	gremlins-test-selection) echo "gremlins 0.8.0 with --test-selection" ;;
 	mutesting-v2) echo "go-mutesting 2.10.46" ;;
 	mutesting-v2-per-test) echo "go-mutesting 2.10.46 with --per-test" ;;
 	mutesting-v2-timeout-10) echo "go-mutesting 2.10.46 with --timeout-coefficient 10" ;;
@@ -108,7 +109,7 @@ for target in $targets; do
 	echo
 	echo "| Tool | Wall time | Mutants | Per mutant | Killed | Lived | Timed out | Not covered | Score | Left running |"
 	echo "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"
-	for tool in gomagi gomagi-covering-only gremlins gremlins-timeout-10 mutesting-v2 mutesting-v2-timeout-10 mutesting-v2-per-test; do
+	for tool in gomagi gomagi-covering-only gremlins gremlins-timeout-10 gremlins-test-selection mutesting-v2 mutesting-v2-timeout-10 mutesting-v2-per-test; do
 		dir="$runs/$target-$tool"
 		[ -f "$dir/time.txt" ] || continue
 		case "$tool" in

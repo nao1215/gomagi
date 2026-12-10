@@ -26,7 +26,7 @@ mkdir -p "$work/tools" "$work/src" "$work/runs"
 
 # Tools at fixed versions. go-mutesting is the jonbaldie fork, which
 # continues avito-tech/go-mutesting.
-GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0
+GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.8.0
 GOBIN="$work/tools/mutesting-v2" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.46
 (cd "$root" && go build -ldflags "-X github.com/nao1215/gomagi/internal/cli.Version=${GOMAGI_VERSION:-$(git describe --tags --always)}" -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
@@ -109,6 +109,10 @@ for t in "${targets[@]}"; do
 	# times out most mutants of a package with fast tests; ten is the factor
 	# gomagi uses.
 	run "$name" gremlins-timeout-10 "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --timeout-coefficient 10 --output "$work/runs/$name-gremlins-timeout-10.json" .
+	# --test-selection runs only the tests that execute the mutated line, as
+	# gomagi does; --map-workers builds that map with as many processes as
+	# the run has workers.
+	run "$name" gremlins-test-selection "$dir" "$env" "$work/tools/gremlins/gremlins" unleash --workers "$workers" "${gremlins_all[@]}" --test-selection --map-workers "$workers" --output "$work/runs/$name-gremlins-test-selection.json" .
 	# go-mutesting takes the module's packages one by one: given ./..., it
 	# refuses a repository that holds other modules, as uber-go/zap does.
 	mapfile -t packages < <(cd "$dir" && env "${envs[@]}" go list -f '{{.Dir}}' "$pattern" | while read -r d; do r=$(realpath --relative-to=. "$d"); [ "$r" = . ] && echo . || echo "./$r"; done)
