@@ -222,3 +222,28 @@ func TestParseSkipsWhatIsNoBlockOfThePackage(t *testing.T) {
 		})
 	}
 }
+
+func TestParseEachSplitsThePackages(t *testing.T) {
+	t.Parallel()
+	calc, sub := filepath.FromSlash("/src/calc"), filepath.FromSlash("/src/calc/sub")
+	got, err := ParseEach([]byte(profile), map[string]string{
+		"example.com/calc":     calc,
+		"example.com/calc/sub": sub,
+		"example.com/none":     filepath.FromSlash("/src/none"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := got["example.com/calc"].Runs(filepath.Join(calc, "calc.go"), Pos{Line: 21, Column: 1}, Pos{}); n != 7 {
+		t.Errorf("calc.go:21 ran %d times, want 7", n)
+	}
+	if n := got["example.com/calc/sub"].Runs(filepath.Join(sub, "other.go"), Pos{Line: 5, Column: 1}, Pos{}); n != 1 {
+		t.Errorf("sub/other.go:5 ran %d times, want 1", n)
+	}
+	if e, ok := got["example.com/none"]; !ok || len(e) != 0 {
+		t.Errorf("a package without blocks = %v, %v; want an empty Executed", e, ok)
+	}
+	if _, ok := got["example.com/other"]; ok {
+		t.Error("ParseEach returned a package it was not asked for")
+	}
+}

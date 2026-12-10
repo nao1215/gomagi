@@ -104,7 +104,19 @@ func (e Executed) Ran(file string, fn func(start, end Pos)) {
 // Parse reads a profile written by -test.coverprofile. Only blocks of the
 // package importPath, whose files live in dir, are kept.
 func Parse(profile []byte, importPath, dir string) (Executed, error) {
-	executed := Executed{}
+	each, err := ParseEach(profile, map[string]string{importPath: dir})
+	return each[importPath], err
+}
+
+// ParseEach reads a profile written by -test.coverprofile once for several
+// packages: dirs maps the import path of each to the directory of its
+// files. It returns what ran of each, by import path; a package with no
+// block in the profile maps to an empty Executed.
+func ParseEach(profile []byte, dirs map[string]string) (map[string]Executed, error) {
+	each := make(map[string]Executed, len(dirs))
+	for importPath := range dirs {
+		each[importPath] = Executed{}
+	}
 	sc := bufio.NewScanner(bytes.NewReader(profile))
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
@@ -117,8 +129,9 @@ func Parse(profile []byte, importPath, dir string) (Executed, error) {
 			return nil, fmt.Errorf("coverage profile: malformed line %q", text)
 		}
 		// A block of another package, or a name that is no Go file, such as
-		// "p/." from a damaged profile, is not one of the package's files.
-		if path.Dir(file) != importPath || !strings.HasSuffix(file, ".go") {
+		// "p/." from a damaged profile, is not one of the packages' files.
+		dir, ok := dirs[path.Dir(file)]
+		if !ok || !strings.HasSuffix(file, ".go") {
 			continue
 		}
 		b, count, err := parseBlock(block)
@@ -127,12 +140,13 @@ func Parse(profile []byte, importPath, dir string) (Executed, error) {
 		}
 		b.Count = count
 		abs := filepath.Join(dir, path.Base(file))
+		executed := each[path.Dir(file)]
 		executed[abs] = append(executed[abs], b)
 	}
 	if err := sc.Err(); err != nil {
 		return nil, fmt.Errorf("coverage profile: %w", err)
 	}
-	return executed, nil
+	return each, nil
 }
 
 // parseBlock reads "startLine.startCol,endLine.endCol statements count".

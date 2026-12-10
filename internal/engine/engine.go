@@ -250,6 +250,10 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 		keep.Kinds = func(k mutant.Kind) bool { return !slices.Contains(o.Disable, k) }
 	}
 	keep.Optional = o.Enable
+	// go list answers while the packages load; a run that ends first stops it.
+	listing, stopListing := context.WithCancel(ctx)
+	defer stopListing()
+	testers := listTesters(listing, o)
 	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
 	if err != nil {
 		return nil, err
@@ -261,6 +265,13 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
 	r := newRunner(o, tmp, len(pkgs))
+	r.testers = testers
+	r.byPath = map[string]*load.Package{}
+	for i := range pkgs {
+		if mutant.Count(pkgs[i].Sites) > 0 {
+			r.byPath[pkgs[i].ImportPath] = &pkgs[i]
+		}
+	}
 	if o.CacheDir != "" {
 		if r.self, err = selfHash(); err != nil {
 			return nil, fmt.Errorf("identify gomagi for its cache: %w", err)
@@ -277,7 +288,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	close(stop)
 	results, failures := collect(ctx, pkgs, done, errs, finished)
 	if ctx.Err() == nil {
-		r.elsewhere(ctx, pkgs, results)
+		r.elsewhere(ctx, results)
 	}
 	if ctx.Err() != nil {
 		return results, ctx.Err()
@@ -407,6 +418,14 @@ type runner struct {
 	unchanged atomic.Int64
 	// stall names what is running when no mutant finishes for a while.
 	stall *stall
+	// testers is go list's answer on the test binaries of the patterns.
+	testers *testerList
+	// byPath finds a package with mutants by its import path.
+	byPath map[string]*load.Package
+	// reach holds, by the import path of a package with tests, what its
+	// tests reached of the other packages they link, under reachMu.
+	reachMu sync.Mutex
+	reach   map[string]*testerReach
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -487,7 +506,10 @@ type unit struct {
 	builds, starts atomic.Int64
 	pkg            *load.Package
 	sites          []mutant.Site
-	lines          map[string][]int
+	// linked names the other packages with mutants that the tests link,
+	// which the coverage build instruments too.
+	linked []string
+	lines  map[string][]int
 	// original maps each rewritten copy back to the source path it replaces,
 	// because the compiler names the copy in its errors.
 	original map[string]string
@@ -726,6 +748,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 		return res, err
 	}
 	res.Coverage = time.Since(start)
+	r.finishReach(u)
 	r.decideSuite(u)
 	if err := r.decideServe(ctx, u); err != nil {
 		return res, err
@@ -744,11 +767,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	})
 
 	start = time.Now()
-	backup := filepath.Join(u.work, "backup")
-	if err := os.MkdirAll(backup, 0o750); err != nil {
-		return res, fmt.Errorf("create backup directory: %w", err)
-	}
-	g, err := snapshot(p.Dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(p.ImportPath)))
+	g, err := r.guardDir(u.work, p.Dir, p.ImportPath)
 	if err != nil {
 		return res, err
 	}
@@ -761,6 +780,17 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	undone, undoErr := g.undo()
 	r.reportUndone(u, undone)
 	return res, errors.Join(err, undoErr)
+}
+
+// guardDir records the files of dir, the directory of the package
+// importPath, with their backups under work, so what test runs write there
+// can be undone.
+func (r *runner) guardDir(work, dir, importPath string) (*guard, error) {
+	backup := filepath.Join(work, "backup")
+	if err := os.MkdirAll(backup, 0o750); err != nil {
+		return nil, fmt.Errorf("create backup directory: %w", err)
+	}
+	return snapshot(dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(importPath)))
 }
 
 // reportUndone notes what the mutants of a package wrote into its directory
@@ -865,6 +895,11 @@ func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) 
 	o := gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: u.coverBin, Tags: r.opts.Tags, Cover: true}
 	done := make(chan error, 1)
 	go func() {
+		// The packages the tests link are instrumented too, so the same
+		// runs tell which of these tests reach the sites of each.
+		if u.linked = r.linkedTo(ctx, u.pkg); len(u.linked) > 0 {
+			o.CoverPkg = strings.Join(append([]string{u.pkg.ImportPath}, u.linked...), ",")
+		}
 		done <- u.build(ctx, o)
 	}()
 	return done, nil
@@ -1207,10 +1242,16 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		r.note(u, "%s: %s fails when run alone; it is used only in whole-suite runs", u.pkg.ImportPath, u.tests[i])
 		return false, nil
 	}
-	lines, err := readCoverage(ctx, u, profile, children)
+	b, err := readProfile(ctx, profile, children)
 	if err != nil {
 		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
 	}
+	each, err := coverage.ParseEach(b, r.coverDirs(u))
+	if err != nil {
+		return false, fmt.Errorf("read coverage of %s: %w", u.tests[i], err)
+	}
+	lines := each[u.pkg.ImportPath]
+	r.addReach(u, i, each)
 	if r.opts.CacheMutants {
 		digest := blockDigest(u, lines)
 		mu.Lock()
@@ -1222,11 +1263,21 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	}
 	// The sites are matched outside the lock: the tests measured at the
 	// same time only wait for the merge.
-	runs := make([]int64, len(u.sites))
-	loops := make([]int64, len(u.sites))
+	runs, loops := siteCounts(u.sites, lines)
+	mu.Lock()
+	defer mu.Unlock()
+	u.addRuns(i, runs, loops)
+	return clean, nil
+}
+
+// siteCounts returns how many times lines ran each of sites and the loops
+// of its function.
+func siteCounts(sites []mutant.Site, lines coverage.Executed) (runs, loops []int64) {
+	runs = make([]int64, len(sites))
+	loops = make([]int64, len(sites))
 	byFunc := map[[2]int]int64{}
-	for s := range u.sites {
-		site := &u.sites[s]
+	for s := range sites {
+		site := &sites[s]
 		runs[s] = siteRuns(lines, site)
 		if len(site.Loops) == 0 {
 			continue
@@ -1239,10 +1290,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		}
 		loops[s] = n
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	u.addRuns(i, runs, loops)
-	return clean, nil
+	return runs, loops
 }
 
 // addRuns adds test i, which ran each site runs[s] times alone, to the
@@ -1270,6 +1318,16 @@ func (u *unit) addRuns(i int, runs, loops []int64) {
 // readCoverage reads the profile a test process wrote together with what
 // the child processes it started wrote into children.
 func readCoverage(ctx context.Context, u *unit, profile, children string) (coverage.Executed, error) {
+	b, err := readProfile(ctx, profile, children)
+	if err != nil {
+		return nil, err
+	}
+	return coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
+}
+
+// readProfile returns the profile a test process wrote followed by what
+// the child processes it started wrote into children.
+func readProfile(ctx context.Context, profile, children string) ([]byte, error) {
 	b, err := os.ReadFile(profile) // #nosec G304 -- the profile path is inside gomagi's work directory.
 	if err != nil {
 		return nil, err
@@ -1286,7 +1344,7 @@ func readCoverage(ctx context.Context, u *unit, profile, children string) (cover
 		}
 		b = append(append(b, '\n'), more...)
 	}
-	return coverage.Parse(b, u.pkg.ImportPath, u.pkg.Dir)
+	return b, nil
 }
 
 // siteRuns returns how many times lines ran the site.
@@ -1336,12 +1394,19 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 		for s := range u.sites {
 			u.reach[s] = len(u.covering[s]) == 0
 		}
+		r.addSuiteReach(u, nil, false)
 		return nil
 	}
-	lines, err := readCoverage(ctx, u, profile, children)
+	b, err := readProfile(ctx, profile, children)
 	if err != nil {
 		return fmt.Errorf("read coverage of the whole suite: %w", err)
 	}
+	each, err := coverage.ParseEach(b, r.coverDirs(u))
+	if err != nil {
+		return fmt.Errorf("read coverage of the whole suite: %w", err)
+	}
+	lines := each[u.pkg.ImportPath]
+	r.addSuiteReach(u, each, true)
 	for s := range u.sites {
 		if len(u.covering[s]) > 0 {
 			continue

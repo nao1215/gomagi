@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,54 +25,283 @@ import (
 // tests of a package that imports it run its code too. Once every package
 // has run, the mutants its own tests let live or never reached run with the
 // tests of each other package the patterns name whose test binary links it,
-// and those tests may kill them.
+// and those tests may kill them. The coverage build of such a package
+// instruments the packages it links as well, so the runs that measure its
+// tests one by one also tell which of them reach each of those sites; a
+// survivor then runs only these tests, as a mutant does in its own package.
+
+// testerList is go list's answer on the test binaries of the patterns,
+// which arrives while the packages load.
+type testerList struct {
+	done    chan struct{}
+	testers []gotool.TestDeps
+	err     error
+}
+
+// listTesters starts go list on the test binaries of o's patterns. It
+// returns nil when no survivor runs with the tests of another package.
+func listTesters(ctx context.Context, o Options) *testerList {
+	if o.SkipSuite {
+		return nil
+	}
+	l := &testerList{done: make(chan struct{})}
+	go func() {
+		defer close(l.done)
+		l.testers, l.err = gotool.ListTestDeps(ctx, o.Dir, o.Patterns, o.Tags)
+	}()
+	return l
+}
+
+// wait returns go list's answer once it arrives; nothing when l is nil.
+func (l *testerList) wait(ctx context.Context) ([]gotool.TestDeps, error) {
+	if l == nil {
+		return nil, nil
+	}
+	select {
+	case <-l.done:
+		return l.testers, l.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// testerReach is what the coverage runs of one package's tests reached in
+// the other packages its test binary links: each test alone, and the whole
+// suite when a test failed or skipped something alone.
+type testerReach struct {
+	// tests and duration are the package's top-level tests and how long
+	// each took alone, full how long the whole suite took.
+	tests    []string
+	duration []time.Duration
+	full     time.Duration
+	// usable reports whether sites and suite together name the tests that
+	// reach every site: not when the whole suite failed with coverage, or
+	// starts a process that runs the package where no test does alone.
+	usable, broken bool
+	// sites holds, by the import path of a linked package, the tests that
+	// ran each of its sites alone, in the order of the package's Sites.
+	sites map[string][][]testRun
+	// suite holds, the same way, how often the whole suite ran each site
+	// that no test ran alone.
+	suite map[string][]testRun
+}
+
+// linkedTo returns, sorted, the packages with mutants other than p whose
+// code p's test binary links from p's module; none when go list failed,
+// which elsewhere then notes.
+func (r *runner) linkedTo(ctx context.Context, p *load.Package) []string {
+	testers, err := r.testers.wait(ctx)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, t := range testers {
+		if t.ImportPath != p.ImportPath {
+			continue
+		}
+		for _, d := range t.Deps {
+			if q := r.byPath[d]; q != nil && q.ImportPath != p.ImportPath && q.ModuleDir == p.ModuleDir {
+				out = append(out, d)
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// coverDirs maps the import path of u's package and of each package its
+// tests link to the directory of its files.
+func (r *runner) coverDirs(u *unit) map[string]string {
+	dirs := map[string]string{u.pkg.ImportPath: u.pkg.Dir}
+	for _, path := range u.linked {
+		dirs[path] = r.byPath[path].Dir
+	}
+	return dirs
+}
+
+// addReach records which sites of the packages u's tests link test i ran,
+// from what each holds of every package.
+func (r *runner) addReach(u *unit, i int, each map[string]coverage.Executed) {
+	if len(u.linked) == 0 {
+		return
+	}
+	reached := make(map[string][][]testRun, len(u.linked))
+	for _, path := range u.linked {
+		counts, loops := siteCounts(r.byPath[path].Sites, each[path])
+		runs := make([][]testRun, len(counts))
+		for s, n := range counts {
+			if n > 0 {
+				runs[s] = []testRun{{test: i, runs: n, loops: loops[s]}}
+			}
+		}
+		reached[path] = runs
+	}
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	t := r.reachOf(u.pkg.ImportPath)
+	for path, runs := range reached {
+		if t.sites[path] == nil {
+			t.sites[path] = make([][]testRun, len(runs))
+		}
+		for s, tr := range runs {
+			t.sites[path][s] = append(t.sites[path][s], tr...)
+		}
+	}
+}
+
+// reachOf returns what the tests of the package path reached, creating it;
+// the caller holds reachMu.
+func (r *runner) reachOf(path string) *testerReach {
+	if r.reach == nil {
+		r.reach = map[string]*testerReach{}
+	}
+	t := r.reach[path]
+	if t == nil {
+		t = &testerReach{sites: map[string][][]testRun{}, suite: map[string][]testRun{}}
+		r.reach[path] = t
+	}
+	return t
+}
+
+// addSuiteReach records which sites of the packages u's tests link the
+// whole suite ran, from what each holds of every package, when no test ran
+// them alone; passed false records that the suite failed instead.
+func (r *runner) addSuiteReach(u *unit, each map[string]coverage.Executed, passed bool) {
+	if len(u.linked) == 0 {
+		return
+	}
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	t := r.reachOf(u.pkg.ImportPath)
+	if !passed {
+		t.broken = true
+		return
+	}
+	for _, path := range u.linked {
+		counts, loops := siteCounts(r.byPath[path].Sites, each[path])
+		suite := make([]testRun, len(counts))
+		for s, n := range counts {
+			if n > 0 && (s >= len(t.sites[path]) || len(t.sites[path][s]) == 0) {
+				suite[s] = testRun{runs: n, loops: loops[s]}
+			}
+		}
+		t.suite[path] = suite
+	}
+}
+
+// finishReach records u's tests and whether its coverage runs name the
+// tests that reach every site of the linked packages.
+func (r *runner) finishReach(u *unit) {
+	if len(u.linked) == 0 {
+		return
+	}
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	t := r.reachOf(u.pkg.ImportPath)
+	t.tests, t.duration, t.full = slices.Clone(u.tests), slices.Clone(u.duration), u.full
+	t.usable = !u.started && !t.broken
+}
+
+// reached returns what the tests of the package path reached when it names
+// the tests that reach every site, nil otherwise.
+func (r *runner) reached(path string) *testerReach {
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	if t := r.reach[path]; t != nil && t.usable {
+		return t
+	}
+	return nil
+}
 
 // elsewhere runs the survivors of results with the tests of the other
 // packages the patterns name, and marks those these tests kill. A package
 // whose tests cannot run for them is noted and left out; nothing here fails
 // the run.
-func (r *runner) elsewhere(ctx context.Context, pkgs []load.Package, results []Package) {
+func (r *runner) elsewhere(ctx context.Context, results []Package) {
 	if r.opts.SkipSuite {
 		return
 	}
-	byPath := map[string]*load.Package{}
-	for i := range pkgs {
-		byPath[pkgs[i].ImportPath] = &pkgs[i]
-	}
 	var targets []int
 	for i := range results {
-		if len(survivors(results[i])) > 0 && byPath[results[i].ImportPath] != nil {
+		if len(survivors(results[i])) > 0 && r.byPath[results[i].ImportPath] != nil {
 			targets = append(targets, i)
 		}
 	}
 	if len(targets) == 0 {
 		return
 	}
-	testers, err := gotool.ListTestDeps(ctx, r.opts.Dir, r.opts.Patterns, r.opts.Tags)
+	testers, err := r.testers.wait(ctx)
 	if err != nil {
 		r.opts.Observer.Note("the survivors did not run with the tests of other packages: " + err.Error())
 		return
 	}
-	// One package at a time: the guard of the tests' directory must not
-	// undo what another package's runs there are writing.
-	killed := 0
+	byTester := map[string][]elsewherePair{}
 	for _, i := range targets {
-		res := &results[i]
-		p := byPath[res.ImportPath]
-		for _, t := range linking(testers, p) {
-			n, err := r.killElsewhere(ctx, p, res, t)
-			killed += n
-			if ctx.Err() != nil {
-				return
-			}
-			if err != nil {
-				r.opts.Observer.Note(fmt.Sprintf("%s: the survivors did not run with the tests of %s: %v", p.ImportPath, t.ImportPath, err))
-			}
+		for _, t := range linking(testers, r.byPath[results[i].ImportPath]) {
+			byTester[t.ImportPath] = append(byTester[t.ImportPath], elsewherePair{res: i, t: t})
 		}
 	}
-	if n := killed; n > 0 {
-		r.opts.Observer.Note(fmt.Sprintf("%d mutants that the tests of their own package let live or never reached were killed by the tests of another package", n))
+	groups := slices.Sorted(maps.Keys(byTester))
+	if err := r.runPairs(ctx, results, groups, byTester); err != nil {
+		return
 	}
+	// A mutant that the tests of several packages kill counts once, for
+	// the first of them by import path, as the notes come in that order.
+	killed := 0
+	for _, path := range groups {
+		for _, pr := range byTester[path] {
+			killed += r.markKills(&results[pr.res], pr)
+		}
+	}
+	if killed > 0 {
+		r.opts.Observer.Note(fmt.Sprintf("%d mutants that the tests of their own package let live or never reached were killed by the tests of another package", killed))
+	}
+}
+
+// elsewherePair is one package's survivors, results[res], to run with the
+// tests of t, and what came of it: the tests that killed each mutant, by
+// ID, or why they did not run.
+type elsewherePair struct {
+	res   int
+	t     gotool.TestDeps
+	kills map[int][]string
+	err   error
+}
+
+// runPairs runs the pairs of byTester, a group per package whose tests
+// run, groups in the order given. The groups go side by side, each running
+// the survivors of one package at a time: the guard of a directory must not
+// undo what other runs there are writing, and the guards of two packages'
+// directories leave each other's files alone.
+func (r *runner) runPairs(ctx context.Context, results []Package, groups []string, byTester map[string][]elsewherePair) error {
+	return parallel(ctx, len(groups), len(groups), func(_, g int) error {
+		pairs := byTester[groups[g]]
+		for k := range pairs {
+			pr := &pairs[k]
+			pr.kills, pr.err = r.killElsewhere(ctx, r.byPath[results[pr.res].ImportPath], results[pr.res], pr.t)
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+		return nil
+	})
+}
+
+// markKills marks the mutants of res that pr killed and no other tests
+// killed before, notes why pr did not run, and returns how many it marked.
+func (r *runner) markKills(res *Package, pr elsewherePair) int {
+	if pr.err != nil {
+		r.opts.Observer.Note(fmt.Sprintf("%s: the survivors did not run with the tests of %s: %v", res.ImportPath, pr.t.ImportPath, pr.err))
+	}
+	n := 0
+	for i := range res.Mutants {
+		m := &res.Mutants[i]
+		if by, ok := pr.kills[m.ID]; ok && m.Status != Killed {
+			m.Status, m.KilledBy, m.KilledIn = Killed, by, pr.t.ImportPath
+			n++
+		}
+	}
+	return n
 }
 
 // survivors returns the IDs of the mutants of res that its tests let live
@@ -102,63 +333,120 @@ func linking(testers []gotool.TestDeps, p *load.Package) []gotool.TestDeps {
 var elsewhereSeq atomic.Int64
 
 // killElsewhere runs the survivors of res, the result of p, with the tests
-// of t and marks those they kill. It returns how many it killed.
-func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res *Package, t gotool.TestDeps) (int, error) {
-	ids := survivors(*res)
+// of t and returns the tests that killed each it killed, by mutant ID.
+func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (map[int][]string, error) {
+	ids := survivors(res)
 	if len(ids) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	u := &unit{pool: r.pool, stall: r.stall, pkg: p, sites: survivorSites(p.Sites, ids), original: map[string]string{}}
 	u.work = filepath.Join(r.tmp, "elsewhere"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
-	lines, full, err := r.reachElsewhere(ctx, u, t)
-	if err != nil || full == 0 {
-		return 0, err
+	var jobs []elsewhereJob
+	var err error
+	if reach := r.reached(t.ImportPath); reach != nil {
+		jobs = coveringJobs(u, p, reach)
+	} else if jobs, err = r.suiteJobs(ctx, u, t); err != nil {
+		return nil, err
+	}
+	if len(jobs) == 0 {
+		return nil, nil
 	}
 	bin, err := r.buildElsewhere(ctx, u, t)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	var jobs []job
-	for s := range u.sites {
-		if siteRuns(lines, &u.sites[s]) == 0 {
-			continue
-		}
-		for _, m := range u.sites[s].Mutants {
-			jobs = append(jobs, job{site: s, m: m})
-		}
-	}
-	if len(jobs) == 0 {
-		return 0, nil
-	}
-	backup := filepath.Join(u.work, "backup")
-	if err := os.MkdirAll(backup, 0o750); err != nil {
-		return 0, fmt.Errorf("create backup directory: %w", err)
-	}
-	g, err := snapshot(t.Dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(t.ImportPath)))
+	g, err := r.guardDir(u.work, t.Dir, t.ImportPath)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	kills := make([][]string, len(jobs))
+	by := make([][]string, len(jobs))
 	err = parallel(ctx, max(r.opts.Workers, 1), len(jobs), func(_, i int) error {
 		var err error
-		kills[i], err = r.runElsewhere(ctx, u, t, bin, lines, full, jobs[i])
+		by[i], err = r.runElsewhere(ctx, u, t, bin, jobs[i])
 		return err
 	})
 	_, undoErr := g.undo()
 	err = errors.Join(err, undoErr)
-	n := 0
+	kills := map[int][]string{}
 	for i, j := range jobs {
-		if kills[i] == nil {
-			continue
-		}
-		for k := range res.Mutants {
-			if m := &res.Mutants[k]; m.ID == j.m.ID {
-				m.Status, m.KilledBy, m.KilledIn = Killed, kills[i], t.ImportPath
-				n++
-			}
+		if by[i] != nil {
+			kills[j.id] = by[i]
 		}
 	}
-	return n, err
+	return kills, err
+}
+
+// elsewhereJob is one survivor to run with the tests of another package:
+// the tests to run, none for all of them, how often they ran its site and
+// its function's loops without it, and how long they may take with it.
+type elsewhereJob struct {
+	site, id    int
+	only        []string
+	runs, loops int64
+	timeout     time.Duration
+}
+
+// coveringJobs returns the jobs of u's survivors that a test measured in
+// reach ran, each with only the tests that ran its site, the quickest
+// first. u's sites are those of p with only the survivors left.
+func coveringJobs(u *unit, p *load.Package, reach *testerReach) []elsewhereJob {
+	of := map[int]int{}
+	for s := range p.Sites {
+		for _, m := range p.Sites[s].Mutants {
+			of[m.ID] = s
+		}
+	}
+	var jobs []elsewhereJob
+	for s := range u.sites {
+		o := of[u.sites[s].Mutants[0].ID]
+		var ran []testRun
+		if alone := reach.sites[p.ImportPath]; o < len(alone) {
+			ran = alone[o]
+		}
+		if len(ran) == 0 {
+			// A site only the whole suite reached runs the whole suite.
+			if suite := reach.suite[p.ImportPath]; o < len(suite) && suite[o].runs > 0 {
+				for _, m := range u.sites[s].Mutants {
+					jobs = append(jobs, elsewhereJob{site: s, id: m.ID, runs: suite[o].runs, loops: suite[o].loops, timeout: reach.full*timeoutFactor + freshSlack})
+				}
+			}
+			continue
+		}
+		ran = slices.SortedFunc(slices.Values(ran), func(a, b testRun) int { return cmp.Compare(reach.duration[a.test], reach.duration[b.test]) })
+		j := elsewhereJob{site: s, timeout: freshSlack}
+		for _, tr := range ran {
+			j.only = append(j.only, reach.tests[tr.test])
+			j.runs += tr.runs
+			j.loops += tr.loops
+			j.timeout += reach.duration[tr.test] * timeoutFactor
+		}
+		for _, m := range u.sites[s].Mutants {
+			j.id = m.ID
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs
+}
+
+// suiteJobs returns the jobs of u's survivors that the whole suite of t
+// reaches, each to run that whole suite, when the tests of t were not
+// measured one by one.
+func (r *runner) suiteJobs(ctx context.Context, u *unit, t gotool.TestDeps) ([]elsewhereJob, error) {
+	lines, full, err := r.reachElsewhere(ctx, u, t)
+	if err != nil || full == 0 {
+		return nil, err
+	}
+	var jobs []elsewhereJob
+	for s := range u.sites {
+		n := siteRuns(lines, &u.sites[s])
+		if n == 0 {
+			continue
+		}
+		for _, m := range u.sites[s].Mutants {
+			jobs = append(jobs, elsewhereJob{site: s, id: m.ID, runs: n, loops: loopRuns(lines, &u.sites[s]), timeout: full*timeoutFactor + freshSlack})
+		}
+	}
+	return jobs, nil
 }
 
 // survivorSites returns the sites of sites with only the mutants ids names,
@@ -230,22 +518,21 @@ func (r *runner) buildElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 	return bin, u.build(ctx, gotool.BuildOptions{ModuleDir: t.ModuleDir, ImportPath: t.ImportPath, Output: bin, Tags: r.opts.Tags, OverlayFile: overlayFile})
 }
 
-// runElsewhere runs the tests of t with j's mutant switched on in bin and
-// returns the tests that killed it, nil when none did. A kill counts only
-// when the failing tests then pass without the mutant; a run that hits a
-// limit kills nothing here.
-func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, bin string, lines coverage.Executed, full time.Duration, j job) ([]string, error) {
-	site := &u.sites[j.site]
+// runElsewhere runs the tests of t that j names with j's mutant switched
+// on in bin and returns the tests that killed it, nil when none did. A kill
+// counts only when the failing tests then pass without the mutant; a run
+// that hits a limit kills nothing here.
+func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob) ([]string, error) {
 	env := append(overlayEnv(bin),
-		schemata.EnvActive+"="+strconv.Itoa(j.m.ID),
-		schemata.EnvHitLimit+"="+strconv.FormatInt(hitLimit(siteRuns(lines, site)), 10),
+		schemata.EnvActive+"="+strconv.Itoa(j.id),
+		schemata.EnvHitLimit+"="+strconv.FormatInt(hitLimit(j.runs), 10),
 		schemata.EnvMemoryLimit+"="+strconv.FormatUint(r.opts.MemoryLimit, 10),
 	)
-	if len(site.Loops) > 0 {
-		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(loopRuns(lines, site)), 10))
+	if len(u.sites[j.site].Loops) > 0 {
+		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(j.loops), 10))
 	}
-	timeout := full*timeoutFactor + freshSlack
-	res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{FailFast: true}.Args()})
+	timeout := j.timeout
+	res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()})
 	if err != nil || !failedByTests(res) {
 		return nil, err
 	}
