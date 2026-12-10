@@ -1412,7 +1412,12 @@ func TestExecuteDoesNotRunABlockedRunAgain(t *testing.T) {
 		t.Skip("only Linux tells how long a process waited for a processor")
 	}
 	r := newRunner(Options{}, "", 1)
-	run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", "exec sleep 5"}, Timeout: 300 * time.Millisecond}
+	// A run counts as blocked when it waited for a processor less than a
+	// tenth of its limit. A 2-second limit leaves 200ms, more than a busy
+	// CI runner keeps a process waiting; 300ms left 30ms, which one did. The
+	// sleep outlasts the second run's limit too, so a run that went again
+	// still times out and only the counts tell.
+	run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", "exec sleep 30"}, Timeout: 2 * time.Second}
 	res, err := r.execute(context.Background(), &unit{}, run, share, 0)
 	if err != nil {
 		t.Fatal(err)
