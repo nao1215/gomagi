@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- `--diff` left out files git does not track yet, so a pull request's new file was not mutated when the run came before `git add`, as it does in a working tree or in CI steps that generate code. A file that is neither tracked nor ignored now counts as changed in every line.
+
+### Changed
+
+- `--min-score` fails a run that had mutants but none killed or lived, every one of them timed out or not viable, with exit code 3, as it already did when no test covered them. Such a run judged nothing, and passed. A run with no mutant at all, such as `--diff` on a change that touches no Go code, still passes.
+
 ## [0.5.1] - 2026-12-06
 
 ### Fixed
