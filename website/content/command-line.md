@@ -18,7 +18,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | Flag | Meaning |
 |---|---|
 | `--workers N` | test binaries run at the same time (default: half the CPUs); on Linux, ones whose tests mostly wait count as a part of one, up to 8 per worker |
-| `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite, even in a package whose tests start processes that run it; faster there, but misses kills by those processes |
+| `--covering-only` | report a mutant the covering tests let live as lived without running the whole suite, even in a package whose tests start processes that run it, or the tests of other packages; faster, but misses kills by those |
 | `--whole-suite` | run the whole suite for every mutant the covering tests let live; by default only a package whose tests start processes that run it, whose coverage the profile may miss, does |
 | `--diff REV` | mutate only the lines changed since the git revision REV, such as origin/main |
 | `--exclude REGEXP` | leave out the files whose path relative to this directory, with slashes, the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat |
@@ -41,7 +41,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 
 The coverage of a test misses what a process it starts does, such as its own binary run again or a command it builds with `go build`. Each such process leaves a note as it starts, so gomagi knows the tests that start one, and a mutant the tests covering its line let live runs those tests before it is reported as lived. Only in a package whose suite starts such a process that no test starts alone, or with a test that fails or skips when it runs alone, does a survivor run against the whole suite of its package, in the usual order, first.
 
-`--whole-suite` runs the whole suite for every survivor in every package. It also catches a kill by a test that reads state a covering test left behind, which no package measured for [Compare](../compare/) had, at the cost of one suite run per survivor. `--covering-only` never runs it, not even where tests start processes.
+`--whole-suite` runs the whole suite for every survivor in every package. It also catches a kill by a test that reads state a covering test left behind, which no package measured for [Compare](../compare/) had, at the cost of one suite run per survivor. `--covering-only` never runs it, not even where tests start processes, and leaves out the run of each survivor with the tests of other packages that [How it works](../how-it-works/#tests-of-other-packages) describes.
 
 ### --shard
 

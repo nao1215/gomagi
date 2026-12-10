@@ -61,6 +61,10 @@ With `--workers 4`, the median of three runs over the whole module, nao1215/imag
 
 Packages overlap: one compiles while another's mutants run, and all their test processes share `--workers`. On Linux a process whose tests mostly wait, such as tests that sleep, takes only part of a worker. A run that must be alone, such as one with a colliding test, waits for every other test process.
 
+## Tests of other packages
+
+A package's tests are not the only ones that run its code: the tests of a package that imports it do too, as a command's tests run the library under it. Once every package has run, each mutant its own tests let live or never reached, among those the shared binary switches, runs with the tests of every other package the patterns name whose test binary links it from the same module. Those tests first run once without a mutant, with the package instrumented, and a mutant runs only when they reach its line. It counts as killed when a test fails with it and passes again without it, and the JSON report then names that package in `killedIn`; a run that ends by a time or memory limit leaves the mutant as it was. A mutant these tests reach and do not kill keeps its status, so a mutant no test of its own package reaches stays not covered. `--covering-only` leaves this out.
+
 ## Time and memory
 
 - Inside the test binary, a mutant that runs 100 times as often as its line runs without it in the tests of that run, and at least a million times, stops its process as an endless loop. So does a mutant whose function's loops run, all together, 100 times as often as without it, and at least a million times: a mutant can make another loop of its function endless while its own line runs once per pass. The run goes once more with ten times the count before it counts as timed out, since some mutants run far more often and still end.

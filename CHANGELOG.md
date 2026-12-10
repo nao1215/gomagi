@@ -12,6 +12,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A `LIVED` line names the tests that ran the mutant and let it live, the first three and how many more, such as `LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)`: a stronger assertion in one of them kills it. The JSON report lists them all in `coveredBy`, the field of the Stryker schema, for every mutant that ran. They come from the coverage gomagi already gathers, so the run takes no longer.
 
+- A mutant that the tests of its own package let live or never reach now runs with the tests of the other packages the run names whose test binaries link it, such as a command's tests over the library it imports, and counts as killed when one of them fails with it and passes without it. Those tests run only the mutants whose lines they reach, measured in one run without a mutant. The JSON report names the package whose tests killed it in `killedIn`. No flag is needed; `--covering-only` leaves it out.
+
 ### Fixed
 
 - `--verify` failed a run when a test fed random input made the shared binary and a separate build disagree by chance: a difference counted once each side repeated its outcome in one more run. tidwall/gjson's TestRandomData, which reads crypto/rand, killed a mutant in two separate builds and in neither of two shared runs. Each side now runs up to four more times, stopping at the first run that does not repeat its outcome, and the difference counts only when every run repeats it; a wrong rewriting differs every time. Only mutants whose outcomes differ run again.

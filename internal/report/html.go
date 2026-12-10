@@ -130,7 +130,7 @@ pre { margin: 0; white-space: pre-wrap; }
 <table>
 {{range .Lines}}
 <tr><td><code>{{.Number}}</code></td><td colspan="3"><pre>{{.Code}}</pre></td></tr>
-{{range .Mutants}}<tr><td></td><td><code>{{.Column}}: {{.From}} -&gt; {{.To}}</code></td><td class="{{class .Status}}">{{.Status}}</td><td>{{range $i, $t := .KilledBy}}{{if $i}}, {{end}}{{$t}}{{end}}</td></tr>
+{{range .Mutants}}<tr><td></td><td><code>{{.Column}}: {{.From}} -&gt; {{.To}}</code></td><td class="{{class .Status}}">{{.Status}}</td><td>{{range $i, $t := .KilledBy}}{{if $i}}, {{end}}{{$t}}{{end}}{{with .KilledIn}} in {{.}}{{end}}</td></tr>
 {{end}}{{end}}
 </table>
 </details>

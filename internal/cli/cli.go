@@ -62,8 +62,8 @@ tests whose coverage reaches it.
   --workers N               test binaries run at the same time (default: half the CPUs); on Linux,
                             ones whose tests mostly wait count as a part of one, up to 8 per worker
   --covering-only           report a mutant the covering tests let live as lived without running the
-                            whole suite, even in a package whose tests start processes that run it;
-                            faster there, but misses kills by those processes
+                            whole suite, even in a package whose tests start processes that run it,
+                            or the tests of other packages; faster, but misses kills by those
   --whole-suite             run the whole suite for every mutant the covering tests let live; by
                             default only a package whose tests start processes that run it, whose
                             coverage the profile may miss, does

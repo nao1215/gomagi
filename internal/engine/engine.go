@@ -166,6 +166,10 @@ type Mutant struct {
 	Status Status
 	// KilledBy lists the top-level tests that failed.
 	KilledBy []string
+	// KilledIn is the import path of the package whose tests killed the
+	// mutant when they are not those of its own package, which let it
+	// live or never reached it; empty otherwise.
+	KilledIn string
 	// CoveredBy lists, sorted, the top-level tests whose coverage reaches
 	// the mutant's line without a mutant; empty for a mutant that did not
 	// run.
@@ -268,27 +272,35 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	done, errs, finished := r.all(ctx, pkgs, sites)
 	close(stop)
 	results, failures := collect(ctx, pkgs, done, errs, finished)
+	if ctx.Err() == nil {
+		r.elsewhere(ctx, pkgs, results)
+	}
 	if ctx.Err() != nil {
 		return results, ctx.Err()
 	}
+	r.noteRetries()
+	return results, errors.Join(failures...)
+}
+
+// noteRetries tells the observer how often runs went again, and why.
+func (r *runner) noteRetries() {
 	// A second chance that is never counted could hide a mutant that is
 	// slow only some of the time.
 	if n := r.blocked.Load(); n > 0 {
-		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit while hardly waiting for a processor, so blocked rather than slowed by the machine, and did not run again", n))
+		r.opts.Observer.Note(fmt.Sprintf("%d runs hit the time limit while hardly waiting for a processor, so blocked rather than slowed by the machine, and did not run again", n))
 	}
 	if n := r.retried.Load(); n > 0 {
-		o.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
+		r.opts.Observer.Note(fmt.Sprintf("%d runs hit the time limit and ran again with %d times as long; %d of them then finished", n, retryFactor, r.retriedInTime.Load()))
 	}
 	if n := r.waited.Load(); n > 0 {
-		o.Observer.Note(fmt.Sprintf("%d times the tests that failed with a mutant failed without one too, and the mutant ran again after a wait", n))
+		r.opts.Observer.Note(fmt.Sprintf("%d times the tests that failed with a mutant failed without one too, and the mutant ran again after a wait", n))
 	}
 	if n := r.unchanged.Load(); n > 0 {
-		o.Observer.Note(fmt.Sprintf("%d survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them", n))
+		r.opts.Observer.Note(fmt.Sprintf("%d survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them", n))
 	}
 	if n := r.endless.Load(); n > 0 {
-		o.Observer.Note(fmt.Sprintf("%d runs stopped as endless loops ran again with a %d times higher run count; %d of them then finished", n, endlessRetryFactor, r.endlessFinished.Load()))
+		r.opts.Observer.Note(fmt.Sprintf("%d runs stopped as endless loops ran again with a %d times higher run count; %d of them then finished", n, endlessRetryFactor, r.endlessFinished.Load()))
 	}
-	return results, errors.Join(failures...)
 }
 
 // all runs the packages, several at once. Packages overlap: one builds and

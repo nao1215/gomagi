@@ -247,11 +247,13 @@ type jsonMutation struct {
 	StatusReason string       `json:"statusReason,omitempty"`
 	KilledBy     []string     `json:"killedBy,omitempty"`
 	CoveredBy    []string     `json:"coveredBy,omitempty"`
-	// Rebuilt and SuiteOnly are gomagi's own: the mutant was compiled on
-	// its own, and only the whole suite, not the tests that reach it,
-	// killed it.
-	Rebuilt   bool `json:"rebuilt,omitempty"`
-	SuiteOnly bool `json:"suiteOnly,omitempty"`
+	// KilledIn, Rebuilt and SuiteOnly are gomagi's own: the package
+	// whose tests killed the mutant when they are not its own package's,
+	// the mutant was compiled on its own, and only the whole suite, not
+	// the tests that reach it, killed it.
+	KilledIn  string `json:"killedIn,omitempty"`
+	Rebuilt   bool   `json:"rebuilt,omitempty"`
+	SuiteOnly bool   `json:"suiteOnly,omitempty"`
 }
 
 type jsonLocation struct {
@@ -321,7 +323,7 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 				Start: jsonPosition{Line: m.Line, Column: start},
 				End:   jsonPosition{Line: m.Line, Column: end},
 			},
-			KilledBy: m.KilledBy, CoveredBy: m.CoveredBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly,
+			KilledBy: m.KilledBy, KilledIn: m.KilledIn, CoveredBy: m.CoveredBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly,
 		}
 		if m.OutOfMemory {
 			jm.StatusReason = "the tests used more memory than the limit"
