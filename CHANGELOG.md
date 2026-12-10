@@ -14,6 +14,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A mutant that the tests of its own package let live or never reach now runs with the tests of the other packages the run names whose test binaries link it, such as a command's tests over the library it imports, and counts as killed when one of them fails with it and passes without it. Those tests run only the mutants whose lines they reach, measured in one run without a mutant. The JSON report names the package whose tests killed it in `killedIn`. No flag is needed; `--covering-only` leaves it out.
 
+- `--include-mutators remove-calls,zero-returns` adds two kinds of mutant gomagi makes only when asked: `REMOVE_CALLS` removes a statement that only calls a function, such as `b.count()`, and `ZERO_RETURNS` makes a return statement return the zero values of the function's results, such as `return 0, nil` for `return i, nil`. They find what no operator reaches, a call whose effect no test checks and a result no test reads, at the cost of a mutant for most call and return statements. Both switch in the shared binary like the others. A run without the flag makes and numbers its mutants as before.
+
 ### Fixed
 
 - `--verify` failed a run when a test fed random input made the shared binary and a separate build disagree by chance: a difference counted once each side repeated its outcome in one more run. tidwall/gjson's TestRandomData, which reads crypto/rand, killed a mutant in two separate builds and in neither of two shared runs. Each side now runs up to four more times, stopping at the first run that does not repeat its outcome, and the difference counts only when every run repeats it; a wrong rewriting differs every time. Only mutants whose outcomes differ run again.

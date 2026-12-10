@@ -1,9 +1,9 @@
 ---
 title: Mutants
-description: The eleven kinds of mutant gomagi makes, and what it leaves alone.
+description: The kinds of mutant gomagi makes, and what it leaves alone.
 ---
 
-Every run makes all eleven kinds. The names are those of gremlins, so reports compare directly.
+Every run makes the first eleven kinds. Their names are those of gremlins, so reports compare directly. The last two are gomagi's own and run only when `--include-mutators` names them: they reach code without an operator, a call whose effect no test checks or a result no test reads, and they add a mutant for most call statements and return statements.
 
 <!-- BEGIN GENERATED: mutants -->
 | Kind | Change |
@@ -19,6 +19,8 @@ Every run makes all eleven kinds. The names are those of gremlins, so reports co
 | `REMOVE_SELF_ASSIGNMENTS` | `x op= y` becomes `x = y` |
 | `INVERT_BITWISE` | `&` and `\|` swap, `<<` and `>>` swap, `^` and `&^` become `&` |
 | `INVERT_BITWISE_ASSIGNMENTS` | the same for `&=`, `\|=`, `^=`, `&^=`, `<<=` and `>>=` |
+| `REMOVE_CALLS` | a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls` |
+| `ZERO_RETURNS` | `return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns` |
 <!-- END GENERATED: mutants -->
 
 gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=` is only removed, since inverting it gives itself. A constant expression whose mutant the compiler would reject, such as a negative array length, is reported as not viable without being built.

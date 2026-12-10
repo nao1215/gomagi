@@ -38,15 +38,29 @@ const (
 	InvertBitwise Kind = "INVERT_BITWISE"
 	// InvertBitwiseAssignments does the same to &=, |=, ^=, &^=, <<= and >>=.
 	InvertBitwiseAssignments Kind = "INVERT_BITWISE_ASSIGNMENTS"
+	// RemoveCalls removes a statement that only calls a function. It is
+	// gomagi's own and one of the Optional kinds.
+	RemoveCalls Kind = "REMOVE_CALLS"
+	// ZeroReturns makes a return statement return the zero values of the
+	// function's results. It is gomagi's own and one of the Optional kinds.
+	ZeroReturns Kind = "ZERO_RETURNS"
 )
+
+// Optional lists the kinds a run makes only when asked to. They reach code
+// the operators miss, a call whose effect no test checks or a result no
+// test reads, at the cost of more mutants.
+var Optional = []Kind{RemoveCalls, ZeroReturns}
+
+// KindChange is a kind and the change its mutants make, in Markdown.
+type KindChange struct {
+	Kind   Kind
+	Change string
+}
 
 // Kinds lists every kind in the order the documentation shows them, with
 // the change each makes, written as Markdown. internal/dev/docgen renders
 // the table of mutants from it.
-var Kinds = []struct {
-	Kind   Kind
-	Change string
-}{
+var Kinds = []KindChange{
 	{ArithmeticBase, "`+` and `-` swap, `*` and `/` swap, `%` becomes `*` (numbers only)"},
 	{ConditionalsBoundary, "`<` becomes `<=`, `>` becomes `>=`, and back"},
 	{ConditionalsNegation, "`==` and `!=` swap, `<` becomes `>=`, `>` becomes `<=`"},
@@ -58,6 +72,8 @@ var Kinds = []struct {
 	{RemoveSelfAssignments, "`x op= y` becomes `x = y`"},
 	{InvertBitwise, "`&` and `\\|` swap, `<<` and `>>` swap, `^` and `&^` become `&`"},
 	{InvertBitwiseAssignments, "the same for `&=`, `\\|=`, `^=`, `&^=`, `<<=` and `>>=`"},
+	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
+	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -86,6 +102,11 @@ const (
 	ShapeAssign
 	// ShapeBitwise rewrites x & y or x << y as a call to a bitwise helper.
 	ShapeBitwise
+	// ShapeCall rewrites a call statement f() as if !switch { f() }.
+	ShapeCall
+	// ShapeReturn puts if switch { return zero values } before a return
+	// statement.
+	ShapeReturn
 )
 
 // Mutant is one replacement of one operator.
@@ -163,20 +184,36 @@ type Site struct {
 	Constant bool
 	// Concat reports that the site is a string +=, whose only mutant is
 	// the removal and whose helper takes strings.
-	Concat  bool
+	Concat bool
+	// Text and Replacement show a statement site and its mutant, such as
+	// "Close()" and "removed", where an operator site shows its operators.
+	Text, Replacement string
+	// Zero is the list of the zero values a ShapeReturn site returns, as
+	// Go source.
+	Zero    string
 	Mutants []Mutant
+}
+
+// Change returns how a report shows m, a mutant of s: what the source has
+// and what the mutant makes of it.
+func (s *Site) Change(m Mutant) (from, to string) {
+	if s.Shape == ShapeCall || s.Shape == ShapeReturn {
+		return s.Text, s.Replacement
+	}
+	return m.From.String(), m.To.String()
 }
 
 // Find returns the sites of every file in files, in source order, with
 // mutant IDs numbered from 1. Generated files, cgo files and files with a
-// //line directive are skipped.
-func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package) []Site {
+// //line directive are skipped. Of the Optional kinds it makes those
+// optional names, so a run without them numbers its mutants as before.
+func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package, optional ...Kind) []Site {
 	var sites []Site
 	for _, file := range files {
 		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
 			continue
 		}
-		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}}
+		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
@@ -284,6 +321,8 @@ type finder struct {
 	pkg   *types.Package
 	names map[string]string
 	loops map[*ast.FuncDecl][][4]int
+	// optional holds the Optional kinds to make.
+	optional []Kind
 }
 
 func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
@@ -308,6 +347,14 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		return f.assign(n)
 	case *ast.BranchStmt:
 		return f.branch(n, stack)
+	case *ast.ExprStmt:
+		if slices.Contains(f.optional, RemoveCalls) {
+			return f.call(n, stack)
+		}
+	case *ast.ReturnStmt:
+		if slices.Contains(f.optional, ZeroReturns) {
+			return f.zeroReturn(n, stack)
+		}
 	}
 	return Site{}, false
 }
@@ -1058,12 +1105,186 @@ var bitwiseAssignSwap = map[token.Token]token.Token{
 	token.SHR_ASSIGN:     token.SHL_ASSIGN,
 }
 
+// listed reports whether n, a statement whose parents are stack, is one of
+// a list of statements, where another statement can go before it or a
+// block around it: not the init or post statement of a for, if or switch.
+func listed(n ast.Stmt, stack []ast.Node) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.BlockStmt, *ast.CaseClause, *ast.LabeledStmt:
+		return true
+	case *ast.CommClause:
+		return p.Comm != n
+	}
+	return false
+}
+
+// call finds the mutant that removes n, a statement that only calls a
+// function. A call of the builtin panic keeps its place: the function may
+// need it to end.
+func (f *finder) call(n *ast.ExprStmt, stack []ast.Node) (Site, bool) {
+	call, ok := ast.Unparen(n.X).(*ast.CallExpr)
+	if !ok || !listed(n, stack) {
+		return Site{}, false
+	}
+	if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+		if _, builtin := f.info.Uses[id].(*types.Builtin); builtin && id.Name == "panic" {
+			return Site{}, false
+		}
+	}
+	s := f.newSite(ShapeCall, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
+	s.Text, s.Replacement = shorten(types.ExprString(call.Fun))+"()", "removed"
+	if len(call.Args) > 0 {
+		s.Text = shorten(types.ExprString(call.Fun)) + "(...)"
+	}
+	s.Mutants = []Mutant{{Kind: RemoveCalls}}
+	return s, true
+}
+
+// zeroReturn finds the mutant that makes n return the zero values of its
+// function's results. A function without results has none, a return of
+// zero values already would not change, and a result type the file cannot
+// spell leaves the statement alone.
+func (f *finder) zeroReturn(n *ast.ReturnStmt, stack []ast.Node) (Site, bool) {
+	sig := f.signature(stack)
+	if sig == nil || sig.Results().Len() == 0 || !listed(n, stack) || f.allZero(n.Results, sig.Results().Len()) {
+		return Site{}, false
+	}
+	code := make([]string, 0, sig.Results().Len())
+	shown := make([]string, 0, sig.Results().Len())
+	for v := range sig.Results().Variables() {
+		name, ok := f.typeName(v.Type(), n.Pos())
+		if !ok {
+			return Site{}, false
+		}
+		code = append(code, "*new("+name+")")
+		shown = append(shown, zeroText(v.Type(), name))
+	}
+	s := f.newSite(ShapeReturn, token.RETURN, n.Pos(), n.End(), n.Pos())
+	s.Zero = strings.Join(code, ", ")
+	s.Text, s.Replacement = "return", "return "+strings.Join(shown, ", ")
+	if len(n.Results) > 0 {
+		exprs := make([]string, len(n.Results))
+		for i, e := range n.Results {
+			exprs[i] = types.ExprString(e)
+		}
+		s.Text = "return " + shorten(strings.Join(exprs, ", "))
+	}
+	s.Mutants = []Mutant{{Kind: ZeroReturns}}
+	return s, true
+}
+
+// signature returns the signature of the innermost function in stack, nil
+// outside one.
+func (f *finder) signature(stack []ast.Node) *types.Signature {
+	for _, n := range slices.Backward(stack) {
+		switch n := n.(type) {
+		case *ast.FuncLit:
+			if sig, ok := f.info.TypeOf(n).(*types.Signature); ok {
+				return sig
+			}
+			return nil
+		case *ast.FuncDecl:
+			if fn, ok := f.info.Defs[n.Name].(*types.Func); ok {
+				return fn.Signature()
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// allZero reports whether results, one per result of the function, are
+// each the zero value: a constant zero, false or empty string, nil, or an
+// empty composite literal of a struct or array.
+func (f *finder) allZero(results []ast.Expr, want int) bool {
+	if len(results) != want {
+		return false
+	}
+	for _, e := range results {
+		tv := f.info.Types[e]
+		switch {
+		case tv.IsNil():
+		case tv.Value != nil:
+			if !zeroConstant(tv.Value) {
+				return false
+			}
+		default:
+			lit, ok := ast.Unparen(e).(*ast.CompositeLit)
+			if !ok || len(lit.Elts) > 0 || tv.Type == nil {
+				return false
+			}
+			switch tv.Type.Underlying().(type) {
+			case *types.Struct, *types.Array:
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// zeroConstant reports whether v is the zero value of its kind.
+func zeroConstant(v constant.Value) bool {
+	switch v.Kind() {
+	case constant.Bool:
+		return !constant.BoolVal(v)
+	case constant.String:
+		return constant.StringVal(v) == ""
+	case constant.Int, constant.Float, constant.Complex:
+		return constant.Sign(constant.Real(v)) == 0 && constant.Sign(constant.Imag(v)) == 0
+	case constant.Unknown:
+	}
+	return false
+}
+
+// zeroText shows the zero value of t, spelled name, as a person writes it.
+func zeroText(t types.Type, name string) string {
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		switch {
+		case u.Info()&types.IsBoolean != 0:
+			return "false"
+		case u.Info()&types.IsString != 0:
+			return `""`
+		case u.Info()&types.IsNumeric != 0:
+			return "0"
+		}
+		return "nil"
+	case *types.Struct, *types.Array:
+		return name + "{}"
+	case *types.Interface:
+		if _, param := t.(*types.TypeParam); param {
+			return "*new(" + name + ")"
+		}
+	}
+	return "nil"
+}
+
+// shorten cuts text that a report line shows to at most 40 characters.
+func shorten(text string) string {
+	if r := []rune(text); len(r) > 40 {
+		return string(r[:39]) + "…"
+	}
+	return text
+}
+
 // Apply returns source with m applied at s, as one-at-a-time builds and
 // type checks compile it: the operator token replaced by the mutant's. A
 // binary expression is written as ((x) op (y)), since the new operator may
 // bind more or less tightly than the old one: a || b && c is a || (b && c),
-// not the (a || b) && c that mutating a && b && c means. No line moves.
+// not the (a || b) && c that mutating a && b && c means. A removed call
+// goes inside if false { }, and a return of zero values goes in an if true
+// before the return it replaces. No line moves.
 func Apply(source []byte, s *Site, m Mutant) []byte {
+	if s.Shape == ShapeCall {
+		return slices.Concat(source[:s.Start], []byte("if false { "), source[s.Start:s.End], []byte(" }"), source[s.End:])
+	}
+	if s.Shape == ShapeReturn {
+		return slices.Concat(source[:s.Start], []byte("if true { return "+s.Zero+" }; "), source[s.Start:])
+	}
 	from := s.Op.String()
 	opEnd := s.OpOffset + len(from)
 	out := make([]byte, 0, len(source)+8)

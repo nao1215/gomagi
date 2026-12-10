@@ -21,8 +21,9 @@ func find(t *testing.T, src string) []Site {
 }
 
 // findFiles type-checks the files, each a name and a source, as one package
-// and returns the sites Find reports for them in the order given.
-func findFiles(t *testing.T, sources [][2]string) []Site {
+// and returns the sites Find reports for them in the order given, with the
+// optional kinds asked for.
+func findFiles(t *testing.T, sources [][2]string, optional ...Kind) []Site {
 	t.Helper()
 	fset := token.NewFileSet()
 	var files []*ast.File
@@ -39,7 +40,7 @@ func findFiles(t *testing.T, sources [][2]string) []Site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Find(fset, files, info, pkg)
+	return Find(fset, files, info, pkg, optional...)
 }
 
 func TestFind(t *testing.T) {
@@ -737,4 +738,132 @@ func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
 			}
 		}
 	})
+}
+
+// statementMutants returns the mutants of the Optional kinds Find makes in
+// src, as kind, place and change.
+func statementMutants(t *testing.T, src string) []string {
+	t.Helper()
+	var got []string
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, Optional...) {
+		for _, m := range s.Mutants {
+			if slices.Contains(Optional, m.Kind) {
+				from, to := s.Change(m)
+				got = append(got, fmt.Sprintf("%s %d:%d %s -> %s", m.Kind, s.Line, s.Column, from, to))
+			}
+		}
+	}
+	return got
+}
+
+func TestFindStatementMutants(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "a call statement is removed",
+			src:  "package p\n\nimport \"io\"\n\nfunc f(c io.Closer) {\n\tc.Close()\n}\n",
+			want: []string{"REMOVE_CALLS 6:2 c.Close() -> removed"},
+		},
+		{
+			name: "a call with arguments shows them as dots",
+			src:  "package p\n\nimport \"fmt\"\n\nfunc f(x int) {\n\tfmt.Println(x)\n}\n",
+			want: []string{"REMOVE_CALLS 6:2 fmt.Println(...) -> removed"},
+		},
+		{
+			name: "panic stays, as the function may need it to end",
+			src:  "package p\n\nfunc f() {\n\tpanic(1)\n}\n",
+		},
+		{
+			name: "the post statement of a for and the init of an if stay: no block fits there",
+			src:  "package p\n\nfunc f(next func() bool) {\n\tfor ok := true; ok; next() {\n\t\tok = false\n\t}\n\tif next(); true {\n\t}\n}\n",
+		},
+		{
+			name: "a call in a case clause and after a label is removed",
+			src:  "package p\n\nfunc f(g func(), n int) {\n\tswitch n {\n\tcase 1:\n\t\tg()\n\t}\nL:\n\tg()\n\tgoto L\n}\n",
+			want: []string{"REMOVE_CALLS 6:3 g() -> removed", "REMOVE_CALLS 9:2 g() -> removed"},
+		},
+		{
+			name: "a return gives the zero value of each result",
+			src:  "package p\n\nfunc f(x int, s string) (int, string, bool, error) {\n\treturn x, s, true, nil\n}\n",
+			want: []string{`ZERO_RETURNS 4:2 return x, s, true, nil -> return 0, "", false, nil`},
+		},
+		{
+			name: "a return of the zero values already makes no mutant",
+			src:  "package p\n\ntype pt struct{ x int }\n\nfunc f() (int, string, bool, error, pt, [2]int, float64) {\n\treturn 0, \"\", false, nil, pt{}, [2]int{}, 0.0\n}\n",
+		},
+		{
+			name: "a struct, a named type and a type parameter",
+			src:  "package p\n\ntype pt struct{ x int }\n\ntype id int\n\nfunc f() (pt, id) {\n\treturn pt{x: 1}, 2\n}\n\nfunc g[T any](x T) T {\n\treturn x\n}\n",
+			want: []string{"ZERO_RETURNS 8:2 return pt{…}, 2 -> return pt{}, 0", "ZERO_RETURNS 12:2 return x -> return *new(T)"},
+		},
+		{
+			name: "a bare return of named results returns zero values",
+			src:  "package p\n\nfunc f() (n int) {\n\tn = 3\n\treturn\n}\n",
+			want: []string{"ZERO_RETURNS 5:2 return -> return 0"},
+		},
+		{
+			name: "a function literal has its own results",
+			src:  "package p\n\nfunc f() func() bool {\n\treturn func() bool {\n\t\treturn true\n\t}\n}\n",
+			want: []string{"ZERO_RETURNS 4:2 return (func() bool literal) -> return nil", "ZERO_RETURNS 5:3 return true -> return false"},
+		},
+		{
+			name: "a function without results has nothing to return",
+			src:  "package p\n\nfunc f(n int) {\n\tif n > 0 {\n\t\treturn\n\t}\n}\n",
+		},
+		{
+			name: "a result type a local name hides leaves the return alone",
+			src:  "package p\n\ntype index int\n\nfunc f() index {\n\tindex := 1\n\t_ = index\n\treturn 2\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := statementMutants(t, c.src); !slices.Equal(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestFindMakesOptionalKindsOnlyWhenAsked: without them a run numbers its
+// mutants as before they existed.
+func TestFindMakesOptionalKindsOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(g func(), x int) int {\n\tg()\n\treturn x + 1\n}\n"
+	sites := find(t, src)
+	if len(sites) != 1 || sites[0].Mutants[0].Kind != ArithmeticBase || sites[0].Mutants[0].ID != 1 {
+		t.Errorf("without the optional kinds: %+v", sites)
+	}
+	with := findFiles(t, [][2]string{{"p.go", src}}, RemoveCalls)
+	if len(with) != 2 || with[0].Mutants[0].Kind != RemoveCalls {
+		t.Errorf("with REMOVE_CALLS: %+v", with)
+	}
+}
+
+func TestApplyStatementMutants(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\treturn x\n}\n"
+	sites := findFiles(t, [][2]string{{"p.go", src}}, Optional...)
+	want := map[Kind]string{
+		RemoveCalls: "package p\n\nfunc f(g func(int), x int) int {\n\tif false { g(x +\n\t\t1) }\n\treturn x\n}\n",
+		ZeroReturns: "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\tif true { return *new(int) }; return x\n}\n",
+	}
+	for i := range sites {
+		m := sites[i].Mutants[0]
+		w, ok := want[m.Kind]
+		if !ok {
+			continue
+		}
+		if got := string(Apply([]byte(src), &sites[i], m)); got != w {
+			t.Errorf("Apply %s = %q, want %q", m.Kind, got, w)
+		}
+		delete(want, m.Kind)
+	}
+	if len(want) > 0 {
+		t.Errorf("no site for %v", want)
+	}
 }
