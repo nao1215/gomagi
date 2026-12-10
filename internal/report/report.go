@@ -103,6 +103,19 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	return nil
 }
 
+// coveredBy names the first three tests, the order of the list, that
+// reach a lived mutant, with how many more do; it is empty without any.
+func coveredBy(tests []string) string {
+	const shown = 3
+	if len(tests) == 0 {
+		return ""
+	}
+	if len(tests) <= shown {
+		return " (covered by " + strings.Join(tests, ", ") + ")"
+	}
+	return fmt.Sprintf(" (covered by %s and %d more)", strings.Join(tests[:shown], ", "), len(tests)-shown)
+}
+
 // lines writes a line for each lived mutant and then one for each hint.
 func lines(w io.Writer, root string, pkgs []engine.Package, paint func(code, text string) string) error {
 	for _, p := range pkgs {
@@ -110,7 +123,7 @@ func lines(w io.Writer, root string, pkgs []engine.Package, paint func(code, tex
 			if m.Status != engine.Lived {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "%s %s %s:%d:%d %s -> %s\n", paint(boldRed, "LIVED"), m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To); err != nil {
+			if _, err := fmt.Fprintf(w, "%s %s %s:%d:%d %s -> %s%s\n", paint(boldRed, "LIVED"), m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To, coveredBy(m.CoveredBy)); err != nil {
 				return fmt.Errorf("write report: %w", err)
 			}
 		}
@@ -186,6 +199,7 @@ type jsonMutation struct {
 	Status       string       `json:"status"`
 	StatusReason string       `json:"statusReason,omitempty"`
 	KilledBy     []string     `json:"killedBy,omitempty"`
+	CoveredBy    []string     `json:"coveredBy,omitempty"`
 	// Rebuilt and SuiteOnly are gomagi's own: the mutant was compiled on
 	// its own, and only the whole suite, not the tests that reach it,
 	// killed it.
@@ -260,7 +274,7 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 				Start: jsonPosition{Line: m.Line, Column: start},
 				End:   jsonPosition{Line: m.Line, Column: end},
 			},
-			KilledBy: m.KilledBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly,
+			KilledBy: m.KilledBy, CoveredBy: m.CoveredBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly,
 		}
 		if m.OutOfMemory {
 			jm.StatusReason = "the tests used more memory than the limit"

@@ -166,6 +166,10 @@ type Mutant struct {
 	Status Status
 	// KilledBy lists the top-level tests that failed.
 	KilledBy []string
+	// CoveredBy lists, sorted, the top-level tests whose coverage reaches
+	// the mutant's line without a mutant; empty for a mutant that did not
+	// run.
+	CoveredBy []string
 	// Rebuilt reports that the mutant was compiled on its own instead of
 	// being switched inside the shared binary.
 	Rebuilt bool
@@ -2135,7 +2139,32 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 	verifyErr := r.verify(ctx, u, jobs, out)
 	results = append(results, out...)
 	sort.SliceStable(results, func(i, j int) bool { return results[i].ID < results[j].ID })
+	nameCoveringTests(u, results)
 	return results, verifyErr
+}
+
+// nameCoveringTests sets the CoveredBy of every result of u that ran, from
+// the tests whose coverage reaches its site.
+func nameCoveringTests(u *unit, results []Mutant) {
+	siteOf := map[int]int{}
+	for s := range u.sites {
+		for _, m := range u.sites[s].Mutants {
+			siteOf[m.ID] = s
+		}
+	}
+	for k := range results {
+		m := &results[k]
+		s, ok := siteOf[m.ID]
+		if !ok || m.Status == NotCovered || m.Status == NotViable || len(u.covering[s]) == 0 {
+			continue
+		}
+		names := make([]string, len(u.covering[s]))
+		for i, t := range u.covering[s] {
+			names[i] = u.tests[t]
+		}
+		slices.Sort(names)
+		m.CoveredBy = names
+	}
 }
 
 // mismatch is a mutant whose outcome in the shared binary differs from its

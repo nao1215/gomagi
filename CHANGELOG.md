@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- A `LIVED` line names the tests that ran the mutant and let it live, the first three and how many more, such as `LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)`: a stronger assertion in one of them kills it. The JSON report lists them all in `coveredBy`, the field of the Stryker schema, for every mutant that ran. They come from the coverage gomagi already gathers, so the run takes no longer.
+
 ### Fixed
 
 - `--diff` left out files git does not track yet, so a pull request's new file was not mutated when the run came before `git add`, as it does in a working tree or in CI steps that generate code. A file that is neither tracked nor ignored now counts as changed in every line.

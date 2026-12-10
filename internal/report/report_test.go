@@ -24,8 +24,8 @@ func results(root string) []engine.Package {
 	return []engine.Package{{
 		ImportPath: "example.com/calc", Module: "example.com/calc", Tests: 3, Build: time.Second, Builds: 3, Runs: 11,
 		Mutants: []engine.Mutant{
-			{ID: 1, Kind: mutant.ConditionalsBoundary, File: file, Line: 3, Column: 7, From: "<", To: "<=", Status: engine.Lived},
-			{ID: 2, Kind: mutant.ConditionalsNegation, File: file, Line: 3, Column: 7, From: "<", To: ">=", Status: engine.Killed, KilledBy: []string{"TestClamp"}},
+			{ID: 1, Kind: mutant.ConditionalsBoundary, File: file, Line: 3, Column: 7, From: "<", To: "<=", Status: engine.Lived, CoveredBy: []string{"TestClamp", "TestMean"}},
+			{ID: 2, Kind: mutant.ConditionalsNegation, File: file, Line: 3, Column: 7, From: "<", To: ">=", Status: engine.Killed, KilledBy: []string{"TestClamp"}, CoveredBy: []string{"TestClamp"}},
 			{ID: 3, Kind: mutant.ArithmeticBase, File: file, Line: 9, Column: 3, From: "+", To: "-", Status: engine.NotCovered},
 			{ID: 4, Kind: mutant.IncrementDecrement, File: file, Line: 12, Column: 2, From: "--", To: "++", Status: engine.Killed, OutOfMemory: true},
 		},
@@ -57,7 +57,7 @@ func TestText(t *testing.T) {
 	if err := Text(&b, root, results(root), 1500*time.Millisecond, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "LIVED CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <=\n\nKilled: 2, Lived: 1, Not covered: 1\nTimed out: 0, Not viable: 0\nMutation score: 66.67%\nMutant coverage: 75.00%\nElapsed: 1.5s\n"
+	want := "LIVED CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <= (covered by TestClamp, TestMean)\n\nKilled: 2, Lived: 1, Not covered: 1\nTimed out: 0, Not viable: 0\nMutation score: 66.67%\nMutant coverage: 75.00%\nElapsed: 1.5s\n"
 	if b.String() != want {
 		t.Errorf("Text:\n%s\nwant:\n%s", b.String(), want)
 	}
@@ -70,7 +70,7 @@ func TestTextInColor(t *testing.T) {
 	if err := Text(&b, root, results(root), 1500*time.Millisecond, true); err != nil {
 		t.Fatal(err)
 	}
-	want := "\x1b[1;31mLIVED\x1b[0m CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <=\n\n" +
+	want := "\x1b[1;31mLIVED\x1b[0m CONDITIONALS_BOUNDARY calc/calc.go:3:7 < -> <= (covered by TestClamp, TestMean)\n\n" +
 		"Killed: \x1b[32m2\x1b[0m, Lived: \x1b[1;31m1\x1b[0m, Not covered: 1\n" +
 		"Timed out: 0, Not viable: 0\n" +
 		"Mutation score: \x1b[1m66.67%\x1b[0m\nMutant coverage: 75.00%\nElapsed: 1.5s\n"
@@ -410,6 +410,39 @@ func TestTextListsALivedMutantAfterAKilledOne(t *testing.T) {
 	}
 	if want := "LIVED ARITHMETIC_BASE a.go:4:5 * -> /\n"; !strings.HasPrefix(b.String(), want) {
 		t.Errorf("Text:\n%s\nwant it to start with:\n%s", b.String(), want)
+	}
+}
+
+// TestTextNamesTheTestsThatReachALivedMutant: a LIVED line names the tests
+// that ran the mutant and let it live, the first three of them, so the line
+// says where a stronger assertion belongs.
+func TestTextNamesTheTestsThatReachALivedMutant(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		coveredBy []string
+		want      string
+	}{
+		{"none, as when only the whole suite ran it", nil, "LIVED ARITHMETIC_BASE a.go:4:5 * -> /\n"},
+		{"one", []string{"TestA"}, "LIVED ARITHMETIC_BASE a.go:4:5 * -> / (covered by TestA)\n"},
+		{"three", []string{"TestA", "TestB", "TestC"}, "LIVED ARITHMETIC_BASE a.go:4:5 * -> / (covered by TestA, TestB, TestC)\n"},
+		{"more than three", []string{"TestA", "TestB", "TestC", "TestD", "TestE"}, "LIVED ARITHMETIC_BASE a.go:4:5 * -> / (covered by TestA, TestB, TestC and 2 more)\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			root := filepath.FromSlash("/r")
+			pkgs := []engine.Package{{Mutants: []engine.Mutant{
+				{Kind: mutant.ArithmeticBase, File: filepath.Join(root, "a.go"), Line: 4, Column: 5, From: "*", To: "/", Status: engine.Lived, CoveredBy: c.coveredBy},
+			}}}
+			var b bytes.Buffer
+			if err := Text(&b, root, pkgs, time.Second, false); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(b.String(), c.want) {
+				t.Errorf("Text:\n%s\nwant it to start with:\n%s", b.String(), c.want)
+			}
+		})
 	}
 }
 
