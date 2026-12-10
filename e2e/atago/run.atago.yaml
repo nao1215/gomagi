@@ -155,6 +155,40 @@ scenarios:
           stdout:
             contains: "Killed: 0, Lived: 0, Not covered: 1"
 
+  - name: in GitHub Actions each lived mutant is a warning on its line
+    steps:
+      - fixture: {path: repo/calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: repo/calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: repo/calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      # The path is from the workspace, the repository root, not from the
+      # directory gomagi runs in.
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: repo/calc
+          env: {GITHUB_ACTIONS: "true", GITHUB_WORKSPACE: "${workdir}/repo"}
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "::warning file=calc/calc.go,line=13,col=7,title=LIVED CONDITIONALS_BOUNDARY::< -> <= survived the tests (covered by TestClamp)\n"
+              - "::warning file=calc/calc.go,line=16,col=7,title=LIVED CONDITIONALS_BOUNDARY::> -> >= survived the tests (covered by TestClamp)\n"
+
+  - name: outside GitHub Actions no warning is written
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: calc
+          env: {GITHUB_ACTIONS: "", GITHUB_WORKSPACE: "${workdir}"}
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            not_contains: "::warning"
+
   - name: --exclude leaves out the files it matches
     steps:
       - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}

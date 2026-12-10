@@ -359,8 +359,13 @@ func flags() ([]flag, error) {
 
 // output runs gomagi run --workers 2 on the fixture module dir, relative to
 // root, and returns what it writes, progress first, as a terminal shows it
-// when both streams go to one place.
+// when both streams go to one place. A terminal is not a GitHub Actions step,
+// so the warnings gomagi writes there are left out, also when docgen itself
+// runs in one.
 func output(root, dir string) (string, error) {
+	if err := os.Unsetenv("GITHUB_ACTIONS"); err != nil {
+		return "", err
+	}
 	wd, err := os.Getwd()
 	if err != nil {
 		return "", err

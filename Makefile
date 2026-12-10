@@ -22,7 +22,7 @@ coverage: ## Write cover.out from the unit tests and the E2E specs combined
 	mkdir -p "$$work/unit" "$$work/e2e" "$$work/bin"; \
 	$(GO) test -cover -covermode=atomic -coverpkg=./... ./... -args -test.gocoverdir="$$work/unit"; \
 	$(GO) build -cover -covermode=atomic -coverpkg=./... -o "$$work/bin/gomagi" ./cmd/gomagi; \
-	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$$work/bin/gomagi" GOCOVERDIR="$$work/e2e" $(ATAGO) run --ci e2e/atago; \
+	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$$work/bin/gomagi" GOCOVERDIR="$$work/e2e" env -u GITHUB_ACTIONS $(ATAGO) run --ci e2e/atago; \
 	$(GO) tool covdata textfmt -i="$$work/unit,$$work/e2e" -o=cover.out; \
 	$(GO) tool cover -func=cover.out | tail -n 1
 
@@ -45,10 +45,10 @@ harai: ## Check for unreachable functions, duplicated statements and misnamed te
 	$(GO) tool harai
 
 e2e: build ## Run the atago specs against the gomagi command
-	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci e2e/atago
+	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" env -u GITHUB_ACTIONS $(ATAGO) run --ci e2e/atago
 
 thirdparty: build ## Run gomagi on the pinned third-party modules (clones them; tens of minutes)
-	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" $(ATAGO) run --ci --parallel 1 e2e/thirdparty
+	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" env -u GITHUB_ACTIONS $(ATAGO) run --ci --parallel 1 e2e/thirdparty
 
 docs: ## Regenerate the parts of README.md and website/content that restate the code
 	$(GO) run ./cmd/internal/docgen

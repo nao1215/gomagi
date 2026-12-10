@@ -513,3 +513,51 @@ func TestHintsResolveTheFirstMutantAndIgnoreMissingOnes(t *testing.T) {
 		t.Errorf("hints=%+v", got)
 	}
 }
+
+// TestAnnotations: each lived mutant becomes a GitHub Actions warning on
+// its line, with the path from the workspace root, so it lands on the line
+// of the pull request even when gomagi ran in a subdirectory. Characters
+// the workflow command syntax reserves are escaped.
+func TestAnnotations(t *testing.T) {
+	t.Parallel()
+	workspace := filepath.FromSlash("/ws")
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{Kind: mutant.ArithmeticBase, File: filepath.Join(workspace, "sub", "a.go"), Line: 1, Column: 2, From: "+", To: "-", Status: engine.Killed},
+		{Kind: mutant.ConditionalsBoundary, File: filepath.Join(workspace, "sub", "a.go"), Line: 4, Column: 5, From: "<", To: "<=", Status: engine.Lived, CoveredBy: []string{"TestA"}},
+		{Kind: mutant.ArithmeticBase, File: filepath.Join(workspace, "sub", "100%,b:c.go"), Line: 7, Column: 1, From: "%", To: "*", Status: engine.Lived},
+	}}}
+	var b bytes.Buffer
+	if err := Annotations(&b, workspace, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	want := "::warning file=sub/a.go,line=4,col=5,title=LIVED CONDITIONALS_BOUNDARY::< -> <= survived the tests (covered by TestA)\n" +
+		"::warning file=sub/100%25%2Cb%3Ac.go,line=7,col=1,title=LIVED ARITHMETIC_BASE::%25 -> * survived the tests\n"
+	if b.String() != want {
+		t.Errorf("Annotations:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// TestAnnotationsThroughASymlink: the workspace can be named through a
+// symbolic link, as /var is /private/var on macOS, while gomagi names the
+// files by the real directory; the path must still start at the workspace.
+func TestAnnotationsThroughASymlink(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(target, "sub"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{Kind: mutant.ArithmeticBase, File: filepath.Join(target, "sub", "a.go"), Line: 4, Column: 5, From: "*", To: "/", Status: engine.Lived},
+	}}}
+	var b bytes.Buffer
+	if err := Annotations(&b, link, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	if want := "::warning file=sub/a.go,line=4,col=5,"; !strings.HasPrefix(b.String(), want) {
+		t.Errorf("Annotations:\n%s\nwant it to start with:\n%s", b.String(), want)
+	}
+}
