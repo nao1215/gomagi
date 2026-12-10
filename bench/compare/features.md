@@ -27,9 +27,9 @@
 [^lines]: StrykerJS takes line ranges written by hand, not a git revision.
 [^counts]: mutmut exports summary counts, not each mutant.
 [^missed]: cargo-mutants exits 2 when any mutant is missed; it has no score threshold.
-[^optin]: gremlins does it with `--test-selection` and `--cross-package`, both off by default; `--cross-package` runs the tests of the importing packages for every mutant, not only the survivors.
-[^recursive]: go-mutesting with `--test-recursive` adds the tests of the packages in the directories below the mutant's, not of the packages that import it elsewhere.
-[^workspace]: cargo-mutants runs the tests of the mutant's own package unless `--test-workspace=true`.
+[^optin]: gremlins does it with --test-selection and --cross-package, both off by default; --cross-package runs the tests of the importing packages for every mutant, not only the survivors.
+[^recursive]: go-mutesting with --test-recursive adds the tests of the packages in the directories below the mutant's, not of the packages that import it elsewhere.
+[^workspace]: cargo-mutants runs the tests of the mutant's own package unless --test-workspace=true.
 [^overlay]: gremlins 0.8.0 runs the tests in the project itself through `go test -overlay`, where 0.7.0 ran them in a copy.
 [^copy]: The tool runs in a copy of the project and deletes the copy, so files written outside the copy, or through a symlink of ooze, stay.
 
