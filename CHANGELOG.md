@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-10
+
 ### Added
 
 - In GitHub Actions, each lived mutant is also written as a warning command on its line, with its path from the repository root, so a pull request shows it in the changed files: `::warning file=calc/calc.go,line=13,col=7,title=LIVED CONDITIONALS_BOUNDARY::< -> <= survived the tests (covered by TestClamp)`. gomagi reads `GITHUB_ACTIONS` and `GITHUB_WORKSPACE`, which every step has; no flag is needed. GitHub shows the first ten warnings of a step.
