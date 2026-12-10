@@ -1463,11 +1463,13 @@ func TestRepeatStartsWithTheLimitTheFirstRunNeeded(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the script needs a POSIX shell")
 	}
-	bin := mutantScript(t, `"1 "*TestA*) sleep 0.6; `+failing("TestA")+";;")
+	// The first run's limit leaves the shell time to start and log the
+	// run: on a busy macOS runner it once took more than 300ms to.
+	bin := mutantScript(t, `"1 "*TestA*) sleep 2; `+failing("TestA")+";;")
 	u := scriptUnit(bin, []string{"TestA"})
 	r := newRunner(Options{}, "", 1)
 	r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
-	run := gotool.Run{Bin: bin, Dir: filepath.Dir(bin), Env: []string{schemata.EnvActive + "=1"}, Args: gotool.Selection{Only: []string{"TestA"}}.Args(), Timeout: 300 * time.Millisecond}
+	run := gotool.Run{Bin: bin, Dir: filepath.Dir(bin), Env: []string{schemata.EnvActive + "=1"}, Args: gotool.Selection{Only: []string{"TestA"}}.Args(), Timeout: time.Second}
 	res, err := r.mutantRun(context.Background(), u, run, share, job{site: -1, m: mutant.Mutant{ID: 1}})
 	if err != nil {
 		t.Fatal(err)
