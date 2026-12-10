@@ -21,14 +21,17 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: |
-              LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
-              LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
-
-              Killed: 22, Lived: 2, Not covered: 2
-              Timed out: 1, Not viable: 0
-              Mutation score: 91.67%
-              Mutant coverage: 92.59%
+            # A HINT line can come between the two on a slow runner, when
+            # one test takes a large share of the time.
+            contains:
+              - |
+                LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <=
+                LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >=
+              - |
+                Killed: 22, Lived: 2, Not covered: 2
+                Timed out: 1, Not viable: 0
+                Mutation score: 91.67%
+                Mutant coverage: 92.59%
           stderr:
             contains: "example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests"
             # No test of calc starts a process, so no survivor runs the
@@ -571,10 +574,9 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: |
-              LIVED ARITHMETIC_BASE dependent.go:15:33 / -> *
-
-              Killed: 0, Lived: 1, Not covered: 0
+            contains:
+              - "LIVED ARITHMETIC_BASE dependent.go:15:33 / -> *\n"
+              - "Killed: 0, Lived: 1, Not covered: 0\n"
           stderr:
             contains: "TestAfterPrepare fails when run alone; it is used only in whole-suite runs"
       - run:
