@@ -304,7 +304,7 @@ func edits(s *mutant.Site) []edit {
 	case mutant.ShapeNegation:
 		op.text = helper("_gomagiNeg", s.TypeArg) + "(" + ids + ", "
 		return []edit{op, ins(s.End, closer, ")")}
-	case mutant.ShapeCall:
+	case mutant.ShapeRemove:
 		return []edit{ins(s.Start, prefix, "if !_gomagiOn("+ids+") { "), ins(s.End, closer, " }")}
 	case mutant.ShapeReturn:
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}

@@ -44,12 +44,15 @@ const (
 	// ZeroReturns makes a return statement return the zero values of the
 	// function's results. It is gomagi's own and one of the Optional kinds.
 	ZeroReturns Kind = "ZERO_RETURNS"
+	// RemoveBlocks empties the body of an if, an else or a case of a switch. It
+	// is one of the Optional kinds.
+	RemoveBlocks Kind = "REMOVE_BLOCKS"
 )
 
 // Optional lists the kinds a run makes only when asked to. They reach code
 // the operators miss, a call whose effect no test checks or a result no
 // test reads, at the cost of more mutants.
-var Optional = []Kind{RemoveCalls, ZeroReturns}
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -74,6 +77,7 @@ var Kinds = []KindChange{
 	{InvertBitwiseAssignments, "the same for `&=`, `\\|=`, `^=`, `&^=`, `<<=` and `>>=`"},
 	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
 	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
+	{RemoveBlocks, "the body of an `if`, an `else` or a case of a `switch` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -102,8 +106,9 @@ const (
 	ShapeAssign
 	// ShapeBitwise rewrites x & y or x << y as a call to a bitwise helper.
 	ShapeBitwise
-	// ShapeCall rewrites a call statement f() as if !switch { f() }.
-	ShapeCall
+	// ShapeRemove rewrites a run of statements, a call statement f() or the
+	// body of a block, as if !switch { f() }.
+	ShapeRemove
 	// ShapeReturn puts if switch { return zero values } before a return
 	// statement.
 	ShapeReturn
@@ -197,7 +202,7 @@ type Site struct {
 // Change returns how a report shows m, a mutant of s: what the source has
 // and what the mutant makes of it.
 func (s *Site) Change(m Mutant) (from, to string) {
-	if s.Shape == ShapeCall || s.Shape == ShapeReturn {
+	if s.Shape == ShapeRemove || s.Shape == ShapeReturn {
 		return s.Text, s.Replacement
 	}
 	return m.From.String(), m.To.String()
@@ -217,7 +222,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
-				site.AnchorLine, site.AnchorColumn = f.anchor(n, stack)
+				site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
 				site.Body = f.loopBody(n, stack)
 				site.Init = packageInit(stack)
 				site.Func = f.enclosingFunc(stack)
@@ -354,6 +359,14 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 	case *ast.ReturnStmt:
 		if slices.Contains(f.optional, ZeroReturns) {
 			return f.zeroReturn(n, stack)
+		}
+	case *ast.BlockStmt:
+		if slices.Contains(f.optional, RemoveBlocks) {
+			return f.ifBlock(n, stack)
+		}
+	case *ast.CaseClause:
+		if slices.Contains(f.optional, RemoveBlocks) {
+			return f.caseBlock(n, stack)
 		}
 	}
 	return Site{}, false
@@ -864,6 +877,23 @@ func (f *finder) anchor(n ast.Node, stack []ast.Node) (int, int) {
 	return p.Line, p.Column
 }
 
+// first returns, for n with parents stack, the node whose statement
+// coverage marks it: the first statement of a block or a case clause,
+// which runs only when the body does, and n itself otherwise.
+func first(n ast.Node, stack []ast.Node) (ast.Node, []ast.Node) {
+	switch b := n.(type) {
+	case *ast.BlockStmt:
+		if len(b.List) > 0 {
+			return b.List[0], append(slices.Clip(stack), n)
+		}
+	case *ast.CaseClause:
+		if len(b.Body) > 0 {
+			return b.Body[0], append(slices.Clip(stack), n)
+		}
+	}
+	return n, stack
+}
+
 // packageInit reports whether stack leads to a package variable's
 // initializer without passing through a function literal.
 func packageInit(stack []ast.Node) bool {
@@ -1134,13 +1164,137 @@ func (f *finder) call(n *ast.ExprStmt, stack []ast.Node) (Site, bool) {
 			return Site{}, false
 		}
 	}
-	s := f.newSite(ShapeCall, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
+	s := f.newSite(ShapeRemove, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 	s.Text, s.Replacement = shorten(types.ExprString(call.Fun))+"()", "removed"
 	if len(call.Args) > 0 {
 		s.Text = shorten(types.ExprString(call.Fun)) + "(...)"
 	}
 	s.Mutants = []Mutant{{Kind: RemoveCalls}}
 	return s, true
+}
+
+// ifBlock finds the mutant that empties b, the body or the else of an if
+// statement.
+func (f *finder) ifBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
+	if len(stack) == 0 {
+		return Site{}, false
+	}
+	ifs, ok := stack[len(stack)-1].(*ast.IfStmt)
+	if !ok || !f.removable(b.List, append(slices.Clip(stack), b), ifs.Else != nil, stack) {
+		return Site{}, false
+	}
+	s := f.block(b.List)
+	s.Text, s.Replacement = "else { … }", "else {}"
+	if ifs.Body == b {
+		cond := "if " + shorten(types.ExprString(ifs.Cond))
+		s.Text, s.Replacement = cond+" { … }", cond+" {}"
+	}
+	return s, true
+}
+
+// caseBlock finds the mutant that empties c, a clause of a switch.
+func (f *finder) caseBlock(c *ast.CaseClause, stack []ast.Node) (Site, bool) {
+	if len(c.Body) == 0 || len(stack) < 2 || !f.removable(c.Body, append(slices.Clip(stack), c), true, stack[:len(stack)-1]) {
+		return Site{}, false
+	}
+	if br, ok := c.Body[len(c.Body)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+		return Site{}, false
+	}
+	s := f.block(c.Body)
+	label := "default:"
+	if c.List != nil {
+		exprs := make([]string, len(c.List))
+		for i, e := range c.List {
+			exprs[i] = types.ExprString(e)
+		}
+		label = "case " + shorten(strings.Join(exprs, ", ")) + ":"
+	}
+	s.Text, s.Replacement = label+" …", label
+	return s, true
+}
+
+// removable reports whether the statements list, with parents stack, can
+// be removed. An empty list cannot, nor one call, which REMOVE_CALLS
+// removes already. When the holder of list, the statement held ends in,
+// may end its function (an if with an else, or a switch), a list that
+// ends the way a function must end stays unless the holder is followed
+// by another statement.
+func (f *finder) removable(list []ast.Stmt, stack []ast.Node, mayEnd bool, held []ast.Node) bool {
+	if len(list) == 0 {
+		return false
+	}
+	if call, ok := list[0].(*ast.ExprStmt); ok && len(list) == 1 && slices.Contains(f.optional, RemoveCalls) {
+		if _, ok := f.call(call, stack); ok {
+			return false
+		}
+	}
+	return !mayEnd || !terminates(list) || !lastInList(held)
+}
+
+// block makes the site that removes list. It sits at the first statement,
+// so coverage counts the runs of the body and not of the statement around
+// it, and a report points at the code the mutant removes.
+func (f *finder) block(list []ast.Stmt) Site {
+	s := f.newSite(ShapeRemove, token.ILLEGAL, list[0].Pos(), list[len(list)-1].End(), list[0].Pos())
+	s.Mutants = []Mutant{{Kind: RemoveBlocks}}
+	return s
+}
+
+// lastInList reports whether the statement stack ends in, with the if
+// statements of an else chain and the labels around it, is the last of a
+// list of statements. Outside a list it reports true.
+func lastInList(stack []ast.Node) bool {
+	i := len(stack) - 1
+	for i > 0 {
+		switch p := stack[i-1].(type) {
+		case *ast.IfStmt:
+			if p.Else != stack[i] {
+				return true
+			}
+		case *ast.LabeledStmt:
+		case *ast.BlockStmt:
+			return len(p.List) > 0 && p.List[len(p.List)-1] == stack[i]
+		case *ast.CaseClause:
+			return len(p.Body) > 0 && p.Body[len(p.Body)-1] == stack[i]
+		case *ast.CommClause:
+			return len(p.Body) > 0 && p.Body[len(p.Body)-1] == stack[i]
+		default:
+			return true
+		}
+		i--
+	}
+	return true
+}
+
+// terminates reports whether list may end in a terminating statement, as
+// the Go specification defines it. A loop, a switch or a select counts,
+// whatever it holds, so a doubt keeps the block.
+func terminates(list []ast.Stmt) bool {
+	if len(list) == 0 {
+		return false
+	}
+	switch n := list[len(list)-1].(type) {
+	case *ast.LabeledStmt:
+		return terminates([]ast.Stmt{n.Stmt})
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BranchStmt:
+		return n.Tok == token.GOTO
+	case *ast.ExprStmt:
+		call, ok := ast.Unparen(n.X).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+		return ok && id.Name == "panic"
+	case *ast.BlockStmt:
+		return terminates(n.List)
+	case *ast.IfStmt:
+		return n.Else != nil && terminates(n.Body.List) && terminates([]ast.Stmt{n.Else})
+	case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return true
+	}
+	return false
 }
 
 // zeroReturn finds the mutant that makes n return the zero values of its
@@ -1275,11 +1429,12 @@ func shorten(text string) string {
 // type checks compile it: the operator token replaced by the mutant's. A
 // binary expression is written as ((x) op (y)), since the new operator may
 // bind more or less tightly than the old one: a || b && c is a || (b && c),
-// not the (a || b) && c that mutating a && b && c means. A removed call
-// goes inside if false { }, and a return of zero values goes in an if true
-// before the return it replaces. No line moves.
+// not the (a || b) && c that mutating a && b && c means. A removed call,
+// or the statements of a removed block, go inside if false { }, and a
+// return of zero values goes in an if true before the return it replaces.
+// No line moves.
 func Apply(source []byte, s *Site, m Mutant) []byte {
-	if s.Shape == ShapeCall {
+	if s.Shape == ShapeRemove {
 		return slices.Concat(source[:s.Start], []byte("if false { "), source[s.Start:s.End], []byte(" }"), source[s.End:])
 	}
 	if s.Shape == ShapeReturn {

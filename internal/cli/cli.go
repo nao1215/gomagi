@@ -73,7 +73,7 @@ tests whose coverage reaches it.
   --exclude-mutators LIST   leave out the kinds of mutant LIST names, comma separated, each as the
                             report names it in lower case with dashes, such as invert-bitwise; may repeat
   --include-mutators LIST   also make the kinds of mutant LIST names that runs leave out unless asked:
-                            remove-calls, zero-returns; may repeat
+                            remove-calls, zero-returns, remove-blocks; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants

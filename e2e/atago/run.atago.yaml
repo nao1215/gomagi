@@ -215,6 +215,22 @@ scenarios:
               - "LIVED ZERO_RETURNS box.go:39:2 return out -> return nil (covered by TestMap)"
               - "Killed: 4, Lived: 4, Not covered: 0"
 
+  - name: --include-mutators remove-blocks empties a block the tests enter without checking
+    steps:
+      - fixture: {path: blocks/go.mod, from: ../../testdata/blocks/go.mod}
+      - fixture: {path: blocks/clamp.go, from: ../../testdata/blocks/clamp.go}
+      - fixture: {path: blocks/clamp_test.go, from: ../../testdata/blocks/clamp_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --include-mutators remove-blocks .
+          cwd: blocks
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "LIVED REMOVE_BLOCKS clamp.go:10:3 if n < lo { … } -> if n < lo {} (covered by TestClamp)"
+              - "Killed: 4, Lived: 4, Not covered: 1"
+
   - name: without --include-mutators no call is removed and no return changed
     steps:
       - fixture: {path: statements/go.mod, from: ../../testdata/statements/go.mod}
