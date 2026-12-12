@@ -143,7 +143,7 @@ The rows from "Reads its settings from a config file" down are what other tools 
 | Lists the mutants without testing them | no, by design [^nolist] | yes | partial [^dry] | no | no | yes | yes | no |
 | Runs one chosen mutant on its own | no, by design [^noone] | yes | yes | no | partial [^range] | no | yes | yes |
 | Mutates string or number literals | no, by design [^noliterals] | no | yes | partial [^literals] | partial [^literals] | partial [^literals] | no | yes |
-| Removes statements, blocks or function bodies | partial [^calls] | no | yes | no | yes | yes | yes | partial [^match] |
+| Removes statements, blocks or function bodies | yes [^calls] | no | yes | no | yes | yes | yes | partial [^match] |
 | Takes mutators the user writes | no, by design [^nocustom] | no | partial [^custom] | yes | no | yes | no | no |
 | Runs a test command the user gives | no, by design [^nocommand] | no | yes | yes | yes | no | no | no |
 | Fails only on survivors missing from a baseline file | no, by design [^nobaseline] | no | yes | no | no | no | no | no |
@@ -166,7 +166,7 @@ The rows from "Reads its settings from a config file" down are what other tools 
 [^dry]: go-mutesting --dry-run counts the mutants per file and mutator without listing them.
 [^range]: StrykerJS narrows `mutate` to a range of lines and columns; it has no mutant id.
 [^literals]: ooze changes numbers only, PIT numbers only with INLINE_CONSTS (off by default), and StrykerJS strings only.
-[^calls]: With `--include-mutators`, gomagi removes a call statement (`remove-calls`) or empties the body of an `if`, an `else`, a loop or a case of a `switch` or a `select` (`remove-blocks`), and removes an assignment or an increment (`remove-assignments`); function bodies stay.
+[^calls]: With `--include-mutators`, gomagi removes a call statement (`remove-calls`) or an assignment or an increment (`remove-assignments`), and empties the body of an `if`, an `else`, a loop or a case of a `switch` or a `select` (`remove-blocks`); `defer`, `go` and send statements and function bodies stay.
 [^match]: mutmut drops a case of a match statement or an argument of a call, not a statement or a block.
 [^custom]: go-mutesting takes a mutator registered in Go code only in a binary built from a clone of go-mutesting.
 [^noconfig]: Flags in the CI workflow are enough.

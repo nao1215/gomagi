@@ -63,7 +63,6 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 | Lists the mutants without testing them | no, by design | yes | partial | no |
 | Runs one chosen mutant on its own | no, by design | yes | yes | no |
 | Mutates string or number literals | no, by design | no | yes | partial |
-| Removes statements, blocks or function bodies | partial | no | yes | no |
 | Takes mutators the user writes | no, by design | no | partial | yes |
 | Runs a test command the user gives | no, by design | no | yes | yes |
 | Fails only on survivors missing from a baseline file | no, by design | no | yes | no |
