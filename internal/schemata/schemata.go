@@ -305,7 +305,10 @@ func edits(s *mutant.Site) []edit {
 		op.text = helper("_gomagiNeg", s.TypeArg) + "(" + ids + ", "
 		return []edit{op, ins(s.End, closer, ")")}
 	case mutant.ShapeRemove:
-		return []edit{ins(s.Start, prefix, "if !_gomagiOn("+ids+") { "), ins(s.End, closer, " }")}
+		// The block holds whole statements, so a site of the same span, such
+		// as the x += y that is the only statement of a removed body, lies
+		// inside it: one more byte of span puts it outside that site.
+		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "if !_gomagiOn(" + ids + ") { "}, {offset: s.End, class: closer, span: span + 1, text: " }"}}
 	case mutant.ShapeReturn:
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}
 	}

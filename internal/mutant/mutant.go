@@ -3,6 +3,7 @@ package mutant
 import (
 	"go/ast"
 	"go/constant"
+	"go/printer"
 	"go/token"
 	"go/types"
 	"slices"
@@ -44,8 +45,8 @@ const (
 	// ZeroReturns makes a return statement return the zero values of the
 	// function's results. It is gomagi's own and one of the Optional kinds.
 	ZeroReturns Kind = "ZERO_RETURNS"
-	// RemoveBlocks empties the body of an if, an else or a case of a switch. It
-	// is one of the Optional kinds.
+	// RemoveBlocks empties the body of an if, an else, a loop or a case of a
+	// switch or a select. It is one of the Optional kinds.
 	RemoveBlocks Kind = "REMOVE_BLOCKS"
 )
 
@@ -77,7 +78,7 @@ var Kinds = []KindChange{
 	{InvertBitwiseAssignments, "the same for `&=`, `\\|=`, `^=`, `&^=`, `<<=` and `>>=`"},
 	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
 	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
-	{RemoveBlocks, "the body of an `if`, an `else` or a case of a `switch` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
+	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -352,6 +353,14 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		return f.assign(n)
 	case *ast.BranchStmt:
 		return f.branch(n, stack)
+	}
+	return f.optionalSite(n, stack)
+}
+
+// optionalSite finds the site of n, with parents stack, that one of the
+// Optional kinds f makes.
+func (f *finder) optionalSite(n ast.Node, stack []ast.Node) (Site, bool) {
+	switch n := n.(type) {
 	case *ast.ExprStmt:
 		if slices.Contains(f.optional, RemoveCalls) {
 			return f.call(n, stack)
@@ -362,11 +371,19 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		}
 	case *ast.BlockStmt:
 		if slices.Contains(f.optional, RemoveBlocks) {
-			return f.ifBlock(n, stack)
+			return f.bodyBlock(n, stack)
 		}
 	case *ast.CaseClause:
 		if slices.Contains(f.optional, RemoveBlocks) {
-			return f.caseBlock(n, stack)
+			return f.caseBlock(n, n.Body, f.caseLabel(n.List), stack)
+		}
+	case *ast.CommClause:
+		if slices.Contains(f.optional, RemoveBlocks) {
+			label := "default:"
+			if n.Comm != nil {
+				label = "case " + shorten(f.source(n.Comm)) + ":"
+			}
+			return f.caseBlock(n, n.Body, label, stack)
 		}
 	}
 	return Site{}, false
@@ -890,6 +907,10 @@ func first(n ast.Node, stack []ast.Node) (ast.Node, []ast.Node) {
 		if len(b.Body) > 0 {
 			return b.Body[0], append(slices.Clip(stack), n)
 		}
+	case *ast.CommClause:
+		if len(b.Body) > 0 {
+			return b.Body[0], append(slices.Clip(stack), n)
+		}
 	}
 	return n, stack
 }
@@ -1173,44 +1194,88 @@ func (f *finder) call(n *ast.ExprStmt, stack []ast.Node) (Site, bool) {
 	return s, true
 }
 
-// ifBlock finds the mutant that empties b, the body or the else of an if
-// statement.
-func (f *finder) ifBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
+// bodyBlock finds the mutant that empties b, the body or the else of an if
+// statement or the body of a loop. A loop ends its function, or does not,
+// whatever its body holds, as the statements of the body stay in the
+// source.
+func (f *finder) bodyBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
 	if len(stack) == 0 {
 		return Site{}, false
 	}
-	ifs, ok := stack[len(stack)-1].(*ast.IfStmt)
-	if !ok || !f.removable(b.List, append(slices.Clip(stack), b), ifs.Else != nil, stack) {
+	var head string
+	mayEnd := false
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.IfStmt:
+		mayEnd = p.Else != nil
+		head = "else"
+		if p.Body == b {
+			head = "if " + shorten(types.ExprString(p.Cond))
+		}
+	case *ast.ForStmt:
+		head = "for"
+		switch {
+		case p.Init != nil || p.Post != nil:
+			head = "for " + shorten(f.source(p.Init)+"; "+f.source(p.Cond)+"; "+f.source(p.Post))
+		case p.Cond != nil:
+			head = "for " + shorten(types.ExprString(p.Cond))
+		}
+	case *ast.RangeStmt:
+		head = "for range " + shorten(types.ExprString(p.X))
+		if p.Key != nil {
+			vars := types.ExprString(p.Key)
+			if p.Value != nil {
+				vars += ", " + types.ExprString(p.Value)
+			}
+			head = "for " + shorten(vars+" "+p.Tok.String()+" range "+types.ExprString(p.X))
+		}
+	default:
+		return Site{}, false
+	}
+	if !f.removable(b.List, append(slices.Clip(stack), b), mayEnd, stack) {
 		return Site{}, false
 	}
 	s := f.block(b.List)
-	s.Text, s.Replacement = "else { … }", "else {}"
-	if ifs.Body == b {
-		cond := "if " + shorten(types.ExprString(ifs.Cond))
-		s.Text, s.Replacement = cond+" { … }", cond+" {}"
-	}
+	s.Text, s.Replacement = head+" { … }", head+" {}"
 	return s, true
 }
 
-// caseBlock finds the mutant that empties c, a clause of a switch.
-func (f *finder) caseBlock(c *ast.CaseClause, stack []ast.Node) (Site, bool) {
-	if len(c.Body) == 0 || len(stack) < 2 || !f.removable(c.Body, append(slices.Clip(stack), c), true, stack[:len(stack)-1]) {
+// caseBlock finds the mutant that empties body, the statements of clause,
+// a clause of a switch or a select shown as label.
+func (f *finder) caseBlock(clause ast.Node, body []ast.Stmt, label string, stack []ast.Node) (Site, bool) {
+	if len(body) == 0 || len(stack) < 2 || !f.removable(body, append(slices.Clip(stack), clause), true, stack[:len(stack)-1]) {
 		return Site{}, false
 	}
-	if br, ok := c.Body[len(c.Body)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+	if br, ok := body[len(body)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
 		return Site{}, false
 	}
-	s := f.block(c.Body)
-	label := "default:"
-	if c.List != nil {
-		exprs := make([]string, len(c.List))
-		for i, e := range c.List {
-			exprs[i] = types.ExprString(e)
-		}
-		label = "case " + shorten(strings.Join(exprs, ", ")) + ":"
-	}
+	s := f.block(body)
 	s.Text, s.Replacement = label+" …", label
 	return s, true
+}
+
+// caseLabel shows the clause of a switch whose expressions are list.
+func (f *finder) caseLabel(list []ast.Expr) string {
+	if list == nil {
+		return "default:"
+	}
+	exprs := make([]string, len(list))
+	for i, e := range list {
+		exprs[i] = types.ExprString(e)
+	}
+	return "case " + shorten(strings.Join(exprs, ", ")) + ":"
+}
+
+// source prints n, a statement of one line such as the init of a for
+// loop, as Go source, or nothing for nil.
+func (f *finder) source(n ast.Node) string {
+	if n == nil {
+		return ""
+	}
+	var b strings.Builder
+	if err := printer.Fprint(&b, f.fset, n); err != nil {
+		return ""
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 // removable reports whether the statements list, with parents stack, can
