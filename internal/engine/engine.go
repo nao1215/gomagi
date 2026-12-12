@@ -249,7 +249,9 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if len(o.Disable) > 0 {
 		keep.Kinds = func(k mutant.Kind) bool { return !slices.Contains(o.Disable, k) }
 	}
-	keep.Optional = o.Enable
+	// An optional kind left out is not made at all, so another kind that
+	// would make the same mutant makes it instead.
+	keep.Optional = slices.DeleteFunc(slices.Clone(o.Enable), func(k mutant.Kind) bool { return slices.Contains(o.Disable, k) })
 	// go list answers while the packages load; a run that ends first stops it.
 	listing, stopListing := context.WithCancel(ctx)
 	defer stopListing()

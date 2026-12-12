@@ -378,6 +378,20 @@ func TestRunRemovesAssignmentsAsSeparateBuildsDo(t *testing.T) {
 	}
 }
 
+// TestRunMakesTheBlockOfAnAssignmentLeftOut: a body of one assignment is
+// REMOVE_ASSIGNMENTS' to remove, and with that kind left out REMOVE_BLOCKS
+// still empties it.
+func TestRunMakesTheBlockOfAnAssignmentLeftOut(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "statements", Options{Enable: []mutant.Kind{mutant.RemoveBlocks, mutant.RemoveAssignments}, Disable: []mutant.Kind{mutant.RemoveAssignments}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := "37:3 REMOVE_BLOCKS for _, x := range xs {}"; got[k] != Lived {
+		t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], Lived, got)
+	}
+}
+
 // TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo: a removed call and a
 // return of zero values run in the shared binary, and every one of them
 // gives the outcome of a build of its own.
