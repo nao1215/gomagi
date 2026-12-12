@@ -21,7 +21,7 @@ Every run makes the first eleven kinds. Their names are those of gremlins, so re
 | `INVERT_BITWISE_ASSIGNMENTS` | the same for `&=`, `\|=`, `^=`, `&^=`, `<<=` and `>>=` |
 | `REMOVE_CALLS` | a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls` |
 | `ZERO_RETURNS` | `return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns` |
-| `REMOVE_BLOCKS` | the body of an `if`, an `else` or a case of a `switch` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` |
+| `REMOVE_BLOCKS` | the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` |
 <!-- END GENERATED: mutants -->
 
 gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=` is only removed, since inverting it gives itself. A constant expression whose mutant the compiler would reject, such as a negative array length, is reported as not viable without being built.

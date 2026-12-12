@@ -16,6 +16,14 @@ import (
 // kinds asked for, and rewrites it.
 func rewrite(t *testing.T, src string, optional ...mutant.Kind) string {
 	t.Helper()
+	out := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sitesOf(t, src, optional...))
+	return string(out["/p/p.go"])
+}
+
+// sitesOf returns the sites Find makes of src, the file /p/p.go of package
+// p, with the optional kinds.
+func sitesOf(t *testing.T, src string, optional ...mutant.Kind) []mutant.Site {
+	t.Helper()
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
 	if err != nil {
@@ -27,9 +35,7 @@ func rewrite(t *testing.T, src string, optional ...mutant.Kind) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, optional...)
-	out := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)
-	return string(out["/p/p.go"])
+	return mutant.Find(fset, []*ast.File{file}, info, pkg, optional...)
 }
 
 // checkWithRuntime adds the helpers to the rewritten source got of package
@@ -312,6 +318,8 @@ func FuzzRewrite(f *testing.F) {
 		"package p\n\nfunc f(a, b bool) bool {\n\treturn a &&\n\t\t!b\n}\n",
 		"package p\n\nfunc f(x, y int) int {\n\tx %= y\n\tx <<= 2\n\treturn x\n}\n",
 		"package p\n\nfunc g(xs []int) int {\n\tfor {\n\t\tif len(xs) == 0 {\n\t\t\tcontinue\n\t\t}\n\t\treturn xs[0]\n\t}\n}\n",
+		"package p\n\nfunc f(n int, ch chan int) int {\n\tfor n > 0 {\n\t\tn -= 2\n\t}\n\tselect {\n\tcase v := <-ch:\n\t\tn = v\n\tdefault:\n\t\tn++\n\t}\n\treturn n\n}\n",
+		"package p\n\nfunc f(xs []int) (n int) {\nL:\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tbreak L\n\t\t}\n\t\tn += x\n\t}\n\treturn\n}\n",
 	}
 	for _, s := range seeds {
 		f.Add(s)
@@ -327,24 +335,34 @@ func FuzzRewrite(f *testing.F) {
 		if err != nil {
 			return
 		}
-		sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
-		got, ok := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
-		if !ok {
-			return
-		}
-		if strings.Count(string(got), "\n") != strings.Count(src, "\n") {
-			t.Fatalf("rewriting changed the number of lines:\n%s", got)
-		}
-		// The engine compiles a site that does not type-check on its own
-		// instead; only a site the finder did not mark is a bug.
-		if err := checkWithRuntime(t, string(got)); err != nil {
-			t.Fatalf("the rewritten source does not type-check: %v\n%s", err, got)
-		}
-		split := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
-		if err := checkWithRuntime(t, string(split)); err != nil {
-			t.Fatalf("the source with switched copies does not type-check: %v\n%s", err, split)
+		// The optional kinds wrap whole statements around the sites of the
+		// others, so they run on top of them.
+		for _, optional := range [][]mutant.Kind{nil, mutant.Optional} {
+			checkFuzzRewrite(t, src, mutant.Find(fset, []*ast.File{file}, info, pkg, optional...))
 		}
 	})
+}
+
+// checkFuzzRewrite fails t when the rewritten forms of src with sites move
+// a line or do not type-check.
+func checkFuzzRewrite(t *testing.T, src string, sites []mutant.Site) {
+	t.Helper()
+	got, ok := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
+	if !ok {
+		return
+	}
+	if strings.Count(string(got), "\n") != strings.Count(src, "\n") {
+		t.Fatalf("rewriting changed the number of lines:\n%s", got)
+	}
+	// The engine compiles a site that does not type-check on its own
+	// instead; only a site the finder did not mark is a bug.
+	if err := checkWithRuntime(t, string(got)); err != nil {
+		t.Fatalf("the rewritten source does not type-check: %v\n%s", err, got)
+	}
+	split := Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"]
+	if err := checkWithRuntime(t, string(split)); err != nil {
+		t.Fatalf("the source with switched copies does not type-check: %v\n%s", err, split)
+	}
 }
 
 // TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne: a function with
@@ -678,5 +696,137 @@ func early(n int) int {
 	}
 	if err := checkWithRuntime(t, got); err != nil {
 		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
+	}
+}
+
+// TestRewriteRemovedBodyOfOneStatement: the block of a removed body that
+// holds one statement, itself rewritten as a helper call over the whole
+// statement, closes after the call it holds.
+func TestRewriteRemovedBodyOfOneStatement(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int, s string) (int, string) {\n\tif n > 0 {\n\t\tn += 2\n\t}\n\tfor range n {\n\t\ts += \"a\"\n\t}\n\treturn n, s\n}\n"
+	want := "package p\n\nfunc f(n int, s string) (int, string) {\n\tif _gomagiGtr(1, 2, n , 0) {\n\t\tif !_gomagiOn(3) { _gomagiAddAssign(4, 5, &(n ), 2) }\n\t}\n\tfor range n {\n\t\tif !_gomagiOn(6) { _gomagiStrAddAssign(7, &(s ), \"a\") }\n\t}\n\treturn n, s\n}\n"
+	got := rewrite(t, src, mutant.RemoveBlocks)
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if err := checkWithRuntime(t, got); err != nil {
+		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
+	}
+}
+
+// TestRewriteLoopAndSelectBlocksCompile: emptied loop bodies and select
+// clauses keep labels, gotos, breaks and continues with their targets, and
+// every optional kind on top of them still type-checks.
+func TestRewriteLoopAndSelectBlocksCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import "iter"
+
+func labeled(xs [][]int) (n int) {
+outer:
+	for _, row := range xs {
+		for _, x := range row {
+			if x < 0 {
+				continue outer
+			}
+			if x == 0 {
+				break outer
+			}
+			n += x
+		}
+	}
+	return
+}
+
+func jumps(n int) int {
+	for i := 0; i < n; i++ {
+	again:
+		n--
+		if n > 100 {
+			goto again
+		}
+	}
+	return n
+}
+
+func forever(ch chan int) int {
+	for {
+		v := <-ch
+		if v > 0 {
+			return v
+		}
+	}
+}
+
+func spin(ch chan int) int {
+	for {
+		select {
+		case v, ok := <-ch:
+			if !ok {
+				return 0
+			}
+			if v > 9 {
+				break
+			}
+			return v
+		default:
+			ch = nil
+		}
+	}
+}
+
+func seq(yield func(int) bool) {
+	for i := range 3 {
+		if !yield(i) {
+			return
+		}
+	}
+}
+
+func pull(s iter.Seq[int]) (sum int) {
+	for v := range s {
+		sum += v
+	}
+	return sum
+}
+
+func nested(n int) int {
+	for n > 0 {
+		for n > 10 {
+			n /= 2
+		}
+	}
+	if n < 0 {
+		for range n {
+			n++
+		}
+	}
+	return n
+}
+
+func closures(fs []func()) {
+	for _, f := range fs {
+		defer f()
+		go f()
+		f()
+	}
+}
+`
+	got := rewrite(t, src, mutant.Optional...)
+	if n := strings.Count(got, "if !_gomagiOn("); n < 15 {
+		t.Errorf("%d statements and blocks removed, want at least 15:\n%s", n, got)
+	}
+	for _, kinds := range [][]mutant.Kind{mutant.Optional, {mutant.RemoveBlocks}} {
+		sites := sitesOf(t, src, kinds...)
+		for name, got := range map[string][]byte{
+			"in place":        inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
+			"switched copies": Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
+		} {
+			if err := checkWithRuntime(t, string(got)); err != nil {
+				t.Errorf("%v %s: rewritten source does not type-check: %v\n%s", kinds, name, err, got)
+			}
+		}
 	}
 }

@@ -220,6 +220,8 @@ scenarios:
       - fixture: {path: blocks/go.mod, from: ../../testdata/blocks/go.mod}
       - fixture: {path: blocks/clamp.go, from: ../../testdata/blocks/clamp.go}
       - fixture: {path: blocks/clamp_test.go, from: ../../testdata/blocks/clamp_test.go}
+      - fixture: {path: blocks/loops.go, from: ../../testdata/blocks/loops.go}
+      - fixture: {path: blocks/loops_test.go, from: ../../testdata/blocks/loops_test.go}
       - run:
           command: ${env:GOMAGI} run --workers 2 --include-mutators remove-blocks .
           cwd: blocks
@@ -229,7 +231,9 @@ scenarios:
           stdout:
             contains:
               - "LIVED REMOVE_BLOCKS clamp.go:10:3 if n < lo { … } -> if n < lo {} (covered by TestClamp)"
-              - "Killed: 4, Lived: 4, Not covered: 1"
+              - "LIVED REMOVE_BLOCKS loops.go:31:3 default: … -> default: (covered by TestPoll)"
+              - "Killed: 12, Lived: 5, Not covered: 1"
+              - "Timed out: 2, Not viable: 0"
 
   - name: without --include-mutators no call is removed and no return changed
     steps:

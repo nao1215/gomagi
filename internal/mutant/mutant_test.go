@@ -862,8 +862,36 @@ func TestFindBlockMutants(t *testing.T) {
 			src:  "package p\n\nfunc f(n int) {\n\tif n > 0 {\n\t}\n\tswitch n {\n\tcase 1:\n\t\tn++\n\t\tfallthrough\n\tcase 2:\n\t}\n\t_ = n\n}\n",
 		},
 		{
-			name: "a loop body and a select clause stay",
-			src:  "package p\n\nfunc f(ch chan int, n int) {\n\tfor n > 0 {\n\t\tn--\n\t}\n\tselect {\n\tcase v := <-ch:\n\t\t_ = v\n\t}\n}\n",
+			name: "the bodies of loops and the clauses of a select are emptied",
+			src:  "package p\n\nfunc f(ch chan int, xs []int, n int) {\n\tfor n > 0 {\n\t\tn--\n\t}\n\tfor i := 0; i < n; i++ {\n\t\tn -= i\n\t}\n\tfor {\n\t\tn++\n\t\tbreak\n\t}\n\tfor i, x := range xs {\n\t\tn += i * x\n\t}\n\tfor range xs {\n\t\tn++\n\t}\n\tselect {\n\tcase v := <-ch:\n\t\tn = v\n\tcase ch <- n:\n\t\tn = 0\n\tdefault:\n\t\tn = 1\n\t}\n\t_ = n\n}\n",
+			want: []string{
+				"REMOVE_BLOCKS 5:3 for n > 0 { … } -> for n > 0 {}",
+				"REMOVE_BLOCKS 8:3 for i := 0; i < n; i++ { … } -> for i := 0; i < n; i++ {}",
+				"REMOVE_BLOCKS 11:3 for { … } -> for {}",
+				"REMOVE_BLOCKS 15:3 for i, x := range xs { … } -> for i, x := range xs {}",
+				"REMOVE_BLOCKS 18:3 for range xs { … } -> for range xs {}",
+				"REMOVE_BLOCKS 22:3 case v := <-ch: … -> case v := <-ch:",
+				"REMOVE_BLOCKS 24:3 case ch <- n: … -> case ch <- n:",
+				"REMOVE_BLOCKS 26:3 default: … -> default:",
+			},
+		},
+		{
+			name: "a loop that ends the function is emptied, as it ends it whatever its body holds",
+			src:  "package p\n\nfunc f(ch chan int) int {\n\tfor {\n\t\tif v := <-ch; v > 0 {\n\t\t\treturn v\n\t\t}\n\t}\n}\n",
+			want: []string{"REMOVE_BLOCKS 5:3 for { … } -> for {}", "REMOVE_BLOCKS 6:4 if v > 0 { … } -> if v > 0 {}"},
+		},
+		{
+			name: "a select that ends the function keeps its clauses",
+			src:  "package p\n\nfunc f(a, b chan int) int {\n\tselect {\n\tcase v := <-a:\n\t\treturn v\n\tcase <-b:\n\t\tpanic(0)\n\tdefault:\n\t\treturn 0\n\t}\n}\n",
+		},
+		{
+			name: "an empty clause of a select stays, and one before a statement that ends the function goes",
+			src:  "package p\n\nfunc f(a chan int) int {\n\tselect {\n\tcase v := <-a:\n\t\treturn v\n\tcase a <- 1:\n\t}\n\treturn 0\n}\n",
+			want: []string{"REMOVE_BLOCKS 6:3 case v := <-a: … -> case v := <-a:"},
+		},
+		{
+			name: "an empty loop body stays",
+			src:  "package p\n\nfunc f(xs []int) {\n\tfor range xs {\n\t}\n}\n",
 		},
 	}
 	for _, c := range cases {
