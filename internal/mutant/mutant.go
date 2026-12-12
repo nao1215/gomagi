@@ -6,6 +6,7 @@ import (
 	"go/printer"
 	"go/token"
 	"go/types"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -48,12 +49,15 @@ const (
 	// RemoveBlocks empties the body of an if, an else, a loop or a case of a
 	// switch or a select. It is one of the Optional kinds.
 	RemoveBlocks Kind = "REMOVE_BLOCKS"
+	// RemoveAssignments removes an assignment, an operator assignment or an
+	// increment or decrement statement. It is one of the Optional kinds.
+	RemoveAssignments Kind = "REMOVE_ASSIGNMENTS"
 )
 
 // Optional lists the kinds a run makes only when asked to. They reach code
-// the operators miss, a call whose effect no test checks or a result no
-// test reads, at the cost of more mutants.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks}
+// the operators miss, such as a call whose effect no test checks or a result
+// or a value no test reads, at the cost of more mutants.
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -79,6 +83,7 @@ var Kinds = []KindChange{
 	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
 	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
 	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
+	{RemoveAssignments, "an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -222,13 +227,17 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
-			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
-				site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
-				site.Body = f.loopBody(n, stack)
-				site.Init = packageInit(stack)
-				site.Func = f.enclosingFunc(stack)
-				site.Loops = f.funcLoops(stack)
-				sites = append(sites, site)
+			// An assignment is a site of its operator and a site of its
+			// removal, which wraps the first.
+			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment} {
+				if site, ok := find(n, stack); ok && !skip(site.Line, site.OpOffset) {
+					site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
+					site.Body = f.loopBody(n, stack)
+					site.Init = packageInit(stack)
+					site.Func = f.enclosingFunc(stack)
+					site.Loops = f.funcLoops(stack)
+					sites = append(sites, site)
+				}
 			}
 			return true
 		})
@@ -936,6 +945,9 @@ func packageInit(stack []ast.Node) bool {
 func (f *finder) loopBody(n ast.Node, stack []ast.Node) [4]int {
 	path := append(slices.Clip(stack), n)
 	for i := len(path) - 2; i >= 0; i-- {
+		if _, ok := path[i].(*ast.FuncLit); ok {
+			return [4]int{}
+		}
 		loop, ok := path[i].(*ast.ForStmt)
 		if !ok {
 			continue
@@ -1203,10 +1215,10 @@ func (f *finder) bodyBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
 		return Site{}, false
 	}
 	var head string
-	mayEnd := false
+	mayEnd, loop := false, true
 	switch p := stack[len(stack)-1].(type) {
 	case *ast.IfStmt:
-		mayEnd = p.Else != nil
+		mayEnd, loop = p.Else != nil, false
 		head = "else"
 		if p.Body == b {
 			head = "if " + shorten(types.ExprString(p.Cond))
@@ -1231,7 +1243,7 @@ func (f *finder) bodyBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
 	default:
 		return Site{}, false
 	}
-	if !f.removable(b.List, append(slices.Clip(stack), b), mayEnd, stack) {
+	if !f.removable(b.List, append(slices.Clip(stack), b), mayEnd, stack) || (loop && onlyLoopControl(b.List)) {
 		return Site{}, false
 	}
 	s := f.block(b.List)
@@ -1239,10 +1251,95 @@ func (f *finder) bodyBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
 	return s, true
 }
 
+// assignment finds the mutant that removes n, an assignment or an increment
+// or decrement statement in a list of statements. A short variable
+// declaration declares what later statements use, and an assignment to
+// blanks only changes nothing but by its calls, so both stay.
+func (f *finder) assignment(n ast.Node, stack []ast.Node) (Site, bool) {
+	if !slices.Contains(f.optional, RemoveAssignments) {
+		return Site{}, false
+	}
+	stmt, ok := n.(ast.Stmt)
+	if !ok || !removableAssignment(stmt) || !listed(stmt, stack) {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeRemove, token.ILLEGAL, stmt.Pos(), stmt.End(), stmt.Pos())
+	s.Text, s.Replacement = shorten(f.source(stmt)), "removed"
+	s.Mutants = []Mutant{{Kind: RemoveAssignments}}
+	return s, true
+}
+
+// removableAssignment reports whether REMOVE_ASSIGNMENTS removes stmt: an
+// increment, a decrement or an assignment that is not a short variable
+// declaration and assigns to something other than _.
+func removableAssignment(stmt ast.Stmt) bool {
+	switch stmt := stmt.(type) {
+	case *ast.IncDecStmt:
+		return true
+	case *ast.AssignStmt:
+		if stmt.Tok == token.DEFINE {
+			return false
+		}
+		return slices.ContainsFunc(stmt.Lhs, func(e ast.Expr) bool {
+			id, ok := ast.Unparen(e).(*ast.Ident)
+			return !ok || id.Name != "_"
+		})
+	}
+	return false
+}
+
+// onlyLoopControl reports whether list, a loop body, holds only an
+// unlabeled break or continue. INVERT_LOOPCTRL changes a break already,
+// and an emptied body does what a continue does.
+func onlyLoopControl(list []ast.Stmt) bool {
+	if len(list) != 1 {
+		return false
+	}
+	br, ok := list[0].(*ast.BranchStmt)
+	return ok && br.Label == nil && (br.Tok == token.BREAK || br.Tok == token.CONTINUE)
+}
+
+// redeclaresHeader reports whether a short variable declaration listed in
+// body names a variable that the header of clause declares: the receive of
+// a select clause or the variable of a type switch. In the clause's own
+// scope it assigns that variable; inside a block around body it would
+// declare another.
+func redeclaresHeader(clause ast.Node, body []ast.Stmt, stack []ast.Node) bool {
+	names := map[string]bool{}
+	var header ast.Stmt
+	switch c := clause.(type) {
+	case *ast.CommClause:
+		header = c.Comm
+	case *ast.CaseClause:
+		if len(stack) >= 2 {
+			if ts, ok := stack[len(stack)-2].(*ast.TypeSwitchStmt); ok {
+				header = ts.Assign
+			}
+		}
+	}
+	if a, ok := header.(*ast.AssignStmt); ok && a.Tok == token.DEFINE {
+		for _, e := range a.Lhs {
+			if id, ok := e.(*ast.Ident); ok {
+				names[id.Name] = true
+			}
+		}
+	}
+	return slices.ContainsFunc(body, func(st ast.Stmt) bool {
+		for l, ok := st.(*ast.LabeledStmt); ok; l, ok = st.(*ast.LabeledStmt) {
+			st = l.Stmt
+		}
+		a, ok := st.(*ast.AssignStmt)
+		return ok && a.Tok == token.DEFINE && slices.ContainsFunc(a.Lhs, func(e ast.Expr) bool {
+			id, ok := e.(*ast.Ident)
+			return ok && names[id.Name]
+		})
+	})
+}
+
 // caseBlock finds the mutant that empties body, the statements of clause,
 // a clause of a switch or a select shown as label.
 func (f *finder) caseBlock(clause ast.Node, body []ast.Stmt, label string, stack []ast.Node) (Site, bool) {
-	if len(body) == 0 || len(stack) < 2 || !f.removable(body, append(slices.Clip(stack), clause), true, stack[:len(stack)-1]) {
+	if len(body) == 0 || len(stack) < 2 || !f.removable(body, append(slices.Clip(stack), clause), true, stack[:len(stack)-1]) || redeclaresHeader(clause, body, stack) {
 		return Site{}, false
 	}
 	if br, ok := body[len(body)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
@@ -1275,12 +1372,15 @@ func (f *finder) source(n ast.Node) string {
 	if err := printer.Fprint(&b, f.fset, n); err != nil {
 		return ""
 	}
-	return strings.Join(strings.Fields(b.String()), " ")
+	return lineBreaks.ReplaceAllString(b.String(), " ")
 }
 
+// lineBreaks matches a line break and the indentation around it.
+var lineBreaks = regexp.MustCompile(`[ \t]*\n\s*`)
+
 // removable reports whether the statements list, with parents stack, can
-// be removed. An empty list cannot, nor one call, which REMOVE_CALLS
-// removes already. When the holder of list, the statement held ends in,
+// be removed. An empty list cannot, nor one call or one assignment, which
+// REMOVE_CALLS or REMOVE_ASSIGNMENTS removes already. When the holder of list, the statement held ends in,
 // may end its function (an if with an else, or a switch), a list that
 // ends the way a function must end stays unless the holder is followed
 // by another statement.
@@ -1292,6 +1392,9 @@ func (f *finder) removable(list []ast.Stmt, stack []ast.Node, mayEnd bool, held 
 		if _, ok := f.call(call, stack); ok {
 			return false
 		}
+	}
+	if len(list) == 1 && slices.Contains(f.optional, RemoveAssignments) && removableAssignment(list[0]) {
+		return false
 	}
 	return !mayEnd || !terminates(list) || !lastInList(held)
 }
@@ -1318,11 +1421,11 @@ func lastInList(stack []ast.Node) bool {
 			}
 		case *ast.LabeledStmt:
 		case *ast.BlockStmt:
-			return len(p.List) > 0 && p.List[len(p.List)-1] == stack[i]
+			return lastStmt(p.List) == stack[i]
 		case *ast.CaseClause:
-			return len(p.Body) > 0 && p.Body[len(p.Body)-1] == stack[i]
+			return lastStmt(p.Body) == stack[i]
 		case *ast.CommClause:
-			return len(p.Body) > 0 && p.Body[len(p.Body)-1] == stack[i]
+			return lastStmt(p.Body) == stack[i]
 		default:
 			return true
 		}
@@ -1335,10 +1438,11 @@ func lastInList(stack []ast.Node) bool {
 // the Go specification defines it. A loop, a switch or a select counts,
 // whatever it holds, so a doubt keeps the block.
 func terminates(list []ast.Stmt) bool {
-	if len(list) == 0 {
+	last := lastStmt(list)
+	if last == nil {
 		return false
 	}
-	switch n := list[len(list)-1].(type) {
+	switch n := last.(type) {
 	case *ast.LabeledStmt:
 		return terminates([]ast.Stmt{n.Stmt})
 	case *ast.ReturnStmt:
@@ -1360,6 +1464,17 @@ func terminates(list []ast.Stmt) bool {
 		return true
 	}
 	return false
+}
+
+// lastStmt returns the last statement of list that is not empty, as the Go
+// specification counts it for a terminating statement, or nil.
+func lastStmt(list []ast.Stmt) ast.Stmt {
+	for _, st := range slices.Backward(list) {
+		if _, empty := st.(*ast.EmptyStmt); !empty {
+			return st
+		}
+	}
+	return nil
 }
 
 // zeroReturn finds the mutant that makes n return the zero values of its

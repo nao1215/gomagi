@@ -972,3 +972,110 @@ func TestApplyBlockMutant(t *testing.T) {
 	}
 	t.Error("no REMOVE_BLOCKS site")
 }
+
+func TestFindAssignmentMutants(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "an assignment, an operator assignment and an increment are removed",
+			src:  "package p\n\nfunc f(n int, p *int, m map[string]int) int {\n\tn = 3\n\tn += 2\n\tn++\n\t*p = n\n\tm[\"a\"] = n\n\tn, *p = *p, n\n\treturn n\n}\n",
+			want: []string{
+				"REMOVE_ASSIGNMENTS 4:2 n = 3 -> removed",
+				"REMOVE_ASSIGNMENTS 5:2 n += 2 -> removed",
+				"REMOVE_ASSIGNMENTS 6:2 n++ -> removed",
+				"REMOVE_ASSIGNMENTS 7:2 *p = n -> removed",
+				"REMOVE_ASSIGNMENTS 8:2 m[\"a\"] = n -> removed",
+				"REMOVE_ASSIGNMENTS 9:2 n, *p = *p, n -> removed",
+			},
+		},
+		{
+			name: "a declaration, an assignment to blanks only and a statement outside a list stay",
+			src:  "package p\n\nfunc f(xs []int, g func() int) {\n\tn := 1\n\t_ = n\n\t_, _ = g(), n\n\tfor i := 0; i < len(xs); i++ {\n\t}\n\tif n = g(); n > 0 {\n\t}\n\tselect {\n\tcase n = <-make(chan int):\n\t}\n}\n",
+		},
+		{
+			name: "a labeled assignment is removed behind its label",
+			src:  "package p\n\nfunc f(n int) int {\nL:\n\tn--\n\tif n > 0 {\n\t\tgoto L\n\t}\n\treturn n\n}\n",
+			want: []string{"REMOVE_ASSIGNMENTS 5:2 n-- -> removed"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := optionalMutants(t, c.src, RemoveAssignments); !slices.Equal(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestFindLeavesABlockOfOneAssignmentToRemoveAssignments: the two kinds
+// would make the same mutant.
+func TestFindLeavesABlockOfOneAssignmentToRemoveAssignments(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tn = 0\n\t}\n\treturn n\n}\n"
+	want := []string{"REMOVE_ASSIGNMENTS 5:3 n = 0 -> removed"}
+	if got := optionalMutants(t, src, RemoveBlocks, RemoveAssignments); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestFindKeepsBlocksWhoseRemovalChangesTheProgram: a block gomagi wraps
+// must behave as before with no mutant active and must still compile.
+func TestFindKeepsBlocksWhoseRemovalChangesTheProgram(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "a clause whose body redeclares a variable of its header stays, as a block around it would declare a new one",
+			src:  "package p\n\nfunc f(ch chan int, x any) (out [2]int) {\n\tselect {\n\tcase v := <-ch:\n\t\tv, p := 2, &v\n\t\tout = [2]int{v, *p}\n\t}\n\tswitch v := x.(type) {\n\tcase int:\n\t\tv, w := 2, v\n\t\tout = [2]int{v, w}\n\tcase string:\n\t\tw := len(v)\n\t\tout[0] = w\n\t}\n\treturn\n}\n",
+			want: []string{"REMOVE_BLOCKS 14:3 case string: … -> case string:"},
+		},
+		{
+			name: "a trailing empty statement does not hide the statement that ends the function",
+			src:  "package p\n\nfunc f(ch chan int) int {\n\tselect {\n\tcase <-ch:\n\t\treturn 1\n\t\t;\n\t}\n\t;\n}\n",
+		},
+		{
+			name: "a loop body of only a break or a continue stays, as INVERT_LOOPCTRL changes it already or emptying it changes nothing",
+			src:  "package p\n\nfunc f(n int) int {\n\tfor ; n < 3; n++ {\n\t\tbreak\n\t}\n\tfor ; n < 6; n++ {\n\t\tcontinue\n\t}\n\treturn n\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := optionalMutants(t, c.src, RemoveBlocks); !slices.Equal(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestFindShowsAnAssignmentAsWritten: the report shows the source of the
+// statement, spaces inside a literal included.
+func TestFindShowsAnAssignmentAsWritten(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f() (s string) {\n\ts = \"a  b\"\n\ts += `c\n  d`\n\treturn\n}\n"
+	want := []string{"REMOVE_ASSIGNMENTS 4:2 s = \"a  b\" -> removed", "REMOVE_ASSIGNMENTS 5:2 s += `c d` -> removed"}
+	if got := optionalMutants(t, src, RemoveAssignments); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestFindDoesNotCountALoopBodyForAFunctionLiteralInTheCondition: a
+// function literal in the condition of a loop runs when it is called, not
+// once per iteration.
+func TestFindDoesNotCountALoopBodyForAFunctionLiteralInTheCondition(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(step func(func()) bool) (n int) {\n\tfor step(func() { n = 1 }) {\n\t\tbreak\n\t}\n\treturn\n}\n"
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveAssignments) {
+		if s.Mutants[0].Kind == RemoveAssignments && s.Body != [4]int{} {
+			t.Errorf("the assignment in the function literal takes the loop body %v", s.Body)
+		}
+	}
+}

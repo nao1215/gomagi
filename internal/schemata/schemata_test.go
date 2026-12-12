@@ -319,6 +319,7 @@ func FuzzRewrite(f *testing.F) {
 		"package p\n\nfunc f(x, y int) int {\n\tx %= y\n\tx <<= 2\n\treturn x\n}\n",
 		"package p\n\nfunc g(xs []int) int {\n\tfor {\n\t\tif len(xs) == 0 {\n\t\t\tcontinue\n\t\t}\n\t\treturn xs[0]\n\t}\n}\n",
 		"package p\n\nfunc f(n int, ch chan int) int {\n\tfor n > 0 {\n\t\tn -= 2\n\t}\n\tselect {\n\tcase v := <-ch:\n\t\tn = v\n\tdefault:\n\t\tn++\n\t}\n\treturn n\n}\n",
+		"package p\n\nfunc f(n int, m map[int]int) int {\n\tn += 3\n\tm[n]++\n\tn, m[0] = m[1], n\n\treturn n\n}\n",
 		"package p\n\nfunc f(xs []int) (n int) {\nL:\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tbreak L\n\t\t}\n\t\tn += x\n\t}\n\treturn\n}\n",
 	}
 	for _, s := range seeds {
@@ -541,12 +542,12 @@ func TestRewriteStatementSites(t *testing.T) {
 		{
 			name: "the statements of a removed if body go in a block that runs unless its mutant is active, with their own switches",
 			src:  "package p\n\nfunc f(n int, g func(int)) {\n\tif n > 0 {\n\t\tn++\n\t\tg(n)\n\t}\n}\n",
-			want: "package p\n\nfunc f(n int, g func(int)) {\n\tif _gomagiGtr(1, 2, n , 0) {\n\t\tif !_gomagiOn(3) { _gomagiInc(4, &(n))\n\t\tif !_gomagiOn(5) { g(n) } }\n\t}\n}\n",
+			want: "package p\n\nfunc f(n int, g func(int)) {\n\tif _gomagiGtr(1, 2, n , 0) {\n\t\tif !_gomagiOn(3) { if !_gomagiOn(4) { _gomagiInc(5, &(n)) }\n\t\tif !_gomagiOn(6) { g(n) } }\n\t}\n}\n",
 		},
 		{
 			name: "a removed case clause keeps a label and the goto to it together",
 			src:  "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tn--\n\tL:\n\t\tif n > 9 {\n\t\t\tgoto L\n\t\t}\n\t}\n\treturn n\n}\n",
-			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { _gomagiDec(2, &(n))\n\tL:\n\t\tif _gomagiGtr(3, 4, n , 9) {\n\t\t\tif !_gomagiOn(5) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(6) { return *new(int) }; return n\n}\n",
+			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { if !_gomagiOn(2) { _gomagiDec(3, &(n)) }\n\tL:\n\t\tif _gomagiGtr(4, 5, n , 9) {\n\t\t\tif !_gomagiOn(6) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(7) { return *new(int) }; return n\n}\n",
 		},
 	}
 	for _, c := range cases {
@@ -818,7 +819,14 @@ func closures(fs []func()) {
 	if n := strings.Count(got, "if !_gomagiOn("); n < 15 {
 		t.Errorf("%d statements and blocks removed, want at least 15:\n%s", n, got)
 	}
-	for _, kinds := range [][]mutant.Kind{mutant.Optional, {mutant.RemoveBlocks}} {
+	checkEveryRewrite(t, src, mutant.RemoveBlocks)
+}
+
+// checkEveryRewrite fails t when src, rewritten with kind alone or with
+// every optional kind, in place or in switched copies, does not type-check.
+func checkEveryRewrite(t *testing.T, src string, kind mutant.Kind) {
+	t.Helper()
+	for _, kinds := range [][]mutant.Kind{mutant.Optional, {kind}} {
 		sites := sitesOf(t, src, kinds...)
 		for name, got := range map[string][]byte{
 			"in place":        inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
@@ -829,4 +837,85 @@ func closures(fs []func()) {
 			}
 		}
 	}
+}
+
+// TestRewriteRemovedAssignment: a removed assignment goes in a block that
+// runs unless its mutant is active, around the helper of its operator.
+func TestRewriteRemovedAssignment(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int, s string) (int, string) {\n\tn += 2\n\tn++\n\ts = s + \"a\"\n\treturn n, s\n}\n"
+	want := "package p\n\nfunc f(n int, s string) (int, string) {\n\tif !_gomagiOn(1) { _gomagiAddAssign(2, 3, &(n ), 2) }\n\tif !_gomagiOn(4) { _gomagiInc(5, &(n)) }\n\tif !_gomagiOn(6) { s = s + \"a\" }\n\treturn n, s\n}\n"
+	got := rewrite(t, src, mutant.RemoveAssignments)
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	if err := checkWithRuntime(t, got); err != nil {
+		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
+	}
+}
+
+// TestRewriteAssignmentSitesCompile: removed assignments of every form,
+// beside the operators they hold, sites built one at a time and labels,
+// type-check with every optional kind, in place and in switched copies.
+func TestRewriteAssignmentSitesCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type point struct{ x, y int }
+
+func forms(n int, p *point, m map[string]int, xs []int, s string, sh uint) (int, string) {
+	n = 3
+	n += 2
+	n -= len(xs)
+	n *= 2
+	n %= 7
+	n <<= sh
+	n &^= 1
+	n++
+	n--
+	p.x = n
+	p.y++
+	*p = point{n, n}
+	m["a"] = n
+	m["a"] += n
+	m["b"]++
+	xs[0] = n
+	xs[1] -= xs[0]
+	s += "a"
+	s = s + "b"
+	n, p.x = p.x, n
+	var ok bool
+	n, ok = m["c"]
+	_ = ok
+	_, n = 0, n
+	return n, s
+}
+
+func labeled(n int) int {
+again:
+	n--
+	if n > 10 {
+		goto again
+	}
+	for i := 0; i < n; i++ {
+		n -= i
+	}
+	return n
+}
+
+func received(ch chan int) (v int) {
+	v = <-ch
+	select {
+	case v = <-ch:
+		v++
+	default:
+	}
+	return
+}
+`
+	got := rewrite(t, src, mutant.RemoveAssignments)
+	if n := strings.Count(got, "if !_gomagiOn("); n < 25 {
+		t.Errorf("%d assignments removed, want at least 25:\n%s", n, got)
+	}
+	checkEveryRewrite(t, src, mutant.RemoveAssignments)
 }

@@ -235,6 +235,23 @@ scenarios:
               - "Killed: 12, Lived: 5, Not covered: 1"
               - "Timed out: 2, Not viable: 0"
 
+  - name: --include-mutators remove-assignments removes an assignment no test reads
+    steps:
+      - fixture: {path: assignments/go.mod, from: ../../testdata/assignments/go.mod}
+      - fixture: {path: assignments/counter.go, from: ../../testdata/assignments/counter.go}
+      - fixture: {path: assignments/counter_test.go, from: ../../testdata/assignments/counter_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --include-mutators remove-assignments .
+          cwd: assignments
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "LIVED REMOVE_ASSIGNMENTS counter.go:33:2 c.resets++ -> removed (covered by TestCounter)"
+              - "Killed: 7, Lived: 5, Not covered: 0"
+              - "Timed out: 2, Not viable: 0"
+
   - name: without --include-mutators no call is removed and no return changed
     steps:
       - fixture: {path: statements/go.mod, from: ../../testdata/statements/go.mod}
