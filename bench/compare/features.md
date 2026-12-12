@@ -17,14 +17,14 @@
 | Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
 | Undoes files the mutants wrote into the project | yes [^guard] | no [^overlay] | no | partial [^copy] | partial [^copy] | no | partial [^copy] | partial [^copy] |
 | Reuses the results of a previous run | yes [^cache] | no | no | no | yes | yes | yes | yes |
-| Reads its settings from a config file | no | yes | yes | partial [^code] | yes | yes | yes | yes |
-| Lists the mutants without testing them | no | yes | partial [^dry] | no | no | yes | yes | no |
-| Runs one chosen mutant on its own | no | yes | yes | no | partial [^range] | no | yes | yes |
-| Mutates string or number literals | no | no | yes | partial [^literals] | partial [^literals] | partial [^literals] | no | yes |
+| Reads its settings from a config file | no, by design [^noconfig] | yes | yes | partial [^code] | yes | yes | yes | yes |
+| Lists the mutants without testing them | no, by design [^nolist] | yes | partial [^dry] | no | no | yes | yes | no |
+| Runs one chosen mutant on its own | no, by design [^noone] | yes | yes | no | partial [^range] | no | yes | yes |
+| Mutates string or number literals | no, by design [^noliterals] | no | yes | partial [^literals] | partial [^literals] | partial [^literals] | no | yes |
 | Removes statements, blocks or function bodies | partial [^calls] | no | yes | no | yes | yes | yes | partial [^match] |
-| Takes mutators the user writes | no | no | partial [^custom] | yes | no | yes | no | no |
-| Runs a test command the user gives | no | no | yes | yes | yes | no | no | no |
-| Fails only on survivors missing from a baseline file | no | no | yes | no | no | no | no | no |
+| Takes mutators the user writes | no, by design [^nocustom] | no | partial [^custom] | yes | no | yes | no | no |
+| Runs a test command the user gives | no, by design [^nocommand] | no | yes | yes | yes | no | no | no |
+| Fails only on survivors missing from a baseline file | no, by design [^nobaseline] | no | yes | no | no | no | no | no |
 
 [^const]: gomagi builds a mutant of a constant declaration or an array length on its own.
 [^cache]: Per package, with `--cache`; off by default.
@@ -47,5 +47,12 @@
 [^calls]: gomagi removes a statement that only calls a function with `--include-mutators remove-calls`, and with `zero-returns` makes a function return zero values.
 [^match]: mutmut drops a case of a match statement or an argument of a call, not a statement or a block.
 [^custom]: go-mutesting takes a mutator registered in Go code only in a binary built from a clone of go-mutesting.
+[^noconfig]: Flags in the CI workflow are enough.
+[^nolist]: Each package line counts its mutants, and a run takes seconds.
+[^noone]: Running the package again takes seconds, and `--cache-mutants` keeps the unchanged outcomes.
+[^noliterals]: Most of them no test can kill, and they slow every run.
+[^nocustom]: Each kind must keep line numbers and evaluation order, which gomagi tests kind by kind.
+[^nocommand]: Choosing tests by coverage needs gomagi's own test binary.
+[^nobaseline]: `--diff` with `--min-score` already fails a pull request only on its own lines.
 
 Checked against each tool's documentation, CLI help or source at the version in the header, on 2026-11-30, gremlins again at 0.7.0 on 2026-12-05 and at 0.8.0 on 2026-12-10; the rows from the config file down on 2026-12-12. go-mutesting is the jonbaldie fork, which continues avito-tech/go-mutesting.
