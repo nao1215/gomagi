@@ -7,6 +7,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Added
 
 - `--include-mutators remove-blocks` empties the body of an `if`, an `else`, a `for` loop or a case of a `switch` or a `select`, which finds a block a test enters without checking what it did: `LIVED REMOVE_BLOCKS clamp.go:10:3 if n < lo { … } -> if n < lo {}`. A block the function needs to end, as in an `if` and `else` that both return at its end, stays, and so does a clause that falls through. A loop its emptied body leaves endless is reported as timed out. Like `remove-calls`, it switches in the shared binary, and a run without the flag makes the same mutants as before.
+- `--include-mutators remove-assignments` removes an assignment, an operator assignment or an increment or decrement statement, which finds a value no test reads: `LIVED REMOVE_ASSIGNMENTS counter.go:33:2 c.resets++ -> removed`. A short variable declaration and an assignment to `_` only stay, and a body of one assignment is left to it when `remove-blocks` is on too.
 
 ## [0.6.1] - 2026-12-11
 

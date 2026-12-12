@@ -48,12 +48,15 @@ const (
 	// RemoveBlocks empties the body of an if, an else, a loop or a case of a
 	// switch or a select. It is one of the Optional kinds.
 	RemoveBlocks Kind = "REMOVE_BLOCKS"
+	// RemoveAssignments removes an assignment, an operator assignment or an
+	// increment or decrement statement. It is one of the Optional kinds.
+	RemoveAssignments Kind = "REMOVE_ASSIGNMENTS"
 )
 
 // Optional lists the kinds a run makes only when asked to. They reach code
-// the operators miss, a call whose effect no test checks or a result no
-// test reads, at the cost of more mutants.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks}
+// the operators miss, such as a call whose effect no test checks or a result
+// or a value no test reads, at the cost of more mutants.
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -79,6 +82,7 @@ var Kinds = []KindChange{
 	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
 	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
 	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
+	{RemoveAssignments, "an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -222,13 +226,17 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
-			if site, ok := f.site(n, stack); ok && !skip(site.Line, site.OpOffset) {
-				site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
-				site.Body = f.loopBody(n, stack)
-				site.Init = packageInit(stack)
-				site.Func = f.enclosingFunc(stack)
-				site.Loops = f.funcLoops(stack)
-				sites = append(sites, site)
+			// An assignment is a site of its operator and a site of its
+			// removal, which wraps the first.
+			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment} {
+				if site, ok := find(n, stack); ok && !skip(site.Line, site.OpOffset) {
+					site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
+					site.Body = f.loopBody(n, stack)
+					site.Init = packageInit(stack)
+					site.Func = f.enclosingFunc(stack)
+					site.Loops = f.funcLoops(stack)
+					sites = append(sites, site)
+				}
 			}
 			return true
 		})
@@ -1239,6 +1247,43 @@ func (f *finder) bodyBlock(b *ast.BlockStmt, stack []ast.Node) (Site, bool) {
 	return s, true
 }
 
+// assignment finds the mutant that removes n, an assignment or an increment
+// or decrement statement in a list of statements. A short variable
+// declaration declares what later statements use, and an assignment to
+// blanks only changes nothing but by its calls, so both stay.
+func (f *finder) assignment(n ast.Node, stack []ast.Node) (Site, bool) {
+	if !slices.Contains(f.optional, RemoveAssignments) {
+		return Site{}, false
+	}
+	stmt, ok := n.(ast.Stmt)
+	if !ok || !removableAssignment(stmt) || !listed(stmt, stack) {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeRemove, token.ILLEGAL, stmt.Pos(), stmt.End(), stmt.Pos())
+	s.Text, s.Replacement = shorten(f.source(stmt)), "removed"
+	s.Mutants = []Mutant{{Kind: RemoveAssignments}}
+	return s, true
+}
+
+// removableAssignment reports whether REMOVE_ASSIGNMENTS removes stmt: an
+// increment, a decrement or an assignment that is not a short variable
+// declaration and assigns to something other than _.
+func removableAssignment(stmt ast.Stmt) bool {
+	switch stmt := stmt.(type) {
+	case *ast.IncDecStmt:
+		return true
+	case *ast.AssignStmt:
+		if stmt.Tok == token.DEFINE {
+			return false
+		}
+		return slices.ContainsFunc(stmt.Lhs, func(e ast.Expr) bool {
+			id, ok := ast.Unparen(e).(*ast.Ident)
+			return !ok || id.Name != "_"
+		})
+	}
+	return false
+}
+
 // caseBlock finds the mutant that empties body, the statements of clause,
 // a clause of a switch or a select shown as label.
 func (f *finder) caseBlock(clause ast.Node, body []ast.Stmt, label string, stack []ast.Node) (Site, bool) {
@@ -1279,8 +1324,8 @@ func (f *finder) source(n ast.Node) string {
 }
 
 // removable reports whether the statements list, with parents stack, can
-// be removed. An empty list cannot, nor one call, which REMOVE_CALLS
-// removes already. When the holder of list, the statement held ends in,
+// be removed. An empty list cannot, nor one call or one assignment, which
+// REMOVE_CALLS or REMOVE_ASSIGNMENTS removes already. When the holder of list, the statement held ends in,
 // may end its function (an if with an else, or a switch), a list that
 // ends the way a function must end stays unless the holder is followed
 // by another statement.
@@ -1292,6 +1337,9 @@ func (f *finder) removable(list []ast.Stmt, stack []ast.Node, mayEnd bool, held 
 		if _, ok := f.call(call, stack); ok {
 			return false
 		}
+	}
+	if len(list) == 1 && slices.Contains(f.optional, RemoveAssignments) && removableAssignment(list[0]) {
+		return false
 	}
 	return !mayEnd || !terminates(list) || !lastInList(held)
 }

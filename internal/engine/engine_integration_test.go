@@ -352,6 +352,32 @@ func TestRunEmptiesLoopsAndSelectClausesAsSeparateBuildsDo(t *testing.T) {
 	}
 }
 
+// TestRunRemovesAssignmentsAsSeparateBuildsDo: a removed assignment no
+// test reads lives, one around a map element whose increment builds on its
+// own is killed, and one that leaves a loop endless stops by the count, each
+// with the outcome of a build of its own.
+func TestRunRemovesAssignmentsAsSeparateBuildsDo(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "assignments", Options{Verify: 100, Enable: []mutant.Kind{mutant.RemoveAssignments}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Status{
+		"20:2 REMOVE_ASSIGNMENTS removed": Killed,
+		"21:2 REMOVE_ASSIGNMENTS removed": Lived,
+		"31:2 REMOVE_ASSIGNMENTS removed": Killed,
+		"32:2 REMOVE_ASSIGNMENTS removed": Lived,
+		"33:2 REMOVE_ASSIGNMENTS removed": Lived,
+		"40:3 REMOVE_ASSIGNMENTS removed": TimedOut,
+		"41:3 REMOVE_ASSIGNMENTS removed": Killed,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], w, got)
+		}
+	}
+}
+
 // TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo: a removed call and a
 // return of zero values run in the shared binary, and every one of them
 // gives the outcome of a build of its own.
@@ -364,6 +390,8 @@ func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 	want := map[string]Status{
 		"15:2 REMOVE_CALLS removed":                       Killed,
 		"16:2 REMOVE_CALLS removed":                       Lived,
+		"19:32 REMOVE_ASSIGNMENTS removed":                Killed,
+		"21:25 REMOVE_ASSIGNMENTS removed":                Lived,
 		"21:32 INCREMENT_DECREMENT --":                    Lived,
 		"26:3 REMOVE_BLOCKS for i, v := range b.items {}": Killed,
 		"26:8 CONDITIONALS_NEGATION !=":                   Killed,
@@ -371,7 +399,7 @@ func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 		"27:4 ZERO_RETURNS return 0, nil":                 Killed,
 		"30:2 ZERO_RETURNS return 0, nil":                 Killed,
 		"30:9 INVERT_NEGATIVES +":                         Lived,
-		"37:3 REMOVE_BLOCKS for _, x := range xs {}":      Lived,
+		"37:3 REMOVE_ASSIGNMENTS removed":                 Lived,
 		"39:2 ZERO_RETURNS return nil":                    Lived,
 	}
 	if !maps.Equal(got, want) {

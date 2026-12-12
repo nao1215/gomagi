@@ -972,3 +972,53 @@ func TestApplyBlockMutant(t *testing.T) {
 	}
 	t.Error("no REMOVE_BLOCKS site")
 }
+
+func TestFindAssignmentMutants(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "an assignment, an operator assignment and an increment are removed",
+			src:  "package p\n\nfunc f(n int, p *int, m map[string]int) int {\n\tn = 3\n\tn += 2\n\tn++\n\t*p = n\n\tm[\"a\"] = n\n\tn, *p = *p, n\n\treturn n\n}\n",
+			want: []string{
+				"REMOVE_ASSIGNMENTS 4:2 n = 3 -> removed",
+				"REMOVE_ASSIGNMENTS 5:2 n += 2 -> removed",
+				"REMOVE_ASSIGNMENTS 6:2 n++ -> removed",
+				"REMOVE_ASSIGNMENTS 7:2 *p = n -> removed",
+				"REMOVE_ASSIGNMENTS 8:2 m[\"a\"] = n -> removed",
+				"REMOVE_ASSIGNMENTS 9:2 n, *p = *p, n -> removed",
+			},
+		},
+		{
+			name: "a declaration, an assignment to blanks only and a statement outside a list stay",
+			src:  "package p\n\nfunc f(xs []int, g func() int) {\n\tn := 1\n\t_ = n\n\t_, _ = g(), n\n\tfor i := 0; i < len(xs); i++ {\n\t}\n\tif n = g(); n > 0 {\n\t}\n\tselect {\n\tcase n = <-make(chan int):\n\t}\n}\n",
+		},
+		{
+			name: "a labeled assignment is removed behind its label",
+			src:  "package p\n\nfunc f(n int) int {\nL:\n\tn--\n\tif n > 0 {\n\t\tgoto L\n\t}\n\treturn n\n}\n",
+			want: []string{"REMOVE_ASSIGNMENTS 5:2 n-- -> removed"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := optionalMutants(t, c.src, RemoveAssignments); !slices.Equal(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestFindLeavesABlockOfOneAssignmentToRemoveAssignments: the two kinds
+// would make the same mutant.
+func TestFindLeavesABlockOfOneAssignmentToRemoveAssignments(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tn = 0\n\t}\n\treturn n\n}\n"
+	want := []string{"REMOVE_ASSIGNMENTS 5:3 n = 0 -> removed"}
+	if got := optionalMutants(t, src, RemoveBlocks, RemoveAssignments); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
