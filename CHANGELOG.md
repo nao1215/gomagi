@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- `--include-mutators remove-blocks` empties the body of an `if`, an `else` or a `case` clause, which finds a block a test enters without checking what it did: `LIVED REMOVE_BLOCKS clamp.go:10:3 if n < lo { … } -> if n < lo {}`. A block the function needs to end, as in an `if` and `else` that both return at its end, stays, and so does a clause that falls through. Like `remove-calls`, it switches in the shared binary, and a run without the flag makes the same mutants as before.
+- `--include-mutators remove-blocks` empties the body of an `if`, an `else` or a case of a `switch`, which finds a block a test enters without checking what it did: `LIVED REMOVE_BLOCKS clamp.go:10:3 if n < lo { … } -> if n < lo {}`. A block the function needs to end, as in an `if` and `else` that both return at its end, stays, and so does a clause that falls through. Like `remove-calls`, it switches in the shared binary, and a run without the flag makes the same mutants as before.
 
 ## [0.6.1] - 2026-12-11
 

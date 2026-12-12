@@ -44,7 +44,7 @@ const (
 	// ZeroReturns makes a return statement return the zero values of the
 	// function's results. It is gomagi's own and one of the Optional kinds.
 	ZeroReturns Kind = "ZERO_RETURNS"
-	// RemoveBlocks empties the body of an if, an else or a case clause. It
+	// RemoveBlocks empties the body of an if, an else or a case of a switch. It
 	// is one of the Optional kinds.
 	RemoveBlocks Kind = "REMOVE_BLOCKS"
 )
@@ -77,7 +77,7 @@ var Kinds = []KindChange{
 	{InvertBitwiseAssignments, "the same for `&=`, `\\|=`, `^=`, `&^=`, `<<=` and `>>=`"},
 	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
 	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
-	{RemoveBlocks, "the body of an `if`, `else` or `case` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
+	{RemoveBlocks, "the body of an `if`, an `else` or a case of a `switch` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
