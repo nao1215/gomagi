@@ -17,6 +17,14 @@
 | Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
 | Undoes files the mutants wrote into the project | yes [^guard] | no [^overlay] | no | partial [^copy] | partial [^copy] | no | partial [^copy] | partial [^copy] |
 | Reuses the results of a previous run | yes [^cache] | no | no | no | yes | yes | yes | yes |
+| Reads its settings from a config file | no | yes | yes | partial [^code] | yes | yes | yes | yes |
+| Lists the mutants without testing them | no | yes | partial [^dry] | no | no | yes | yes | no |
+| Runs one chosen mutant on its own | no | yes | yes | no | partial [^range] | no | yes | yes |
+| Mutates string or number literals | no | no | yes | partial [^literals] | partial [^literals] | partial [^literals] | no | yes |
+| Removes statements, blocks or function bodies | partial [^calls] | no | yes | no | yes | yes | yes | partial [^match] |
+| Takes mutators the user writes | no | no | partial [^custom] | yes | no | yes | no | no |
+| Runs a test command the user gives | no | no | yes | yes | yes | no | no | no |
+| Fails only on survivors missing from a baseline file | no | no | yes | no | no | no | no | no |
 
 [^const]: gomagi builds a mutant of a constant declaration or an array length on its own.
 [^cache]: Per package, with `--cache`; off by default.
@@ -32,5 +40,12 @@
 [^workspace]: cargo-mutants runs the tests of the mutant's own package unless --test-workspace=true.
 [^overlay]: gremlins 0.8.0 runs the tests in the project itself through `go test -overlay`, where 0.7.0 ran them in a copy.
 [^copy]: The tool runs in a copy of the project and deletes the copy, so files written outside the copy, or through a symlink of ooze, stay.
+[^code]: ooze takes its options in Go code, in the test file that runs it.
+[^dry]: go-mutesting --dry-run counts the mutants per file and mutator without listing them.
+[^range]: StrykerJS narrows `mutate` to a range of lines and columns; it has no mutant id.
+[^literals]: ooze changes numbers only, PIT numbers only with INLINE_CONSTS (off by default), and StrykerJS strings only.
+[^calls]: gomagi removes a statement that only calls a function with `--include-mutators remove-calls`, and with `zero-returns` makes a function return zero values.
+[^match]: mutmut drops a case of a match statement or an argument of a call, not a statement or a block.
+[^custom]: go-mutesting takes a mutator registered in Go code only in a binary built from a clone of go-mutesting.
 
-Checked against each tool's documentation, CLI help or source at the version in the header, on 2026-11-30, gremlins again at 0.7.0 on 2026-12-05 and at 0.8.0 on 2026-12-10. go-mutesting is the jonbaldie fork, which continues avito-tech/go-mutesting.
+Checked against each tool's documentation, CLI help or source at the version in the header, on 2026-11-30, gremlins again at 0.7.0 on 2026-12-05 and at 0.8.0 on 2026-12-10; the rows from the config file down on 2026-12-12. go-mutesting is the jonbaldie fork, which continues avito-tech/go-mutesting.

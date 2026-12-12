@@ -122,12 +122,14 @@ func TestOutputOfAFailingRun(t *testing.T) {
 	}
 }
 
-func TestBrieflyKeepsWhatSetsGomagiApart(t *testing.T) {
+func TestBrieflyKeepsWhatSetsTheGoToolsApart(t *testing.T) {
 	t.Parallel()
 	features := "| Feature | gomagi | gremlins 1 | ooze 2 | PIT 3 |\n|---|---|---|---|---|\n" +
-		"| alone | yes [^why] | no | partial | yes |\n| shared | yes | yes | no | no |\n| missing | no | no | no | yes |\n\n[^why]: Because.\n"
-	if got, want := briefly("features", features), "| Feature | gomagi | gremlins 1 | ooze 2 |\n|---|---|---|---|\n| alone | yes | no | partial |\n"; got != want {
-		t.Errorf("briefly(features) = %q, want %q", got, want)
+		"| theirs | partial | no | yes [^how] | no |\n| alone | yes [^why] | no | partial | yes |\n| shared | yes | yes | no | no |\n" +
+		"| missing | no | no | no | yes |\n\n[^why]: Because.\n[^how]: So.\n"
+	brief := "| Feature | gomagi | gremlins 1 | ooze 2 |\n|---|---|---|---|\n| alone | yes | no | partial |\n| theirs | partial | no | yes |\n"
+	if got := briefly("features", features); got != brief {
+		t.Errorf("briefly(features) = %q, want %q", got, brief)
 	}
 	speed := "Measured on a day.\n\nFaster.\n\n[github.com/a/b](https://x/b) at 1234567\n\n" +
 		"| Tool | Wall time | Mutants |\n|---|---:|---:|\n| gomagi v1 | 1.0s | 3 |\n| gomagi v1 `--covering-only` | 0.9s | 3 |\n" +

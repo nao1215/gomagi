@@ -42,7 +42,9 @@ Wall time of every tool with its defaults and four workers, one run at a time on
 † The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; with its --timeout-coefficient 10 it ran until the one-hour limit of the measurement stopped it.
 <!-- END GENERATED: speed-brief -->
 
-## What the other Go tools do not do
+## Compared with the other Go tools
+
+The first rows are what only gomagi does in full, the last rows what another Go tool does and gomagi does not. [Compare](https://nao1215.github.io/gomagi/compare/#features) has every row, the tools for other languages and the notes on each partial.
 
 <!-- BEGIN GENERATED: features-brief -->
 | Feature | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
@@ -57,6 +59,14 @@ Wall time of every tool with its defaults and four workers, one run at a time on
 | Checks its mutant switching against separate builds | yes | no | no | no |
 | Undoes files the mutants wrote into the project | yes | no | no | partial |
 | Reuses the results of a previous run | yes | no | no | no |
+| Reads its settings from a config file | no | yes | yes | partial |
+| Lists the mutants without testing them | no | yes | partial | no |
+| Runs one chosen mutant on its own | no | yes | yes | no |
+| Mutates string or number literals | no | no | yes | partial |
+| Removes statements, blocks or function bodies | partial | no | yes | no |
+| Takes mutators the user writes | no | no | partial | yes |
+| Runs a test command the user gives | no | no | yes | yes |
+| Fails only on survivors missing from a baseline file | no | no | yes | no |
 <!-- END GENERATED: features-brief -->
 
 ## Quick start
