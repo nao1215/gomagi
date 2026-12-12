@@ -44,7 +44,7 @@ Wall time of every tool with its defaults and four workers, one run at a time on
 
 ## Compared with the other Go tools
 
-The first rows are what only gomagi does in full, the last rows what another Go tool does and gomagi does not. [Compare](https://nao1215.github.io/gomagi/compare/#features) has every row, the tools for other languages and the notes on each partial.
+The first rows are what only gomagi does in full, the last rows what another Go tool does and gomagi does not, most of them by design. [Compare](https://nao1215.github.io/gomagi/compare/#features) has every row, the tools for other languages, the notes on each partial and why gomagi leaves each "by design" row out.
 
 <!-- BEGIN GENERATED: features-brief -->
 | Feature | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
@@ -59,14 +59,14 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 | Checks its mutant switching against separate builds | yes | no | no | no |
 | Undoes files the mutants wrote into the project | yes | no | no | partial |
 | Reuses the results of a previous run | yes | no | no | no |
-| Reads its settings from a config file | no | yes | yes | partial |
-| Lists the mutants without testing them | no | yes | partial | no |
-| Runs one chosen mutant on its own | no | yes | yes | no |
-| Mutates string or number literals | no | no | yes | partial |
+| Reads its settings from a config file | no, by design | yes | yes | partial |
+| Lists the mutants without testing them | no, by design | yes | partial | no |
+| Runs one chosen mutant on its own | no, by design | yes | yes | no |
+| Mutates string or number literals | no, by design | no | yes | partial |
 | Removes statements, blocks or function bodies | partial | no | yes | no |
-| Takes mutators the user writes | no | no | partial | yes |
-| Runs a test command the user gives | no | no | yes | yes |
-| Fails only on survivors missing from a baseline file | no | no | yes | no |
+| Takes mutators the user writes | no, by design | no | partial | yes |
+| Runs a test command the user gives | no, by design | no | yes | yes |
+| Fails only on survivors missing from a baseline file | no, by design | no | yes | no |
 <!-- END GENERATED: features-brief -->
 
 ## Quick start
