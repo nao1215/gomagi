@@ -744,10 +744,17 @@ func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
 // src, as kind, place and change.
 func statementMutants(t *testing.T, src string) []string {
 	t.Helper()
+	return optionalMutants(t, src, RemoveCalls, ZeroReturns)
+}
+
+// optionalMutants lists the mutants of kinds, all Optional, that Find makes
+// of src when asked for them.
+func optionalMutants(t *testing.T, src string, kinds ...Kind) []string {
+	t.Helper()
 	var got []string
-	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, Optional...) {
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, kinds...) {
 		for _, m := range s.Mutants {
-			if slices.Contains(Optional, m.Kind) {
+			if slices.Contains(kinds, m.Kind) {
 				from, to := s.Change(m)
 				got = append(got, fmt.Sprintf("%s %d:%d %s -> %s", m.Kind, s.Line, s.Column, from, to))
 			}
@@ -829,6 +836,61 @@ func TestFindStatementMutants(t *testing.T) {
 	}
 }
 
+func TestFindBlockMutants(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		want []string
+	}{
+		{
+			name: "the body of an if is emptied",
+			src:  "package p\n\nfunc f(err error) error {\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn nil\n}\n",
+			want: []string{"REMOVE_BLOCKS 5:3 if err != nil { … } -> if err != nil {}"},
+		},
+		{
+			name: "an else and the clauses of a switch are emptied when the function does not need them to end",
+			src:  "package p\n\nfunc f(n int, g func()) {\n\tif n > 0 {\n\t\tn--\n\t} else {\n\t\tn++\n\t}\n\tswitch n {\n\tcase 1, 2:\n\t\tn = 3\n\tdefault:\n\t\tn = 4\n\t}\n\t_ = n\n}\n",
+			want: []string{"REMOVE_BLOCKS 5:3 if n > 0 { … } -> if n > 0 {}", "REMOVE_BLOCKS 7:3 else { … } -> else {}", "REMOVE_BLOCKS 11:3 case 1, 2: … -> case 1, 2:", "REMOVE_BLOCKS 13:3 default: … -> default:"},
+		},
+		{
+			name: "a block that ends the function stays, as without it the function would not end",
+			src:  "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\treturn 1\n\t} else {\n\t\treturn 2\n\t}\n}\n\nfunc g(n int) int {\n\tswitch n {\n\tcase 1:\n\t\treturn 1\n\tdefault:\n\t\tpanic(n)\n\t}\n}\n",
+		},
+		{
+			name: "an empty block and a clause that falls through stay",
+			src:  "package p\n\nfunc f(n int) {\n\tif n > 0 {\n\t}\n\tswitch n {\n\tcase 1:\n\t\tn++\n\t\tfallthrough\n\tcase 2:\n\t}\n\t_ = n\n}\n",
+		},
+		{
+			name: "a loop body and a select clause stay",
+			src:  "package p\n\nfunc f(ch chan int, n int) {\n\tfor n > 0 {\n\t\tn--\n\t}\n\tselect {\n\tcase v := <-ch:\n\t\t_ = v\n\t}\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := optionalMutants(t, c.src, RemoveBlocks); !slices.Equal(got, c.want) {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestFindLeavesABlockOfOneCallToRemoveCalls: the two kinds would make the
+// same mutant.
+func TestFindLeavesABlockOfOneCallToRemoveCalls(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int, g func()) {\n\tif n > 0 {\n\t\tg()\n\t}\n}\n"
+	want := []string{"REMOVE_CALLS 5:3 g() -> removed"}
+	if got := optionalMutants(t, src, RemoveBlocks, RemoveCalls); !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	want = []string{"REMOVE_BLOCKS 5:3 if n > 0 { … } -> if n > 0 {}"}
+	if got := optionalMutants(t, src, RemoveBlocks); !slices.Equal(got, want) {
+		t.Errorf("without REMOVE_CALLS got %q, want %q", got, want)
+	}
+}
+
 // TestFindMakesOptionalKindsOnlyWhenAsked: without them a run numbers its
 // mutants as before they existed.
 func TestFindMakesOptionalKindsOnlyWhenAsked(t *testing.T) {
@@ -866,4 +928,19 @@ func TestApplyStatementMutants(t *testing.T) {
 	if len(want) > 0 {
 		t.Errorf("no site for %v", want)
 	}
+}
+
+func TestApplyBlockMutant(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tn--\n\t\tn *= 2\n\t}\n\treturn n\n}\n"
+	want := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tif false { n--\n\t\tn *= 2 }\n\t}\n\treturn n\n}\n"
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveBlocks) {
+		if m := s.Mutants[0]; m.Kind == RemoveBlocks {
+			if got := string(Apply([]byte(src), &s, m)); got != want {
+				t.Errorf("Apply = %q, want %q", got, want)
+			}
+			return
+		}
+	}
+	t.Error("no REMOVE_BLOCKS site")
 }

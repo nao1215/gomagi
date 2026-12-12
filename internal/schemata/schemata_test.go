@@ -520,6 +520,16 @@ func TestRewriteStatementSites(t *testing.T) {
 			src:  "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\treturn x\n}\n",
 			want: "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\tif _gomagiOn(1) { return *new(int) }; return x\n}\n",
 		},
+		{
+			name: "the statements of a removed if body go in a block that runs unless its mutant is active, with their own switches",
+			src:  "package p\n\nfunc f(n int, g func(int)) {\n\tif n > 0 {\n\t\tn++\n\t\tg(n)\n\t}\n}\n",
+			want: "package p\n\nfunc f(n int, g func(int)) {\n\tif _gomagiGtr(1, 2, n , 0) {\n\t\tif !_gomagiOn(3) { _gomagiInc(4, &(n))\n\t\tif !_gomagiOn(5) { g(n) } }\n\t}\n}\n",
+		},
+		{
+			name: "a removed case clause keeps a label and the goto to it together",
+			src:  "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tn--\n\tL:\n\t\tif n > 9 {\n\t\t\tgoto L\n\t\t}\n\t}\n\treturn n\n}\n",
+			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { _gomagiDec(2, &(n))\n\tL:\n\t\tif _gomagiGtr(3, 4, n , 9) {\n\t\t\tif !_gomagiOn(5) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(6) { return *new(int) }; return n\n}\n",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -610,5 +620,63 @@ func h[T any](xs []T) (first T, ok bool) {
 	}
 	if !strings.Contains(got, "//line /p/p.go") {
 		t.Errorf("the functions were not copied:\n%s", got)
+	}
+}
+
+// TestRewriteBlockSitesCompile: a block the function needs to end stays,
+// in an else chain, a switch and behind a label, and the rest go without
+// leaving a function that does not end.
+func TestRewriteBlockSitesCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func chain(n int) int {
+	if n > 0 {
+		return 1
+	} else if n < 0 {
+		return -1
+	} else {
+		return 0
+	}
+}
+
+func cases(n int) int {
+	switch n {
+	case 1:
+		return 1
+	default:
+		panic(n)
+	}
+}
+
+func labeled(n int) int {
+L:
+	if n > 0 {
+		n--
+		goto L
+	} else {
+		return n
+	}
+}
+
+func early(n int) int {
+	if n > 2 {
+		n--
+	} else {
+		return n
+	}
+	switch {
+	case n > 1:
+		return n
+	}
+	return 0
+}
+`
+	got := rewrite(t, src, mutant.RemoveBlocks)
+	if n := strings.Count(got, "if !_gomagiOn("); n != 3 {
+		t.Errorf("%d blocks removed, want the 3 of early:\n%s", n, got)
+	}
+	if err := checkWithRuntime(t, got); err != nil {
+		t.Fatalf("rewritten source does not type-check: %v\n%s", err, got)
 	}
 }

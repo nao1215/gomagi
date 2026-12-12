@@ -312,6 +312,26 @@ func TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing(t *testing.T) {
 // TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo: a removed call and a
 // return of zero values run in the shared binary, and every one of them
 // gives the outcome of a build of its own.
+// TestRunCountsTheRunsOfABlockBody: a removed block counts as covered only
+// when a test enters it, not when a test reaches the if around it.
+func TestRunCountsTheRunsOfABlockBody(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "blocks", Options{Enable: []mutant.Kind{mutant.RemoveBlocks}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Status{
+		"10:3 REMOVE_BLOCKS if n < lo {}": Lived,
+		"13:3 REMOVE_BLOCKS if n > hi {}": Killed,
+		"21:3 REMOVE_BLOCKS if n < 0 {}":  NotCovered,
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], w, got)
+		}
+	}
+}
+
 func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 	t.Parallel()
 	got, err := run(t, "statements", Options{Verify: 100, Enable: mutant.Optional})
@@ -323,6 +343,7 @@ func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 		"16:2 REMOVE_CALLS removed":       Lived,
 		"21:32 INCREMENT_DECREMENT --":    Lived,
 		"26:8 CONDITIONALS_NEGATION !=":   Killed,
+		"27:4 REMOVE_BLOCKS if v == s {}": Killed,
 		"27:4 ZERO_RETURNS return 0, nil": Killed,
 		"30:2 ZERO_RETURNS return 0, nil": Killed,
 		"30:9 INVERT_NEGATIVES +":         Lived,
