@@ -47,12 +47,12 @@
 [^calls]: gomagi removes a statement that only calls a function with `--include-mutators remove-calls`, and with `zero-returns` makes a function return zero values.
 [^match]: mutmut drops a case of a match statement or an argument of a call, not a statement or a block.
 [^custom]: go-mutesting takes a mutator registered in Go code only in a binary built from a clone of go-mutesting.
-[^noconfig]: The flags in the CI workflow are the one place for every option.
-[^nolist]: Each package line counts its mutants, and a run takes seconds to look at.
-[^noone]: A package runs again in seconds, and `--cache-mutants` keeps the outcome of every mutant whose code and tests have not changed, so no mutant needs an id.
-[^noliterals]: They add many mutants no test can kill and slow every pull request.
-[^nocustom]: Every rewrite must keep the line numbers, evaluate each operand once in the original order and change nothing with no mutant active, which gomagi tests for each kind it makes.
-[^nocommand]: gomagi runs its own test binary to choose the tests by coverage; another command would run them all.
-[^nobaseline]: `--diff` and `--min-score` already fail a pull request on the lines it changed only, with no ids to keep.
+[^noconfig]: Flags in the CI workflow are enough.
+[^nolist]: Each package line counts its mutants, and a run takes seconds.
+[^noone]: Running the package again takes seconds, and `--cache-mutants` keeps the unchanged outcomes.
+[^noliterals]: Most of them no test can kill, and they slow every run.
+[^nocustom]: Each kind must keep line numbers and evaluation order, which gomagi tests kind by kind.
+[^nocommand]: Choosing tests by coverage needs gomagi's own test binary.
+[^nobaseline]: `--diff` with `--min-score` already fails a pull request only on its own lines.
 
 Checked against each tool's documentation, CLI help or source at the version in the header, on 2026-11-30, gremlins again at 0.7.0 on 2026-12-05 and at 0.8.0 on 2026-12-10; the rows from the config file down on 2026-12-12. go-mutesting is the jonbaldie fork, which continues avito-tech/go-mutesting.

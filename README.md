@@ -44,7 +44,7 @@ Wall time of every tool with its defaults and four workers, one run at a time on
 
 ## Compared with the other Go tools
 
-The first rows are what only gomagi does in full, the last rows what another Go tool does and gomagi does not, most of them by design. [Compare](https://nao1215.github.io/gomagi/compare/#features) has every row, the tools for other languages, the notes on each partial and why gomagi leaves each "by design" row out.
+The first rows are what only gomagi does in full, the last rows what another Go tool does and gomagi does not, most by design. [Compare](https://nao1215.github.io/gomagi/compare/#features) has every row, the tools for other languages and a note on each partial or by-design cell.
 
 <!-- BEGIN GENERATED: features-brief -->
 | Feature | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
