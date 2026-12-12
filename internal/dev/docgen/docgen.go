@@ -144,9 +144,10 @@ func briefly(name, text string) string {
 // for Go in the features table.
 var goTools = []string{"gomagi", "gremlins", "go-mutesting", "ooze"}
 
-// featuresBrief keeps from the features table the Go tools and the rows
-// where gomagi does what none of the others does in full, without the
-// footnotes.
+// featuresBrief keeps from the features table the Go tools and, without
+// the footnotes, first the rows where gomagi does what none of the others
+// does in full, then those where another of them does in full what gomagi
+// does not.
 func featuresBrief(text string) string {
 	var rows [][]string
 	for line := range strings.SplitSeq(text, "\n") {
@@ -175,26 +176,31 @@ func featuresBrief(text string) string {
 	}
 	line(rows[0])
 	line(rows[1])
+	var theirs [][]string
 	for _, r := range rows[2:] {
-		if len(r) >= len(rows[0]) && onlyFirst(r, keep[1:]) {
+		switch {
+		case len(r) < len(rows[0]):
+		case onlyFirst(r, keep[1:]):
 			line(r)
+		case !full(r[keep[1]]) && slices.ContainsFunc(keep[2:], func(i int) bool { return full(r[i]) }):
+			theirs = append(theirs, r)
 		}
 	}
+	for _, r := range theirs {
+		line(r)
+	}
 	return b.String()
+}
+
+// full reports whether a cell of the features table says yes.
+func full(cell string) bool {
+	return strings.TrimSpace(cell) == "yes"
 }
 
 // onlyFirst reports whether, of the cells of row at cols, the first is yes
 // and none of the others is.
 func onlyFirst(row []string, cols []int) bool {
-	if strings.TrimSpace(row[cols[0]]) != "yes" {
-		return false
-	}
-	for _, i := range cols[1:] {
-		if strings.TrimSpace(row[i]) == "yes" {
-			return false
-		}
-	}
-	return true
+	return full(row[cols[0]]) && !slices.ContainsFunc(cols[1:], func(i int) bool { return full(row[i]) })
 }
 
 // speedLinkRE matches the line that names a measured package, such as
