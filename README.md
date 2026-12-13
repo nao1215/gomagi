@@ -75,7 +75,36 @@ go install github.com/nao1215/gomagi/cmd/gomagi@latest
 gomagi run ./...
 ```
 
-A dot is a mutant a test killed, `L` one that lived and `T` one that ran past its time limit. Each lived mutant is listed afterwards with its file, line and change, and the summary gives the mutation score, killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart and how to mark the second kind with `//gomagi:ignore`. `HINT` lines before the summary name the tests that slow the run down or fail without a mutant; [Read the hints](https://nao1215.github.io/gomagi/getting-started/#read-the-hints) says what to change.
+On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/main/testdata/calc), written to a pipe:
+
+<!-- output: testdata/calc -->
+```text
+example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 283ms, coverage 78ms
+1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
+LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
+LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
+
+Killed: 22, Lived: 2, Not covered: 2
+Timed out: 1, Not viable: 0
+Mutation score: 91.67%
+Mutant coverage: 92.59%
+Elapsed: 1.096s
+```
+
+Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
+
+## Critical packages
+
+`--critical` names the packages that must not break, such as an authorization or token check. There gomagi also removes calls, assignments and blocks and returns zero values, lists the mutants no test reaches, and says why a survivor lived:
+
+```text
+$ gomagi run --critical ./auth ./...
+LIVED REMOVE_BLOCKS auth/auth.go:24:3 if got != want { … } -> if got != want {}, and ZERO_RETURNS return ErrWrongIssuer -> return nil: its package's tests ran it, and none failed (covered by TestIssuer)
+NOT COVERED REMOVE_BLOCKS auth/auth.go:16:3 if caller != owner { … } -> if caller != owner {}, and ZERO_RETURNS return "", ErrForbidden -> return "", nil: the coverage of its package's tests did not record it
+--critical mutants: 7 (killed 3, survived 2, not covered 2)
+```
+
+In this fixture no test fails when the issuer check lets every issuer through, and no test sends a caller of another tenant. [Critical packages](https://nao1215.github.io/gomagi/critical/) explains each line and what a clean result does not prove. `--include-mutators` makes the same kinds everywhere.
 
 ## GitHub Actions
 
