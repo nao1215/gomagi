@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/build"
 	"os"
 	"path/filepath"
 	"slices"
@@ -79,10 +80,18 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, k
 	var errs []string
 	packages.Visit(pkgs, nil, func(p *packages.Package) {
 		for _, e := range p.Errors {
+			if e.Pos == "" {
+				// Error writes "-" for the missing position.
+				errs = append(errs, e.Msg)
+				continue
+			}
 			errs = append(errs, e.Error())
 		}
 	})
 	if len(errs) > 0 {
+		if hint := otherModule(dir, patterns); hint != "" {
+			errs = slices.Insert(errs, 0, hint)
+		}
 		return nil, fmt.Errorf("load packages: %s", strings.Join(errs, "; "))
 	}
 	out := make([]Package, 0, len(pkgs))
@@ -100,6 +109,50 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, k
 		return nil, errNoPackages
 	}
 	return out, nil
+}
+
+// otherModule returns, for the first pattern that names a directory in a
+// module other than the one dir is in, which module that is and how to
+// reach it, and "" when there is none. The go command cannot load such a
+// package from dir unless go.work lists its module, and its own error names
+// neither.
+func otherModule(dir string, patterns []string) string {
+	home := moduleRoot(dir)
+	for _, p := range patterns {
+		if !build.IsLocalImport(p) && !filepath.IsAbs(p) {
+			continue
+		}
+		target := filepath.FromSlash(strings.TrimSuffix(strings.TrimSuffix(p, "..."), "/"))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(dir, target)
+		}
+		root := moduleRoot(target)
+		if root == "" || root == home {
+			continue
+		}
+		rel, err := filepath.Rel(dir, root)
+		if err != nil {
+			rel = root
+		}
+		rel = filepath.ToSlash(rel)
+		return fmt.Sprintf("%s is in the module in %s, not in the module gomagi runs in: run gomagi in %s, or add that module to go.work", p, rel, rel)
+	}
+	return ""
+}
+
+// moduleRoot returns the nearest directory at or above dir that holds a
+// go.mod, and "" when there is none.
+func moduleRoot(dir string) string {
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 func convert(p *packages.Package, keep Filter) (Package, error) {
