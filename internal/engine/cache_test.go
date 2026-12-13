@@ -120,7 +120,7 @@ func TestLoadCachedIgnoresWhatIsNotAResult(t *testing.T) {
 	}
 	mod := filepath.Join(string(filepath.Separator)+"m", "mod")
 	want := Package{ImportPath: "example.com/p", Dir: filepath.Join(mod, "p"), Mutants: []Mutant{{Status: Killed, File: filepath.Join(mod, "p", "p.go")}}}
-	if err := r.storeCached("stored", mod, want, testInputs{}, nil); err != nil {
+	if err := r.storeCached("stored", mod, want, testInputs{}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, ok := r.loadCached("stored", mod); !ok || !reflect.DeepEqual(got.Result, want) {
@@ -143,7 +143,7 @@ func TestStoreCachedReportsAnUnusableDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := newRunner(Options{CacheDir: filepath.Join(file, "cache")}, "", 1)
-	if err := r.storeCached("k", "", Package{}, testInputs{}, nil); err == nil {
+	if err := r.storeCached("k", "", Package{}, testInputs{}, nil, nil); err == nil {
 		t.Error("storeCached under a file returned no error")
 	}
 }

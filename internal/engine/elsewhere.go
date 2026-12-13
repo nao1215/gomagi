@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -213,6 +214,150 @@ func (r *runner) reached(path string) *testerReach {
 	return nil
 }
 
+// measureTester measures the tests of the package path one by one with
+// coverage, as its own run does, when that run did not: none of its
+// mutants are in this run, as --diff, --exclude or --shard can leave a
+// package, or its result came from the cache without what its tests reach.
+// The survivors of the packages they link then run only the tests that
+// reach them. When the tests cannot be measured, the survivors run the
+// whole suite, as suiteJobs has them.
+func (r *runner) measureTester(ctx context.Context, path string) {
+	r.reachMu.Lock()
+	_, known := r.reach[path]
+	r.reachMu.Unlock()
+	p := r.loaded[path]
+	if known || p == nil {
+		return
+	}
+	// Every package has finished, so its notes go out at once.
+	u := &unit{rank: len(r.loaded), pool: r.pool, stall: r.stall, pkg: p, original: map[string]string{}}
+	u.work = filepath.Join(r.tmp, "tester"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
+	if err := os.MkdirAll(u.work, 0o750); err != nil {
+		return
+	}
+	coverErr, err := r.buildCover(ctx, u)
+	if err != nil || <-coverErr != nil || len(u.linked) == 0 {
+		return
+	}
+	if _, err := os.Stat(u.coverBin); err != nil {
+		return
+	}
+	u.bin = u.coverBin
+	tests, err := r.listTests(ctx, u)
+	if err != nil {
+		return
+	}
+	covdata, err := u.startMeasure(tests)
+	if err != nil {
+		return
+	}
+	var mu sync.Mutex
+	again, err := r.coverEach(ctx, u, covdata, &mu)
+	if err != nil || r.coverAlone(ctx, u, again, covdata, &mu) != nil || r.reachBySuite(ctx, u, covdata) != nil {
+		return
+	}
+	// The suite did not run on its own; the tests together stand for it.
+	for i := range u.tests {
+		u.full += u.duration[i]
+	}
+	r.finishReach(u)
+}
+
+// cachedReach is a testerReach as the cache keeps it. Which sites a package
+// has depends on the flags of a run, so each holds its sites by siteKey.
+type cachedReach struct {
+	Tests    []string
+	Duration []time.Duration
+	Full     time.Duration
+	Usable   bool
+	// Sites holds, by the import path of a linked package and then by
+	// siteKey, the runs of each of its sites.
+	Sites map[string]map[string]cachedSite
+}
+
+// cachedSite is what the tests ran of one site: Alone each test that ran
+// it alone, Suite the whole suite when no test did.
+type cachedSite struct {
+	Alone []cachedRun `json:",omitempty"`
+	Suite *cachedRun  `json:",omitempty"`
+}
+
+// cachedRun is a testRun as the cache keeps it.
+type cachedRun struct {
+	Test        int `json:",omitempty"`
+	Runs, Loops int64
+}
+
+// siteKey names s by what decides which runs reach it: its place, the part
+// of it coverage counts and the loops of its function.
+func siteKey(moduleDir string, s *mutant.Site) string {
+	return fmt.Sprintf("%s:%d:%d:%d:%d:%v:%v", relTo(moduleDir, s.File), s.Line, s.Column, s.AnchorLine, s.AnchorColumn, s.Body, s.Loops)
+}
+
+// cacheReach returns what u's tests reached of the packages they link, as
+// the cache keeps it; nil when they link none.
+func (r *runner) cacheReach(u *unit) *cachedReach {
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	t := r.reach[u.pkg.ImportPath]
+	if t == nil || len(u.linked) == 0 {
+		return nil
+	}
+	c := &cachedReach{Tests: t.tests, Duration: t.duration, Full: t.full, Usable: t.usable, Sites: map[string]map[string]cachedSite{}}
+	for _, path := range u.linked {
+		q := r.byPath[path]
+		sites := make(map[string]cachedSite, len(q.Sites))
+		for s := range q.Sites {
+			var cs cachedSite
+			if s < len(t.sites[path]) {
+				for _, tr := range t.sites[path][s] {
+					cs.Alone = append(cs.Alone, cachedRun{Test: tr.test, Runs: tr.runs, Loops: tr.loops})
+				}
+			}
+			if suite := t.suite[path]; s < len(suite) && suite[s].runs > 0 {
+				cs.Suite = &cachedRun{Runs: suite[s].runs, Loops: suite[s].loops}
+			}
+			sites[siteKey(q.ModuleDir, &q.Sites[s])] = cs
+		}
+		c.Sites[path] = sites
+	}
+	return c
+}
+
+// restoreReach records what the tests of u's package reached, from c, a
+// result of the cache. It records nothing when c lacks a site of a package
+// the tests link, as when an earlier run had other flags; measureTester
+// then measures the tests if a survivor needs them.
+func (r *runner) restoreReach(ctx context.Context, u *unit, c *cachedReach) {
+	if c == nil {
+		return
+	}
+	t := &testerReach{tests: c.Tests, duration: c.Duration, full: c.Full, usable: c.Usable, sites: map[string][][]testRun{}, suite: map[string][]testRun{}}
+	for _, path := range r.linkedTo(ctx, u.pkg) {
+		q, stored := r.byPath[path], c.Sites[path]
+		alone, suite := make([][]testRun, len(q.Sites)), make([]testRun, len(q.Sites))
+		for s := range q.Sites {
+			cs, ok := stored[siteKey(q.ModuleDir, &q.Sites[s])]
+			if !ok {
+				return
+			}
+			for _, cr := range cs.Alone {
+				alone[s] = append(alone[s], testRun{test: cr.Test, runs: cr.Runs, loops: cr.Loops})
+			}
+			if cs.Suite != nil {
+				suite[s] = testRun{runs: cs.Suite.Runs, loops: cs.Suite.Loops}
+			}
+		}
+		t.sites[path], t.suite[path] = alone, suite
+	}
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	if r.reach == nil {
+		r.reach = map[string]*testerReach{}
+	}
+	r.reach[u.pkg.ImportPath] = t
+}
+
 // elsewhere runs the survivors of results with the tests of the other
 // packages the patterns name, and marks those these tests kill. A package
 // whose tests cannot run for them is noted and left out; nothing here fails
@@ -275,6 +420,7 @@ type elsewherePair struct {
 // directories leave each other's files alone.
 func (r *runner) runPairs(ctx context.Context, results []Package, groups []string, byTester map[string][]elsewherePair) error {
 	return parallel(ctx, len(groups), len(groups), func(_, g int) error {
+		r.measureTester(ctx, groups[g])
 		pairs := byTester[groups[g]]
 		for k := range pairs {
 			pr := &pairs[k]

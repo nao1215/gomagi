@@ -322,12 +322,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
 	r := newRunner(o, tmp, len(pkgs))
 	r.testers = testers
-	r.byPath = map[string]*load.Package{}
-	for i := range pkgs {
-		if mutant.Count(pkgs[i].Sites) > 0 {
-			r.byPath[pkgs[i].ImportPath] = &pkgs[i]
-		}
-	}
+	r.index(pkgs)
 	if o.CacheDir != "" {
 		if r.self, err = selfHash(); err != nil {
 			return nil, fmt.Errorf("identify gomagi for its cache: %w", err)
@@ -352,6 +347,17 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	r.noteRetries()
 	return results, errors.Join(failures...)
+}
+
+// index fills r.loaded with pkgs and r.byPath with those that have mutants.
+func (r *runner) index(pkgs []load.Package) {
+	r.byPath, r.loaded = map[string]*load.Package{}, map[string]*load.Package{}
+	for i := range pkgs {
+		r.loaded[pkgs[i].ImportPath] = &pkgs[i]
+		if mutant.Count(pkgs[i].Sites) > 0 {
+			r.byPath[pkgs[i].ImportPath] = &pkgs[i]
+		}
+	}
 }
 
 // noteRetries tells the observer how often runs went again, and why.
@@ -477,8 +483,9 @@ type runner struct {
 	stall *stall
 	// testers is go list's answer on the test binaries of the patterns.
 	testers *testerList
-	// byPath finds a package with mutants by its import path.
-	byPath map[string]*load.Package
+	// byPath finds a package with mutants by its import path, loaded every
+	// package of the run.
+	byPath, loaded map[string]*load.Package
 	// reach holds, by the import path of a package with tests, what its
 	// tests reached of the other packages they link, under reachMu.
 	reachMu sync.Mutex
@@ -697,6 +704,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 	}
 	key, cached, ok := r.fromCache(ctx, u)
 	if ok && len(cached.Again) == 0 {
+		r.restoreReach(ctx, u, cached.Reach)
 		r.replay(u, cached.Result)
 		return cached.Result, nil
 	}
@@ -723,7 +731,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		r.note(u, "%s: not stored in the cache: a test process without a mutant ended without logging what its tests read", p.ImportPath)
 	default:
 		slices.Sort(u.again)
-		if err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again)); err != nil {
+		if err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again), r.cacheReach(u)); err != nil {
 			r.note(u, "%s: could not store the result in the cache: %v", p.ImportPath, err)
 		}
 		if err := r.storeMutants(u, res); err != nil {
@@ -956,6 +964,9 @@ func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) 
 		// runs tell which of these tests reach the sites of each.
 		if u.linked = r.linkedTo(ctx, u.pkg); len(u.linked) > 0 {
 			o.CoverPkg = strings.Join(append([]string{u.pkg.ImportPath}, u.linked...), ",")
+			r.reachMu.Lock()
+			r.reachOf(u.pkg.ImportPath)
+			r.reachMu.Unlock()
 		}
 		done <- u.build(ctx, o)
 	}()
@@ -1310,22 +1321,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err != nil {
 		return err
 	}
-	u.tests = tests
-	u.collides = make([]bool, len(tests))
-	u.duration = make([]time.Duration, len(tests))
-	u.cpu = make([]time.Duration, len(tests))
-	u.excluded = make([]bool, len(tests))
-	u.starter = make([]bool, len(tests))
-	u.covering = make([][]int, len(u.sites))
-	u.runs = make([]int64, len(u.sites))
-	u.loops = make([]int64, len(u.sites))
-	u.testRuns = make([][]testRun, len(u.sites))
-	// A test that runs its own binary again starts the instrumented binary,
-	// which prints a warning unless GOCOVERDIR names a directory; go test
-	// sets it for the same reason.
-	covdata := filepath.Join(u.work, "covdata")
-	if err := os.MkdirAll(covdata, 0o750); err != nil {
-		return fmt.Errorf("create coverage directory: %w", err)
+	covdata, err := u.startMeasure(tests)
+	if err != nil {
+		return err
 	}
 	var mu sync.Mutex
 	// The suite runs without a mutant while the tests are measured one by
@@ -1342,16 +1340,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		u.full, u.fullCPU = full.Elapsed, full.CPU
 		base <- err
 	}()
-	var again []int
-	err = parallel(measuring, r.opts.Workers, len(tests), func(_, i int) error {
-		clean, err := r.cover(measuring, u, i, covdata, &mu, false)
-		if err == nil && !clean {
-			mu.Lock()
-			again = append(again, i)
-			mu.Unlock()
-		}
-		return err
-	})
+	again, err := r.coverEach(measuring, u, covdata, &mu)
 	if baseErr := <-base; baseErr != nil {
 		return baseErr
 	}
@@ -1381,6 +1370,45 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		})
 	}
 	return nil
+}
+
+// startMeasure sizes what measure records of u's tests and sites, and
+// returns the directory for the coverage of the processes they start.
+func (u *unit) startMeasure(tests []string) (string, error) {
+	u.tests = tests
+	u.collides = make([]bool, len(tests))
+	u.duration = make([]time.Duration, len(tests))
+	u.cpu = make([]time.Duration, len(tests))
+	u.excluded = make([]bool, len(tests))
+	u.starter = make([]bool, len(tests))
+	u.covering = make([][]int, len(u.sites))
+	u.runs = make([]int64, len(u.sites))
+	u.loops = make([]int64, len(u.sites))
+	u.testRuns = make([][]testRun, len(u.sites))
+	// A test that runs its own binary again starts the instrumented binary,
+	// which prints a warning unless GOCOVERDIR names a directory; go test
+	// sets it for the same reason.
+	covdata := filepath.Join(u.work, "covdata")
+	if err := os.MkdirAll(covdata, 0o750); err != nil {
+		return "", fmt.Errorf("create coverage directory: %w", err)
+	}
+	return covdata, nil
+}
+
+// coverEach runs each of u's tests on its own with coverage, beside each
+// other, and returns those that failed or skipped there, for coverAlone.
+func (r *runner) coverEach(ctx context.Context, u *unit, covdata string, mu *sync.Mutex) ([]int, error) {
+	var again []int
+	err := parallel(ctx, r.opts.Workers, len(u.tests), func(_, i int) error {
+		clean, err := r.cover(ctx, u, i, covdata, mu, false)
+		if err == nil && !clean {
+			mu.Lock()
+			again = append(again, i)
+			mu.Unlock()
+		}
+		return err
+	})
+	return again, err
 }
 
 // listTests lists the tests of u's shared binary, as one more run.

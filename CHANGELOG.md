@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file. The format is b
 
 - A test that printed more than a megabyte before it failed, skipped itself or ran out of time was not named: gomagi keeps only the first megabyte of a run's output and read the `--- FAIL:` line and the list of a timeout panic from that part. A mutant such a test killed was reported with no killing test, and one only that test reached could be judged on the wrong tests. gomagi still keeps the first megabyte, and past it now also keeps the lines that name a failing, skipped or hung test, up to another megabyte.
 
+- A survivor that ran with the tests of another package could be killed by a test that never reaches its line when that other package's tests had not been measured in the run: its result came from `--cache`, or `--diff`, `--exclude` or `--shard` left it no mutant. The survivor then ran every test of that package, and a test that fails for another reason, such as one that fails whenever any mutant is switched on, killed it, so the same code got other outcomes and another mutant coverage with these flags than without them. A result in the cache now keeps which tests of the package reach each line of the packages they link, and a package whose tests did not run for its own mutants has them measured one by one once a survivor needs them, as its own run does.
+
 ## [0.7.1] - 2026-12-13
 
 ### Fixed
