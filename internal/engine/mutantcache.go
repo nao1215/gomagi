@@ -159,6 +159,12 @@ func declsOf(decls map[string]string, prefix string, src []byte, tests map[strin
 			}
 		}
 	}
+	// Go initializes variables in the order of their declarations where
+	// their references leave it a choice, so the order counts too.
+	if len(d.vars) > 0 {
+		sum := sha256.Sum256([]byte(strings.Join(d.vars, "\n")))
+		d.decls[d.prefix+" var order"] = "fixed " + hex.EncodeToString(sum[:])
+	}
 	return nil
 }
 
@@ -169,6 +175,8 @@ type declScan struct {
 	src    []byte
 	tests  map[string][]byte
 	fset   *token.FileSet
+	// vars holds the names of the file's variables in their order.
+	vars []string
 }
 
 // text returns the source between from and to.
@@ -239,6 +247,9 @@ func (d *declScan) genDecl(i int, g *ast.GenDecl) {
 		}
 		if strings.Trim(name, "_,") == "" {
 			name = strconv.Itoa(i) + "." + strconv.Itoa(j)
+		}
+		if kind == "var" {
+			d.vars = append(d.vars, name)
 		}
 		if kind == "var" || len(g.Specs) > 1 && kind == "const" {
 			// A variable runs its initializer; a constant of a group can

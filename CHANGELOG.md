@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A mutant that a package variable's initializer reached through a call Go's initialization order cannot see, such as a method called through an interface (`var sum = via.Add(2, 3)`), never ran during initialization: the variable that selects the active mutant was declared after the package's own variables and was still zero then. Such a mutant was reported as lived even when a test of the variable would fail with it. That variable is now declared before the variables of the first file the go command compiles, when that file has no build constraint and no system or architecture in its name; otherwise before those of the first file gomagi rewrites, so a variable in a file before that one can still miss the mutant.
+- The variables the switched code reads were declared after the package's own, so a package variable whose initializer reached a mutation site waited for them, and the variables declared between them were initialized first: with no mutant active, the rewritten package could initialize its variables in another order than the original. They are now declared with the switch, in the shared binary and in the recorder alike.
+- In a module whose go.mod declares a version before 1.21, a rewritten file that starts with a byte order mark lost its build constraint and failed to compile, as the mark ended up after the line gomagi adds. The mark now stays first.
+- `--cache-mutants` reused the outcome of a mutant after two package variables of a file swapped places, though Go may initialize them in the new order and the mutant end otherwise. The order of a file's variables now counts as a change.
+
 ## [0.7.0] - 2026-12-13
 
 ### Added

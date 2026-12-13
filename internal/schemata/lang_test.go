@@ -78,3 +78,18 @@ func TestRaiseReadsAHeaderWithoutAFinalNewline(t *testing.T) {
 		t.Errorf("Raise:\n got %q\nwant %q", got, want)
 	}
 }
+
+// TestRaiseKeepsAByteOrderMarkFirst: Go accepts a byte order mark only as
+// the first bytes of a file, so the raised file starts with it, and the
+// constraint after it is read as the file's.
+func TestRaiseKeepsAByteOrderMarkFirst(t *testing.T) {
+	t.Parallel()
+	got, err := Raise("/m/p.go", []byte("\xef\xbb\xbf//go:build linux\npackage p\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\xef\xbb\xbf//go:build go1.21 && linux\n\n//line /m/p.go:1\n//              \npackage p\n"
+	if string(got) != want {
+		t.Errorf("Raise:\n got %q\nwant %q", got, want)
+	}
+}

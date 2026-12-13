@@ -24,11 +24,11 @@ const ExitRecord = 96
 // run: until the first place where its operator gives another value, the
 // program with it active does what the original does.
 func WithRecorder(src []byte, ids int) ([]byte, error) {
-	b, err := spliceImports(src, recorderImports)
+	b, err := spliceImports(src, recorderImports, fmt.Sprintf(recorderSwitch, EnvRecord, ids+1))
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(b, recorderCore, EnvRecord, ExitRecord, ids+1)
+	fmt.Fprintf(b, recorderCore, ExitRecord, EnvRecord)
 	for _, h := range binaryHelpers {
 		// Where one of the operator and its mutant divides and the other
 		// does not, a zero divisor panics in only one of them: the note
@@ -90,26 +90,18 @@ var recorderImports = []string{
 	`_gomagiUnsafe "unsafe"`,
 }
 
+// recorderSwitch declares, on one line, every package variable the
+// recorder's helpers read, which WithRecorder puts before the variables of
+// its file, as WithRuntime does runtimeSwitch. The record path is read
+// then, before any test can change the environment. _gomagiNoted repeats
+// _gomagiSeen in plain flags, which a helper reads within the inlining
+// budget; a read that misses a note only takes the slower path, which
+// checks _gomagiSeen again.
+const recorderSwitch = `var (_gomagiRecord = _gomagiOS.Getenv(%[1]q); _gomagiSeen [%[2]d]_gomagiAtomic.Bool; _gomagiNoted [%[2]d]bool; _gomagiOnce _gomagiSync.Once; _gomagiOut *_gomagiOS.File)`
+
 // recorderCore holds the note and the helpers whose shape is unlike the
 // generated families.
 const recorderCore = `
-// _gomagiRecord reads the record path before any test runs, so a test that
-// changes the environment cannot move the record. A package variable whose
-// value comes through an interface method can reach a helper before it is
-// read, as Go orders the initialization of a package by the references it
-// sees; _gomagiMark then reads the environment, which no test has touched
-// yet. The other variables need no initializer.
-var (
-	_gomagiRecord = _gomagiOS.Getenv(%[1]q)
-	_gomagiSeen   [%[3]d]_gomagiAtomic.Bool
-	// _gomagiNoted repeats _gomagiSeen in plain flags, which a helper reads
-	// within the inlining budget. A read that misses a note only takes the
-	// slower path, which checks _gomagiSeen again.
-	_gomagiNoted [%[3]d]bool
-	_gomagiOnce   _gomagiSync.Once
-	_gomagiOut    *_gomagiOS.File
-)
-
 // A missing mutant of a helper with two, such as one a shard left out, has
 // ID 0, which counts as noted so the helper takes its fast path.
 func init() {
@@ -125,9 +117,12 @@ func _gomagiMark(id int) {
 	}
 	_gomagiNoted[id] = true
 	_gomagiOnce.Do(func() {
+		// A variable of a file before the one that holds the recorder can
+		// reach a helper before _gomagiRecord is read; no test has touched
+		// the environment yet then.
 		path := _gomagiRecord
 		if path == "" {
-			path = _gomagiOS.Getenv(%[1]q)
+			path = _gomagiOS.Getenv(%[2]q)
 		}
 		_gomagiOut, _ = _gomagiOS.OpenFile(path, _gomagiOS.O_APPEND|_gomagiOS.O_CREATE|_gomagiOS.O_WRONLY, 0o600)
 	})
@@ -141,7 +136,7 @@ func _gomagiMark(id int) {
 
 func _gomagiFail() {
 	_, _ = _gomagiOS.Stderr.WriteString("gomagi: cannot record the mutants this run reaches\n")
-	_gomagiOS.Exit(%[2]d)
+	_gomagiOS.Exit(%[1]d)
 }
 
 // _gomagiSame reports whether a and b hold the same bits, which tells -0.0
