@@ -73,4 +73,9 @@ jobs:
           # parallel, do not all compile the standard library at once when
           # the cache is cold.
           (cd testdata/calc && "../../gomagi$(go env GOEXE)" run --workers 2 . >/dev/null)
-          GOCACHE="$(go env GOCACHE)" GOMAGI="$PWD/gomagi$(go env GOEXE)" env -u GITHUB_ACTIONS atago run --ci e2e/atago
+          # atago starts every scenario at once by default; on the Windows
+          # runner that many gomagi runs at a time made scenarios hit their
+          # two-minute timeout, so there four run at a time.
+          args=(--ci)
+          if [[ "$RUNNER_OS" == Windows ]]; then args+=(--parallel 4); fi
+          GOCACHE="$(go env GOCACHE)" GOMAGI="$PWD/gomagi$(go env GOEXE)" env -u GITHUB_ACTIONS atago run "${args[@]}" e2e/atago
