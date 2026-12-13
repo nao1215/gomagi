@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -65,4 +66,38 @@ func parseTestDeps(out []byte) []TestDeps {
 		list = append(list, TestDeps{ImportPath: path, Dir: fields[1], ModuleDir: fields[2], Deps: deps})
 	}
 	return list
+}
+
+// PackageDirs returns the directories of the packages that patterns name,
+// resolved from dir with the given build tags. A pattern that names no
+// package is an error, as is a package go list cannot load, such as a
+// directory that does not exist: -e is passed whatever GOFLAGS says, so
+// those come back as errors of their packages and not as a failed command.
+func PackageDirs(ctx context.Context, dir string, patterns []string, tags string) ([]string, error) {
+	args := []string{"list", "-e", "-f", "{{.Dir}}\t{{with .Error}}{{.Err}}{{end}}"}
+	if tags != "" {
+		args = append(args, "-tags", tags)
+	}
+	cmd := goCommand(ctx, dir, append(args, patterns...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list: %w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	// go list only warns about a pattern that matches nothing.
+	for line := range strings.Lines(stderr.String()) {
+		if strings.Contains(line, "matched no packages") {
+			return nil, errors.New(strings.TrimSpace(strings.TrimPrefix(line, "go: warning: ")))
+		}
+	}
+	var dirs []string
+	for line := range strings.Lines(string(out)) {
+		pkgDir, failed, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		if failed != "" {
+			return nil, errors.New(failed)
+		}
+		dirs = append(dirs, pkgDir)
+	}
+	return dirs, nil
 }

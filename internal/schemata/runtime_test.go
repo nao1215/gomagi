@@ -66,7 +66,7 @@ func f(a, b int, u uint, x bool) int {
 		ordered[h.name] = h
 	}
 	checked := 0
-	for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg) {
+	for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{}) {
 		name := helperNames[s.Op]
 		for _, m := range s.Mutants {
 			if m.Kind == mutant.RemoveSelfAssignments {

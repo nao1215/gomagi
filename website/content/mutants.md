@@ -3,7 +3,7 @@ title: Mutants
 description: The kinds of mutant gomagi makes, and what it leaves alone.
 ---
 
-Every run makes the first eleven kinds. Their names are those of gremlins, so reports compare directly. The last four run only when `--include-mutators` names them. They reach code without an operator, such as a call whose effect no test checks, a result or a value no test reads or a block a test enters without looking at what it did, and they add a mutant for most calls, returns, blocks and assignments.
+Every run makes the first eleven kinds. Their names are those of gremlins, so reports compare directly. The last four run when `--include-mutators` names them, and all four run in the packages `--critical` names. They reach code without an operator, such as a call whose effect no test checks, a result or a value no test reads or a block a test enters without looking at what it did, and they add a mutant for most calls, returns, blocks and assignments.
 
 <!-- BEGIN GENERATED: mutants -->
 | Kind | Change |
@@ -19,10 +19,10 @@ Every run makes the first eleven kinds. Their names are those of gremlins, so re
 | `REMOVE_SELF_ASSIGNMENTS` | `x op= y` becomes `x = y` |
 | `INVERT_BITWISE` | `&` and `\|` swap, `<<` and `>>` swap, `^` and `&^` become `&` |
 | `INVERT_BITWISE_ASSIGNMENTS` | the same for `&=`, `\|=`, `^=`, `&^=`, `<<=` and `>>=` |
-| `REMOVE_CALLS` | a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls` |
-| `ZERO_RETURNS` | `return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns` |
-| `REMOVE_BLOCKS` | the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` |
-| `REMOVE_ASSIGNMENTS` | an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments` |
+| `REMOVE_CALLS` | a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls` or in a package `--critical` names |
+| `ZERO_RETURNS` | `return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns` or in a package `--critical` names |
+| `REMOVE_BLOCKS` | the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` or in a package `--critical` names |
+| `REMOVE_ASSIGNMENTS` | an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments` or in a package `--critical` names |
 <!-- END GENERATED: mutants -->
 
 gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=` is only removed, since inverting it gives itself. A constant expression whose mutant the compiler would reject, such as a negative array length, is reported as not viable without being built.

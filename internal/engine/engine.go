@@ -110,6 +110,13 @@ type Options struct {
 	// Enable lists the kinds of mutant.Optional to make; the others of
 	// them are left out.
 	Enable []mutant.Kind
+	// Critical lists the patterns, resolved from Dir like Patterns, of the
+	// packages to test hardest, such as those that refuse callers. In their
+	// files every kind of mutant.Optional is made even when Enable leaves
+	// it out, unless Disable lists it, every mutant is marked Critical, and
+	// a survivor gets a reason. A pattern that names no package fails the
+	// run.
+	Critical []string
 	// Observer receives the progress; nil discards it.
 	Observer Observer
 	// SkipSuite reports a mutant that the covering tests let live as lived
@@ -186,6 +193,45 @@ type Mutant struct {
 	// OutOfMemory reports that the mutant was killed by the memory limit
 	// rather than by a failing test.
 	OutOfMemory bool
+	// Critical reports that the mutant is in a package Options.Critical
+	// names.
+	Critical bool
+	// Effect tells, for a survivor of the shared binary, what the recorder
+	// saw its operator do in one run of its package's tests without a
+	// mutant. Only a mutant that lived keeps it.
+	Effect Effect
+}
+
+// Effect is what the recorder saw a mutant's operator do in a run of the
+// whole suite without a mutant.
+type Effect int
+
+const (
+	// EffectUnknown means the recorder did not run for the mutant: it
+	// was compiled on its own, --covering-only left the suite out, the
+	// recorder did not compile, or the mutant died.
+	EffectUnknown Effect = iota
+	// EffectNone means the operator never gave another value, nor, for a
+	// mutant noted whenever it runs, ran at all.
+	EffectNone
+	// EffectChanged means the operator gave another value at least once.
+	EffectChanged
+	// EffectRan means the tests ran the mutant's place, for a kind the
+	// recorder notes whenever it runs, as what it changes is what runs
+	// rather than one value: an emptied block, a removed call, a zeroed
+	// return, a changed break, && turned to ||.
+	EffectRan
+)
+
+// reachedEffect is the Effect of a mutant of kind k the recorder noted.
+func reachedEffect(k mutant.Kind) Effect {
+	switch k {
+	case mutant.RemoveCalls, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical:
+		return EffectRan
+	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
+		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments:
+	}
+	return EffectChanged
 }
 
 // Package is the result for one package.
@@ -246,12 +292,20 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 		o.Observer = discard{}
 	}
 	keep := load.Filter{Lines: o.Include}
+	if len(o.Critical) > 0 {
+		critical, err := criticalFiles(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		keep.Critical = critical
+	}
 	if len(o.Disable) > 0 {
 		keep.Kinds = func(k mutant.Kind) bool { return !slices.Contains(o.Disable, k) }
 	}
 	// An optional kind left out is not made at all, so another kind that
 	// would make the same mutant makes it instead.
 	keep.Optional = slices.DeleteFunc(slices.Clone(o.Enable), func(k mutant.Kind) bool { return slices.Contains(o.Disable, k) })
+	keep.CriticalKinds = slices.DeleteFunc(slices.Clone(mutant.Optional), func(k mutant.Kind) bool { return slices.Contains(o.Disable, k) })
 	// go list answers while the packages load; a run that ends first stops it.
 	listing, stopListing := context.WithCancel(ctx)
 	defer stopListing()
@@ -292,6 +346,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if ctx.Err() == nil {
 		r.elsewhere(ctx, results)
 	}
+	keepEffectOfSurvivors(results)
 	if ctx.Err() != nil {
 		return results, ctx.Err()
 	}
@@ -976,6 +1031,128 @@ func (r *runner) unchangedSurvivor(ctx context.Context, u *unit, j job) (bool, e
 	return u.unchanged(j.m.ID), u.recordErr
 }
 
+// keepEffectOfSurvivors clears the Effect of every mutant that did not
+// live: the recorder may have seen one that the whole suite, or the tests
+// of another package, later killed.
+func keepEffectOfSurvivors(pkgs []Package) {
+	for i := range pkgs {
+		for j := range pkgs[i].Mutants {
+			if pkgs[i].Mutants[j].Status != Lived {
+				pkgs[i].Mutants[j].Effect = EffectUnknown
+			}
+		}
+	}
+}
+
+// criticalFiles returns the test of whether a file, by absolute path, is
+// in a package o.Critical names: whether its directory is the directory
+// of one of them. The directories are compared as files, not as names, so
+// a name in another case, on a file system that ignores case, or one
+// through a symbolic link still matches. The answer for each directory is
+// kept, as Find asks once per file.
+func criticalFiles(ctx context.Context, o Options) (func(file string) bool, error) {
+	dirs, err := gotool.PackageDirs(ctx, o.Dir, o.Critical, o.Tags)
+	if err != nil {
+		return nil, fmt.Errorf("--critical: %w", err)
+	}
+	var critical []os.FileInfo
+	for _, d := range dirs {
+		info, err := os.Stat(d)
+		if err != nil {
+			return nil, fmt.Errorf("--critical: %w", err)
+		}
+		critical = append(critical, info)
+	}
+	var mu sync.Mutex
+	seen := map[string]bool{}
+	return func(file string) bool {
+		dir := filepath.Dir(file)
+		mu.Lock()
+		defer mu.Unlock()
+		hit, ok := seen[dir]
+		if !ok {
+			if info, err := os.Stat(dir); err == nil {
+				hit = slices.ContainsFunc(critical, func(c os.FileInfo) bool { return os.SameFile(c, info) })
+			}
+			seen[dir] = hit
+		}
+		return hit
+	}, nil
+}
+
+// explain sets the Effect of each survivor of u's shared binary that the
+// whole suite did not run for, from one run of the recorder without a
+// mutant, so a report can tell a survivor whose operator that run never
+// made give another value from one it reached. It costs a build and a run
+// of the suite, a third or more of a small package's time, so it runs only
+// where --critical asked for a survivor's reason: in a package with a
+// critical mutant that lived, run now or taken from the cache. A survivor taken
+// from the cache gets its Effect from the same run, as the recorder runs
+// the package's tests as they are now.
+// --covering-only skips it, as it skips the suite; a recorder that fails
+// leaves the survivors unexplained, as the outcomes stand without it.
+func (r *runner) explain(ctx context.Context, u *unit, jobs []job, out, earlier []Mutant) {
+	if !r.wantsReasons(out, earlier) {
+		return
+	}
+	all := explainable(u, jobs, out, earlier)
+	for _, s := range all {
+		if s.m.Status != Lived || s.m.Effect != EffectUnknown || s.m.Rebuilt || u.sites[s.j.site].Fallback {
+			continue
+		}
+		if _, skip := r.withoutApart(u, s.j); len(skip) > 0 {
+			continue
+		}
+		unchanged, err := r.unchangedSurvivor(ctx, u, s.j)
+		if err != nil && ctx.Err() == nil {
+			r.note(u, "%s: the recorder failed, so the report does not say why its survivors lived: %v", u.pkg.ImportPath, err)
+		}
+		if err != nil || !u.recorded {
+			return
+		}
+		s.m.Effect = reachedEffect(s.m.Kind)
+		if unchanged {
+			s.m.Effect = EffectNone
+		}
+	}
+}
+
+// survivor is a result explain may give a reason, with the job that made
+// or would have made it.
+type survivor struct {
+	m *Mutant
+	j job
+}
+
+// explainable pairs each result of out with its job, and each of earlier
+// that has a mutant of u with the job that mutant would have run as.
+func explainable(u *unit, jobs []job, out, earlier []Mutant) []survivor {
+	all := make([]survivor, 0, len(out)+len(earlier))
+	for i := range out {
+		all = append(all, survivor{&out[i], jobs[i]})
+	}
+	bySite := map[int]job{}
+	for s := range u.sites {
+		for _, m := range u.sites[s].Mutants {
+			bySite[m.ID] = job{site: s, m: m}
+		}
+	}
+	for k := range earlier {
+		if j, ok := bySite[earlier[k].ID]; ok {
+			all = append(all, survivor{&earlier[k], j})
+		}
+	}
+	return all
+}
+
+// wantsReasons reports whether explain runs the recorder for a package
+// whose results are out, from this run, and earlier, from the cache or
+// with no run.
+func (r *runner) wantsReasons(out, earlier []Mutant) bool {
+	criticalLived := func(m Mutant) bool { return m.Critical && m.Status == Lived }
+	return len(r.opts.Critical) > 0 && !r.opts.SkipSuite && (slices.ContainsFunc(out, criticalLived) || slices.ContainsFunc(earlier, criticalLived))
+}
+
 // buildRecorder compiles the switched sources of u with the recorder in
 // place of the helpers. A recorder that does not compile leaves u without
 // one: it only saves runs.
@@ -998,7 +1175,13 @@ func (r *runner) buildRecorder(ctx context.Context, u *unit) error {
 	bin := gotool.TestBinary(dir, u.pkg.ImportPath)
 	err = u.build(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
 	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
-		r.note(u, "%s: the recorder does not compile; every survivor runs the whole suite", u.pkg.ImportPath)
+		// Only where the whole suite checks survivors does the recorder
+		// save runs; elsewhere --critical wanted it only for their reasons.
+		cost := "the report does not say why its survivors lived"
+		if u.wholeSuite || len(u.starters) > 0 {
+			cost = "every survivor runs the whole suite"
+		}
+		r.note(u, "%s: the recorder does not compile; %s", u.pkg.ImportPath, cost)
 		return nil
 	}
 	if err != nil {
@@ -2227,6 +2410,7 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 		}
 		r.finished(u, out[i])
 	}
+	r.explain(ctx, u, jobs, out, results)
 	verifyErr := r.verify(ctx, u, jobs, out)
 	results = append(results, out...)
 	sort.SliceStable(results, func(i, j int) bool { return results[i].ID < results[j].ID })
@@ -2641,7 +2825,11 @@ func (r *runner) confirm(ctx context.Context, u *unit, j job, res Mutant, bin st
 		}
 		if unchanged {
 			r.unchanged.Add(1)
+			res.Effect = EffectNone
 			return res, nil
+		}
+		if u.recorded {
+			res.Effect = reachedEffect(res.Kind)
 		}
 	}
 	suite, err := r.suite(ctx, u, j, bin, append(slices.Clone(env), overlayEnv(bin)...), skip)
@@ -3431,7 +3619,7 @@ func newResult(site *mutant.Site, m mutant.Mutant, status Status) Mutant {
 	from, to := site.Change(m)
 	return Mutant{
 		ID: m.ID, Kind: m.Kind, File: site.File, Line: site.Line, Column: site.Column,
-		From: from, To: to, Status: status, Rebuilt: site.Fallback,
+		From: from, To: to, Status: status, Rebuilt: site.Fallback, Critical: site.Critical,
 	}
 }
 

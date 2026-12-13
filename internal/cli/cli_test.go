@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -403,6 +405,47 @@ func TestExcludeRejectsAnInvalidExpression(t *testing.T) {
 	}
 }
 
+// TestCriticalTakesPackagePatterns: --critical takes package patterns,
+// written as the packages of the command line are, and may repeat; the
+// engine resolves them. Without it no package is critical.
+func TestCriticalTakesPackagePatterns(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--critical", "./internal/auth/...", "./...", "--critical=./middleware"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts, err := f.options(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"./internal/auth/...", "./middleware"}; !slices.Equal(opts.Critical, want) {
+		t.Errorf("Critical = %q, want %q", opts.Critical, want)
+	}
+	if want := []string{"./..."}; !slices.Equal(opts.Patterns, want) {
+		t.Errorf("Patterns = %q, want %q", opts.Patterns, want)
+	}
+	plain, err := parseRun([]string{"./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts, err := plain.options(context.Background(), nil); err != nil || opts.Critical != nil {
+		t.Errorf("without --critical: Critical = %q, error %v", opts.Critical, err)
+	}
+}
+
+// TestCriticalRejectsWhatIsNotAPackagePattern: go list would read a value
+// that starts with a dash as its own flag, and a Go file as a package of
+// that file alone.
+func TestCriticalRejectsWhatIsNotAPackagePattern(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"-m", "./auth/auth_test.go", ""} {
+		_, err := parseRun([]string{"--critical", value, "./..."})
+		if want := "--critical takes a package pattern, such as ./internal/auth/..., not " + strconv.Quote(value) + seeHelp; err == nil || err.Error() != want {
+			t.Errorf("--critical %q: error %v, want %q", value, err, want)
+		}
+	}
+}
+
 // TestExcludeMutatorsTakesKindNames: --exclude-mutators takes the kinds in lower case with
 // dashes, comma separated and repeated.
 func TestExcludeMutatorsTakesKindNames(t *testing.T) {
@@ -492,5 +535,33 @@ func TestRunReportsWhatFinishedBeforeTheFailure(t *testing.T) {
 				t.Errorf("stdout = %q, want %q", stdout.String(), c.stdout)
 			}
 		})
+	}
+}
+
+// TestPathMatcherResolvesSymbolicLinks: gomagi run in a directory reached
+// through a symbolic link gets the files of its packages by their real
+// paths; --exclude still matches the path inside the directory.
+func TestPathMatcherResolvesSymbolicLinks(t *testing.T) {
+	t.Parallel()
+	target := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(target, "auth"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(target, "auth", "token.go")
+	if err := os.WriteFile(file, []byte("package auth\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "work")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	m := newPathMatcher(link, []*regexp.Regexp{regexp.MustCompile(`^auth/`)})
+	for _, path := range []string{file, filepath.Join(link, "auth", "token.go")} {
+		if !m.match(path) {
+			t.Errorf("%s does not match ^auth/ from %s", path, link)
+		}
+	}
+	if m.match(filepath.Join(target, "other.go")) {
+		t.Error("other.go matches ^auth/")
 	}
 }

@@ -319,8 +319,10 @@ func TestRecorderNotesWhatAMutantWouldChange(t *testing.T) {
 		{"a remainder by zero panics where the product does not", "func() (r int) { defer func() { recover() }(); return a % zero }()", "*"},
 		{"an addition of zero in place equals its subtraction, not its removal", "func() int { c := a; c += zero; return c }()", "="},
 		{"a division in place by zero panics where the product does not", "func() (c int) { defer func() { recover() }(); c = a; c /= zero; return c }()", "*= ="},
+		{"a product in place by zero equals its removal, though its division would panic", "func() int { c := a; c *= zero; return c }()", "/="},
 		{"an increment always differs from a decrement", "func() int { c := a; c++; return c }()", "--"},
 		{"a shift in place by zero changes nothing but its removal", "func() int { c := a; c <<= zero; return c }()", "="},
+		{"a shift in place by a negative count panics where its removal does not", "func() (c int) { defer func() { recover() }(); c = a; c <<= zero - one; return c }()", "+ ="},
 		{"appending the empty string in place equals its removal only for an empty string", `func() string { s := "x"; s += ""; return s }()`, "="},
 	}
 	for _, c := range cases {
@@ -339,7 +341,7 @@ func TestRecorderNotesWhatAMutantWouldChange(t *testing.T) {
 			}
 			var sites []mutant.Site
 			main := strings.Index(src, "println(")
-			for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg) {
+			for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{}) {
 				if s.Start > main {
 					sites = append(sites, s)
 				}
@@ -362,6 +364,66 @@ func TestRecorderNotesWhatAMutantWouldChange(t *testing.T) {
 	}
 }
 
+// TestRecorderNotesWhatRunsBeforeItsStateStarts: a package variable whose
+// value comes through an interface method reaches a helper before the
+// recorder's own variables, as Go orders the initialization of a package
+// by the references it sees and a call through an interface names no
+// method. The recorder still notes the mutant there.
+func TestRecorderNotesWhatRunsBeforeItsStateStarts(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program")
+	}
+	const src = "package main\n\ntype I interface{ Value(int) int }\n\ntype T struct{}\n\nfunc (T) Value(n int) int { return n + n }\n\nvar initial = I(T{}).Value(2)\n\nfunc main() {\n\tprintln(initial)\n}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
+	bin := buildWith(t, src, sites, func(b []byte) ([]byte, error) { return WithRecorder(b, maxID(sites)) })
+	noted, out := record(t, bin)
+	for _, s := range sites {
+		for _, m := range s.Mutants {
+			if m.To == token.SUB && !noted[m.ID] {
+				t.Errorf("the recorder did not note + turned to -; it printed %q", out)
+			}
+		}
+	}
+}
+
+// TestRecorderKeepsItsRecordWhenATestChangesTheEnvironment: a program that
+// clears the environment before an operator runs, as a TestMain may, still
+// has its notes go to the record gomagi named.
+func TestRecorderKeepsItsRecordWhenATestChangesTheEnvironment(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program")
+	}
+	const src = "package main\n\nimport \"os\"\n\nvar a, b = 1, 2\n\nfunc main() {\n\tos.Clearenv()\n\tprintln(a + b)\n}\n"
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: importer.Default()}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
+	bin := buildWith(t, src, sites, func(b []byte) ([]byte, error) { return WithRecorder(b, maxID(sites)) })
+	noted, out := record(t, bin)
+	if len(noted) == 0 {
+		t.Errorf("the recorder noted nothing; it printed %q", out)
+	}
+}
+
 // TestOneMutantSwitchesOnAtATime: a list of IDs, which an earlier version
 // read to run several mutants at once, activates none.
 func TestOneMutantSwitchesOnAtATime(t *testing.T) {
@@ -377,7 +439,7 @@ func TestOneMutantSwitchesOnAtATime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 	if len(sites) != 2 {
 		t.Fatalf("found %d sites, want 2", len(sites))
 	}
@@ -440,7 +502,7 @@ func findSites(t *rapid.T, src string, generated map[int]*expr) []mutant.Site {
 		t.Fatal(err)
 	}
 	var sites []mutant.Site
-	for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg) {
+	for _, s := range mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{}) {
 		if _, ok := generated[s.OpOffset]; ok {
 			sites = append(sites, s)
 		}
@@ -550,7 +612,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 	switched := 0
 	for _, s := range sites {
 		if !s.Fallback {
@@ -640,7 +702,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rewritten, err := WithRuntime(Rewrite(map[string][]byte{"/p/main.go": []byte(src)}, mutant.Find(fset, []*ast.File{file}, info, pkg))["/p/main.go"])
+	rewritten, err := WithRuntime(Rewrite(map[string][]byte{"/p/main.go": []byte(src)}, mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{}))["/p/main.go"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -727,7 +789,7 @@ func TestGuardsLeaveTheProcessAsItWas(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+			sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 			env := slices.Clone(c.env)
 			for i, kv := range env {
 				if kv != EnvActive+"=inc" {
@@ -802,7 +864,7 @@ func main() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 	bin := build(t, src, sites)
 	inc := 0
 	for _, s := range sites {
@@ -881,7 +943,7 @@ func checkServed(t *testing.T, main string, teardown bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 	if len(sites) != 1 {
 		t.Fatalf("found %d sites, want 1", len(sites))
 	}

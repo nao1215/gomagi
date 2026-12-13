@@ -252,6 +252,126 @@ scenarios:
               - "Killed: 7, Lived: 5, Not covered: 0"
               - "Timed out: 2, Not viable: 0"
 
+  - name: --critical lists the mutants no test catches and says why survivors lived, only in the packages it names
+    steps:
+      - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}
+      - fixture: {path: critical/auth/auth.go, from: ../../testdata/critical/auth/auth.go}
+      - fixture: {path: critical/auth/auth_test.go, from: ../../testdata/critical/auth/auth_test.go}
+      - fixture: {path: critical/calc/calc.go, from: ../../testdata/critical/calc/calc.go}
+      - fixture: {path: critical/calc/calc_test.go, from: ../../testdata/critical/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --critical ./auth ./...
+          cwd: critical
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - 'NOT COVERED REMOVE_BLOCKS auth/auth.go:16:3 if caller != owner { … } -> if caller != owner {}, and ZERO_RETURNS return "", ErrForbidden -> return "", nil: the coverage of its package''s tests did not record it'
+              - "LIVED REMOVE_BLOCKS auth/auth.go:24:3 if got != want { … } -> if got != want {}, and ZERO_RETURNS return ErrWrongIssuer -> return nil: its package's tests ran it, and none failed (covered by TestIssuer)"
+              - "LIVED CONDITIONALS_BOUNDARY calc/calc.go:7:7 < -> <= (covered by TestHalf)"
+              - "--critical mutants: 7 (killed 3, survived 2, not covered 2)"
+            not_contains: ["REMOVE_BLOCKS calc/calc.go", "ZERO_RETURNS calc/calc.go"]
+
+  - name: --critical fails on a pattern that names no package
+    steps:
+      - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}
+      - fixture: {path: critical/auth/auth.go, from: ../../testdata/critical/auth/auth.go}
+      - fixture: {path: critical/auth/auth_test.go, from: ../../testdata/critical/auth/auth_test.go}
+      - fixture: {path: critical/calc/calc.go, from: ../../testdata/critical/calc/calc.go}
+      - fixture: {path: critical/calc/calc_test.go, from: ../../testdata/critical/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --critical example.com/critical/nothing/... ./...
+          cwd: critical
+          timeout: 120s
+      - assert:
+          exit_code: 1
+          stderr:
+            contains: 'gomagi: --critical: "example.com/critical/nothing/..." matched no packages'
+
+  - name: --critical says only that no test of the package reached a mutant the tests of another package ran
+    steps:
+      - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
+      - fixture: {path: shop/limit/limit.go, from: ../../testdata/elsewhere/limit/limit.go}
+      - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
+      - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
+      - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --critical ./limit ./...
+          cwd: shop
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "NOT COVERED ZERO_RETURNS limit/limit.go:15:3 return min -> return 0: the coverage of its package's tests did not record it"
+              - "--critical mutants: 7 (killed 5, not covered 2)"
+            not_contains: ["price/price.go"]
+
+  - name: --cache does not reuse the result of a package without --critical for a run that names it, though the mutants are the same
+    steps:
+      - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}
+      - fixture: {path: critical/auth/auth.go, from: ../../testdata/critical/auth/auth.go}
+      - fixture: {path: critical/auth/auth_test.go, from: ../../testdata/critical/auth/auth_test.go}
+      - fixture: {path: critical/calc/calc.go, from: ../../testdata/critical/calc/calc.go}
+      - fixture: {path: critical/calc/calc_test.go, from: ../../testdata/critical/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --cache --include-mutators remove-calls,zero-returns,remove-blocks,remove-assignments ./...
+          cwd: critical
+          env: &criticalcache {XDG_CACHE_HOME: "${workdir}/cache", HOME: "${workdir}", LocalAppData: "${workdir}/cache"}
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            not_contains: [NOT COVERED, "--critical mutants"]
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --cache --include-mutators remove-calls,zero-returns,remove-blocks,remove-assignments --critical ./auth ./...
+          cwd: critical
+          env: *criticalcache
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "LIVED REMOVE_BLOCKS auth/auth.go:24:3 if got != want { … } -> if got != want {}, and ZERO_RETURNS return ErrWrongIssuer -> return nil: its package's tests ran it, and none failed (covered by TestIssuer)"
+              - "--critical mutants: 7"
+          stderr:
+            not_contains: "example.com/critical/auth: 7 mutants from the cache"
+            contains: "example.com/critical/calc: 5 mutants from the cache"
+
+  - name: --exclude-mutators leaves the optional kinds out of the packages --critical names too
+    steps:
+      - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}
+      - fixture: {path: critical/auth/auth.go, from: ../../testdata/critical/auth/auth.go}
+      - fixture: {path: critical/auth/auth_test.go, from: ../../testdata/critical/auth/auth_test.go}
+      - fixture: {path: critical/calc/calc.go, from: ../../testdata/critical/calc/calc.go}
+      - fixture: {path: critical/calc/calc_test.go, from: ../../testdata/critical/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --exclude-mutators remove-calls,zero-returns,remove-blocks,remove-assignments --critical ./auth ./...
+          cwd: critical
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: ["Killed: 4, Lived: 1, Not covered: 0", "--critical mutants: 2 (killed 2)"]
+
+  - name: without --critical no uncovered mutant is listed
+    steps:
+      - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}
+      - fixture: {path: critical/auth/auth.go, from: ../../testdata/critical/auth/auth.go}
+      - fixture: {path: critical/auth/auth_test.go, from: ../../testdata/critical/auth/auth_test.go}
+      - fixture: {path: critical/calc/calc.go, from: ../../testdata/critical/calc/calc.go}
+      - fixture: {path: critical/calc/calc_test.go, from: ../../testdata/critical/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 ./...
+          cwd: critical
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 4, Lived: 1, Not covered: 0"
+            not_contains: [NOT COVERED, "--critical mutants"]
+
   - name: without --include-mutators no call is removed and no return changed
     steps:
       - fixture: {path: statements/go.mod, from: ../../testdata/statements/go.mod}
@@ -721,7 +841,7 @@ scenarios:
           exit_code: 0
           stdout:
             contains:
-              - "LIVED ARITHMETIC_BASE dependent.go:15:33 / -> * (covered by TestPrepare)\n"
+              - "LIVED ARITHMETIC_BASE dependent.go:15:33 / -> *: it changed a value in its package's tests, and none failed (covered by TestPrepare)\n"
               - "Killed: 0, Lived: 1, Not covered: 0\n"
           stderr:
             contains: "TestAfterPrepare fails when run alone; it is used only in whole-suite runs"
