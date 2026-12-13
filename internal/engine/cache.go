@@ -106,6 +106,9 @@ type cacheEntry struct {
 	// of theirs ended without its test log, as a test process that panics
 	// does, so what they made the tests read is unknown.
 	Again []int `json:",omitempty"`
+	// Reach is what the package's tests reached of the other packages they
+	// link, for the survivors of those to run with.
+	Reach *cachedReach `json:",omitempty"`
 }
 
 // loadCached returns the stored result for key, if there is one and every
@@ -139,11 +142,11 @@ func relocate(p Package, move func(string) string) Package {
 // storeCached writes the result of a package under key, with its paths
 // relative to moduleDir and what its tests read; a rename makes it appear
 // whole or not at all.
-func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs, again []int) error {
+func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs, again []int, reach *cachedReach) error {
 	return r.writeCache(key, cacheEntry{
 		Inputs: in, InputsHash: in.hash(moduleDir),
 		Result: relocate(p, func(path string) string { return relTo(moduleDir, path) }),
-		Again:  again,
+		Again:  again, Reach: reach,
 	})
 }
 

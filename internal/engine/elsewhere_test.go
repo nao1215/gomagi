@@ -22,10 +22,17 @@ import (
 // limit's mutants by place and change with the package each was killed in.
 func runElsewhereFixture(t *testing.T, skipSuite bool) (map[string]string, []string) {
 	t.Helper()
+	return runElsewhereIn(t, copyFixture(t, "elsewhere"), Options{SkipSuite: skipSuite})
+}
+
+// runElsewhereIn runs gomagi with o on the copy of the elsewhere fixture in
+// dir, as runElsewhereFixture does.
+func runElsewhereIn(t *testing.T, dir string, o Options) (map[string]string, []string) {
+	t.Helper()
 	defer slot()()
-	dir := copyFixture(t, "elsewhere")
 	var progress notes
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, MemoryLimit: 1 << 30, SkipSuite: skipSuite, Observer: &progress})
+	o.Dir, o.Patterns, o.Workers, o.MemoryLimit, o.Observer = dir, []string{"./..."}, 2, 1<<30, &progress
+	pkgs, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, strings.Join(progress.lines, "\n"))
 	}
@@ -41,23 +48,91 @@ func runElsewhereFixture(t *testing.T, skipSuite bool) (map[string]string, []str
 	return got, progress.lines
 }
 
+// elsewhereWant is what runElsewhereFixture returns without --covering-only.
+var elsewhereWant = map[string]string{
+	// Sum(0, 0) is 0 with a subtraction too; price's tests add others.
+	"8:11 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/price TestDiscount",
+	// No test of limit calls Floor; price's tests do, and a floor at
+	// the same value gives the same price.
+	"14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED",
+	"14:7 CONDITIONALS_NEGATION >=": "KILLED example.com/elsewhere/price TestDiscount",
+}
+
 func TestRunKillsSurvivorsWithTheTestsOfAnImporter(t *testing.T) {
 	t.Parallel()
 	got, progress := runElsewhereFixture(t, false)
-	want := map[string]string{
-		// Sum(0, 0) is 0 with a subtraction too; price's tests add others.
-		"8:11 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/price TestDiscount",
-		// No test of limit calls Floor; price's tests do, and a floor at
-		// the same value gives the same price.
-		"14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED",
-		"14:7 CONDITIONALS_NEGATION >=": "KILLED example.com/elsewhere/price TestDiscount",
-	}
-	if !maps.Equal(got, want) {
-		t.Errorf("got %v, want %v", got, want)
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v", got, elsewhereWant)
 	}
 	note := "2 mutants that the tests of their own package let live or never reached were killed by the tests of another package"
 	if !slices.Contains(progress, note) {
 		t.Errorf("the progress lacks %q:\n%s", note, strings.Join(progress, "\n"))
+	}
+}
+
+// TestRunKillsElsewhereAlikeFromTheCache: price's result comes from the
+// cache the second time, so its tests are not measured then; the survivors
+// of limit still run only the tests of price that reach them. TestAudit
+// reaches nothing of limit and fails with any mutant, so a run of it would
+// kill all three.
+func TestRunKillsElsewhereAlikeFromTheCache(t *testing.T) {
+	t.Parallel()
+	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
+	for _, run := range []string{"first", "cached"} {
+		got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
+		if !maps.Equal(got, elsewhereWant) {
+			t.Errorf("%s run: got %v, want %v\n%s", run, got, elsewhereWant, strings.Join(progress, "\n"))
+		}
+	}
+}
+
+// TestRunKillsElsewhereAlikeWhenTheCacheLacksASite: the first run leaves
+// out Floor, so what the cache keeps of price's tests names no site of it.
+// price's result still comes from the cache the second time, and its tests
+// are measured again for the survivors of Floor.
+func TestRunKillsElsewhereAlikeWhenTheCacheLacksASite(t *testing.T) {
+	t.Parallel()
+	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
+	notFloor := func(file string, line int) bool { return !strings.HasSuffix(file, "limit.go") || line < 12 }
+	runElsewhereIn(t, dir, Options{CacheDir: cache, Include: notFloor})
+	got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
+	if !slices.Contains(progress, "example.com/elsewhere/price: 1 mutants from the cache") {
+		t.Errorf("price did not come from the cache:\n%s", strings.Join(progress, "\n"))
+	}
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
+// TestRunKillsElsewhereAlikeWhenTheImporterHasNoMutants: with price's
+// files left out, as --exclude, --diff or --shard leave a package with no
+// mutant, its tests do not run for mutants of their own, and the survivors
+// of limit still run only those that reach them.
+func TestRunKillsElsewhereAlikeWhenTheImporterHasNoMutants(t *testing.T) {
+	t.Parallel()
+	notPrice := func(file string, _ int) bool { return !strings.Contains(filepath.ToSlash(file), "/price/") }
+	got, progress := runElsewhereIn(t, copyFixture(t, "elsewhere"), Options{Include: notPrice})
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
+// TestRunKillsElsewhereAlikeAcrossShards: the shards together report what
+// one run reports, whichever shard price's mutant falls in.
+func TestRunKillsElsewhereAlikeAcrossShards(t *testing.T) {
+	t.Parallel()
+	got := map[string]string{}
+	for k := 1; k <= 2; k++ {
+		part, progress := runElsewhereIn(t, copyFixture(t, "elsewhere"), Options{Shard: Shard{Index: k, Count: 2}})
+		for place, outcome := range part {
+			if _, dup := got[place]; dup {
+				t.Errorf("%s in two shards\n%s", place, strings.Join(progress, "\n"))
+			}
+			got[place] = outcome
+		}
+	}
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v", got, elsewhereWant)
 	}
 }
 

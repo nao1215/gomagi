@@ -182,6 +182,139 @@ scenarios:
               - path: "$.files['limit/limit.go'].mutants[0].killedIn"
                 equals: example.com/elsewhere/price
 
+  # TestAudit of price reaches no code of limit and fails with any mutant
+  # switched on, so a run that sends the survivors of limit to every test of
+  # price has it kill all three, the equivalent boundary mutant included.
+  - name: a result from --cache keeps the kills by the tests of another package
+    steps:
+      - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
+      - fixture: {path: shop/limit/limit.go, from: ../../testdata/elsewhere/limit/limit.go}
+      - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
+      - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
+      - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --cache --output first.json ./...
+          cwd: shop
+          env: &elsewherecache {XDG_CACHE_HOME: "${workdir}/cache", HOME: "${workdir}", LocalAppData: "${workdir}/cache"}
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 3, Lived: 0, Not covered: 1"
+          file:
+            path: shop/first.json
+            json: &elsewherekills
+              - path: "$.files['limit/limit.go'].mutants[0].killedBy[0]"
+                equals: TestDiscount
+              - path: "$.files['limit/limit.go'].mutants[1].status"
+                equals: NoCoverage
+              - path: "$.files['limit/limit.go'].mutants[2].killedBy[0]"
+                equals: TestDiscount
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --cache --output second.json ./...
+          cwd: shop
+          env: *elsewherecache
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 3, Lived: 0, Not covered: 1"
+          stderr:
+            contains: "example.com/elsewhere/price: 1 mutants from the cache"
+          file:
+            path: shop/second.json
+            json: *elsewherekills
+
+  - name: --diff keeps the kills by the tests of a package it leaves without mutants
+    steps:
+      - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
+      - fixture: {path: shop/limit/limit.go, from: ../../testdata/elsewhere/limit/limit.go}
+      - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
+      - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
+      - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
+      - run:
+          shell: true
+          cwd: shop
+          command: >-
+            git init -q && git add . &&
+            git -c user.name=gomagi -c user.email=gomagi@example.com commit -qm base
+      - assert:
+          exit_code: 0
+      # Only Floor's comparison line changes, so --diff leaves price without mutants.
+      - fixture:
+          path: shop/limit/limit.go
+          content: |
+            // Package limit is a gomagi fixture: its own test lets mutants live that
+            // the tests of the package importing it kill.
+            package limit
+
+            // Sum returns a added to b. Its own test adds zeros, which a subtraction
+            // gives too.
+            func Sum(a, b int) int {
+            	return a + b
+            }
+
+            // Floor returns n, or min when n is less. No test of this package reaches
+            // it.
+            func Floor(n, min int) int {
+            	if n < min { // never below min
+            		return min
+            	}
+            	return n
+            }
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --diff HEAD --output report.json ./...
+          cwd: shop
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 0, Not covered: 1"
+          file:
+            path: shop/report.json
+            json:
+              - path: "$.files['limit/limit.go'].mutants[0].status"
+                equals: NoCoverage
+              - path: "$.files['limit/limit.go'].mutants[1].killedBy[0]"
+                equals: TestDiscount
+
+  - name: the shards together keep the kills by the tests of another package
+    steps:
+      - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
+      - fixture: {path: shop/limit/limit.go, from: ../../testdata/elsewhere/limit/limit.go}
+      - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
+      - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
+      - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
+      # The first shard holds two mutants of limit and none of price.
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --shard 1/2 --output first.json ./...
+          cwd: shop
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 2, Lived: 0, Not covered: 0"
+          file:
+            path: shop/first.json
+            json:
+              - path: "$.files['limit/limit.go'].mutants[0].killedBy[0]"
+                equals: TestDiscount
+              - path: "$.files['limit/limit.go'].mutants[1].killedBy[0]"
+                equals: TestDiscount
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --shard 2/2 --output second.json ./...
+          cwd: shop
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 0, Not covered: 1"
+          file:
+            path: shop/second.json
+            json:
+              - path: "$.files['limit/limit.go'].mutants[0].status"
+                equals: NoCoverage
+
   - name: --covering-only leaves the tests of other packages out
     steps:
       - fixture: {path: shop/go.mod, from: ../../testdata/elsewhere/go.mod}
