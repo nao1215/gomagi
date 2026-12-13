@@ -666,8 +666,11 @@ func (r *runner) buildElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 
 // runElsewhere runs the tests of t that j names with j's mutant switched
 // on in bin and returns the tests that killed it, nil when none did. A kill
-// counts only when the failing tests then pass without the mutant; a run
-// that hits a limit kills nothing here.
+// counts only when the failing tests fail with the mutant again and then
+// pass without it, as a kill in the mutant's own package counts only when
+// it repeats; a run that hits a limit kills nothing here. Tests that fail
+// once and pass when repeated may have hidden a test after them, so the
+// tests j names run once more before the mutant lives.
 func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob) ([]string, error) {
 	env := append(overlayEnv(bin),
 		schemata.EnvActive+"="+strconv.Itoa(j.id),
@@ -678,16 +681,26 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(j.loops), 10))
 	}
 	timeout := j.timeout
-	res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()})
-	if err != nil || !failedByTests(res) {
-		return nil, err
+	for range 2 {
+		res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()})
+		if err != nil || !failedByTests(res) {
+			return nil, err
+		}
+		failed := slices.Compact(slices.Sorted(slices.Values(res.Failed)))
+		repeat, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()})
+		if err != nil {
+			return nil, err
+		}
+		if !failedByTests(repeat) {
+			continue
+		}
+		without, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()})
+		if err != nil || !without.Passed {
+			return nil, err
+		}
+		return failed, nil
 	}
-	failed := slices.Compact(slices.Sorted(slices.Values(res.Failed)))
-	again, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()})
-	if err != nil || !again.Passed {
-		return nil, err
-	}
-	return failed, nil
+	return nil, nil
 }
 
 // runElsewhereOnce runs one test process on a worker of the pool.

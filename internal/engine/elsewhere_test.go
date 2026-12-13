@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -133,6 +134,49 @@ func TestRunKillsElsewhereAlikeAcrossShards(t *testing.T) {
 	}
 	if !maps.Equal(got, elsewhereWant) {
 		t.Errorf("got %v, want %v", got, elsewhereWant)
+	}
+}
+
+// flakyTest is a test of price that reaches both functions of limit and
+// fails the first time it runs with a given mutant of a given binary,
+// passing from then on, as a flaky test fails at random.
+const flakyTest = `package price
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestFlaky(t *testing.T) {
+	_ = Discount(10, 15)
+	active := os.Getenv("GOMAGI_ACTIVE")
+	if active == "" || active == "0" {
+		return
+	}
+	mark := filepath.Join(filepath.Dir(os.Args[0]), "flaked-"+active)
+	if _, err := os.Stat(mark); err == nil {
+		return
+	}
+	if err := os.WriteFile(mark, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Fatal("failed by chance")
+}
+`
+
+// TestRunKillsElsewhereOnlyWhenTheFailureRepeats: TestFlaky fails once
+// with each mutant, so a survivor of limit counts as killed in price only
+// when a test fails with it again, as a kill in its own package does.
+func TestRunKillsElsewhereOnlyWhenTheFailureRepeats(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	if err := os.WriteFile(filepath.Join(dir, "price", "flaky_test.go"), []byte(flakyTest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, progress := runElsewhereIn(t, dir, Options{})
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
 	}
 }
 
