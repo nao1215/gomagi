@@ -3,8 +3,15 @@ package schemata
 import (
 	"bytes"
 	"fmt"
+	"go/ast"
+	gobuild "go/build"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"io"
+	"maps"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -41,15 +48,23 @@ const (
 
 // WithRuntime returns src, a rewritten file of the package, with the
 // helpers added: their imports on the line of the package clause, after a
-// semicolon, and their declarations after the last line. Every line of src
-// keeps its number, and the package gains no file, which a tool that reads
-// the files the go command lists, such as go/packages, could not find.
+// semicolon, the variables that select the mutant on the line where the
+// imports of src end, and the other declarations after the last line. Every
+// line of src keeps its number, and the package gains no file, which a tool
+// that reads the files the go command lists, such as go/packages, could not
+// find.
+//
+// Go initializes a package variable after those its initializer refers to
+// and otherwise in declaration order; a call through an interface refers to
+// nothing it can see. The switch is therefore set before the variables of
+// src and of the files the go command compiles after it, and Host names the
+// file that comes first of all where one can hold the helpers.
 func WithRuntime(src []byte) ([]byte, error) {
-	b, err := spliceImports(src, runtimeImports)
+	b, err := spliceImports(src, runtimeImports, fmt.Sprintf(runtimeSwitch, EnvActive, EnvHitLimit, EnvMemoryLimit, EnvLoopLimit))
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(b, runtimeCore, EnvActive, EnvHitLimit, EnvMemoryLimit, ExitEndless, ExitMemory, EnvLoopLimit)
+	fmt.Fprintf(b, runtimeCore, ExitEndless, ExitMemory)
 	fmt.Fprintf(b, noteCore, EnvChildLog)
 	for _, h := range binaryHelpers {
 		fmt.Fprintf(b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
@@ -78,19 +93,83 @@ func WithRuntime(src []byte) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
+// Host returns the path of the file of sources, the non-test Go files of a
+// package by path, that WithRuntime is for, or "" when gomagi should keep
+// the helpers in the first rewritten file. The go command compiles the
+// files that do not import "C" in the order of their names, and Go then
+// initializes the package's variables in that order where their references
+// leave it a choice; the switch in the first of them is set before any of
+// them can reach a mutant. That file is the host only when every build of
+// the package holds it: one with no build constraint and no operating
+// system or architecture in its name, so a test that builds the package
+// for another system or with other tags still finds the helpers its
+// rewritten files call. Otherwise a variable in a file before the first
+// rewritten one can still initialize before the switch.
+func Host(sources map[string][]byte) string {
+	for _, path := range slices.Sorted(maps.Keys(sources)) {
+		file, err := parser.ParseFile(token.NewFileSet(), path, sources[path], parser.ImportsOnly|parser.ParseComments)
+		if err != nil {
+			return ""
+		}
+		if slices.ContainsFunc(file.Imports, func(s *ast.ImportSpec) bool { return s.Path.Value == `"C"` }) {
+			continue
+		}
+		if constrained(file) {
+			return ""
+		}
+		ctx := gobuild.Default
+		// A file named for a system or an architecture matches no other.
+		ctx.GOOS, ctx.GOARCH = "gomagi", "gomagi"
+		ctx.OpenFile = func(path string) (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(sources[path])), nil
+		}
+		if ok, err := ctx.MatchFile(filepath.Dir(path), filepath.Base(path)); err != nil || !ok {
+			return ""
+		}
+		return path
+	}
+	return ""
+}
+
+// constrained reports whether file has a build constraint before its
+// package clause.
+func constrained(file *ast.File) bool {
+	for _, g := range file.Comments {
+		if g.Pos() > file.Package {
+			return false
+		}
+		for _, c := range g.List {
+			if constraint.IsGoBuild(c.Text) || constraint.IsPlusBuild(c.Text) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // spliceImports returns a builder that holds src with imports joined to
-// the line of its package clause and a line end at the end, ready for
-// declarations.
-func spliceImports(src []byte, imports []string) (*strings.Builder, error) {
-	file, err := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly)
+// the line of its package clause, first, a declaration joined to the line
+// where the imports of src end, unless it is empty, and a line end at the
+// end, ready for declarations.
+func spliceImports(src []byte, imports []string, first string) (*strings.Builder, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.ImportsOnly)
 	if err != nil {
 		return nil, fmt.Errorf("find the package clause: %w", err)
 	}
-	end := int(file.Name.End()) - 1
+	clause := fset.Position(file.Name.End()).Offset
+	end := clause
+	if n := len(file.Decls); n > 0 {
+		end = fset.Position(file.Decls[n-1].End()).Offset
+	}
 	b := &strings.Builder{}
 	b.Grow(len(src) + 8192)
-	b.Write(src[:end])
+	b.Write(src[:clause])
 	b.WriteString("; import (" + strings.Join(imports, "; ") + ")")
+	b.Write(src[clause:end])
+	if first != "" {
+		b.WriteString("; " + first)
+	}
 	b.Write(src[end:])
 	if !bytes.HasSuffix(src, []byte("\n")) {
 		b.WriteByte('\n')
@@ -132,19 +211,17 @@ func _gomagiNoteStart(path string) {
 }
 `
 
-// runtimeCore holds the switch, the guards and the helpers whose shape is
-// unlike the generated families.
+// runtimeSwitch declares, on one line, every package variable the helpers
+// read: the active mutant, the limits of its guards, the count of its runs
+// and the count of the iterations of the loops of its function's switched
+// copy. WithRuntime puts it before the variables of its file, so none of
+// them, nor those of the files after it, waits for one of these and is
+// initialized out of its order.
+const runtimeSwitch = `var (_gomagiActive = int(_gomagiEnv(%[1]q)); _gomagiLimit = _gomagiNoLimit(_gomagiEnv(%[2]q)); _gomagiMemory = _gomagiEnv(%[3]q); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[4]q)); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)`
+
+// runtimeCore holds the guards and the helpers whose shape is unlike the
+// generated families.
 const runtimeCore = `
-var (
-	_gomagiActive = int(_gomagiEnv(%[1]q))
-	_gomagiLimit  = _gomagiNoLimit(_gomagiEnv(%[2]q))
-	_gomagiMemory = _gomagiEnv(%[3]q)
-	_gomagiHits   _gomagiAtomic.Int64
-	// _gomagiLoops counts the iterations of the loops of the switched copy
-	// of the active mutant's function, up to _gomagiLoopLimit.
-	_gomagiLoops     _gomagiAtomic.Int64
-	_gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[6]q))
-)
 
 // _gomagiNoLimit returns n, or with n zero the greatest count, which the
 // guard then never passes.
@@ -221,10 +298,10 @@ type _gomagiEndless struct{ loops bool }
 
 func (e _gomagiEndless) Error() string {
 	if e.loops {
-		_gomagiStop(%[4]d, "gomagi: the loops of the mutant's function ran more than "+_gomagiStrconv.FormatInt(_gomagiLoopLimit, 10)+" times; stopping it as an endless loop\n")
+		_gomagiStop(%[1]d, "gomagi: the loops of the mutant's function ran more than "+_gomagiStrconv.FormatInt(_gomagiLoopLimit, 10)+" times; stopping it as an endless loop\n")
 		return ""
 	}
-	_gomagiStop(%[4]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
+	_gomagiStop(%[1]d, "gomagi: the mutant ran more than "+_gomagiStrconv.FormatInt(_gomagiLimit, 10)+" times; stopping it as an endless loop\n")
 	return ""
 }
 
@@ -247,7 +324,7 @@ func _gomagiArm() {
 
 func _gomagiAfterGC(*_gomagiCycle) {
 	if _gomagiHeld() > _gomagiMemory {
-		_gomagiStop(%[5]d, "gomagi: the mutant holds more than "+_gomagiStrconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
+		_gomagiStop(%[2]d, "gomagi: the mutant holds more than "+_gomagiStrconv.FormatInt(_gomagiMemory, 10)+" bytes; stopping it\n")
 	}
 	_gomagiArm()
 }

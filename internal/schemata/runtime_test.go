@@ -5,6 +5,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -96,8 +97,9 @@ func f(a, b int, u uint, x bool) int {
 }
 
 // TestWithRuntimeKeepsEveryLine: the helpers' imports join the line of the
-// package clause and their declarations follow the last line, so a header,
-// a build constraint and every line after them stay where they were.
+// package clause, the switch joins the line where the imports end, and the
+// other declarations follow the last line, so a header, a build constraint
+// and every line after them stay where they were.
 func TestWithRuntimeKeepsEveryLine(t *testing.T) {
 	t.Parallel()
 	src := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p // a comment after the name\n\nimport \"os\"\n\nvar _ = os.Args\n"
@@ -105,11 +107,129 @@ func TestWithRuntimeKeepsEveryLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiRuntime \"runtime\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"\n\nvar _ = os.Args\n"
+	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiRuntime \"runtime\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"; var (_gomagiActive = int(_gomagiEnv(\"GOMAGI_ACTIVE\")); _gomagiLimit = _gomagiNoLimit(_gomagiEnv(\"GOMAGI_HIT_LIMIT\")); _gomagiMemory = _gomagiEnv(\"GOMAGI_MEMORY_LIMIT\"); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(\"GOMAGI_LOOP_LIMIT\")); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)\n\nvar _ = os.Args\n"
 	if !strings.HasPrefix(string(got), wantStart) {
 		t.Errorf("WithRuntime starts with\n%s\nwant\n%s", got[:min(len(got), len(wantStart))], wantStart)
 	}
 	if err := checkWithRuntime(t, src); err != nil {
 		t.Errorf("the file with the helpers does not type-check: %v", err)
+	}
+}
+
+// TestWithRuntimePutsTheSwitchAfterTheImports: the switch is declared on the
+// line where the file's imports end, or on the line of the package clause
+// in a file with none, before the file's first variable.
+func TestWithRuntimePutsTheSwitchAfterTheImports(t *testing.T) {
+	t.Parallel()
+	const switchDecl = `var (_gomagiActive = int(_gomagiEnv("GOMAGI_ACTIVE")); _gomagiLimit = _gomagiNoLimit(_gomagiEnv("GOMAGI_HIT_LIMIT")); _gomagiMemory = _gomagiEnv("GOMAGI_MEMORY_LIMIT"); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv("GOMAGI_LOOP_LIMIT")); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)`
+	const ours = `; import (_gomagiCmp "cmp"; _gomagiOS "os"; _gomagiMetrics "runtime/metrics"; _gomagiStrconv "strconv"; _gomagiRuntime "runtime"; _gomagiAtomic "sync/atomic")`
+	cases := []struct {
+		name, src, wantStart string
+	}{
+		{
+			name:      "no imports",
+			src:       "package p\n\nvar n = 1\n",
+			wantStart: "package p" + ours + "; " + switchDecl + "\n\nvar n = 1\n",
+		},
+		{
+			name:      "an import group with a comment after it",
+			src:       "package p\n\nimport (\n\t\"os\"\n\t\"strings\"\n) // used below\n\nvar n = len(os.Args) + strings.Count(\"\", \"\")\n",
+			wantStart: "package p" + ours + "\n\nimport (\n\t\"os\"\n\t\"strings\"\n); " + switchDecl + " // used below\n\nvar n = len(os.Args) + strings.Count(\"\", \"\")\n",
+		},
+		{
+			name:      "two import declarations",
+			src:       "package p\n\nimport \"os\"\nimport \"strings\"\n\nvar n = len(os.Args) + strings.Count(\"\", \"\")\n",
+			wantStart: "package p" + ours + "\n\nimport \"os\"\nimport \"strings\"; " + switchDecl + "\n\nvar n = len(os.Args) + strings.Count(\"\", \"\")\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := WithRuntime([]byte(c.src))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(string(got), c.wantStart) {
+				t.Errorf("WithRuntime starts with\n%s\nwant\n%s", got[:min(len(got), len(c.wantStart))], c.wantStart)
+			}
+			if err := checkWithRuntime(t, c.src); err != nil {
+				t.Errorf("the file with the helpers does not type-check: %v", err)
+			}
+		})
+	}
+}
+
+// TestHost: the helpers go into the first file the go command compiles
+// when every build of the package holds it, so a test that builds the
+// package for another system, with other tags or with another Go still
+// finds them; otherwise into the first rewritten file, as Host's "" says.
+func TestHost(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		sources map[string]string
+		want    string
+	}{
+		{
+			name:    "the first file by name",
+			sources: map[string]string{"/p/b.go": "package p\n", "/p/a.go": "package p\n"},
+			want:    "/p/a.go",
+		},
+		{
+			name:    "a first file named for a system",
+			sources: map[string]string{"/p/a_linux.go": "package p\n", "/p/z.go": "package p\n"},
+			want:    "",
+		},
+		{
+			name:    "a first file named for an architecture",
+			sources: map[string]string{"/p/a_amd64.go": "package p\n", "/p/z.go": "package p\n"},
+			want:    "",
+		},
+		{
+			name:    "a first file with a go:build line",
+			sources: map[string]string{"/p/a.go": "//go:build linux\n\npackage p\n", "/p/b.go": "package p\n"},
+			want:    "",
+		},
+		{
+			name:    "a first file with a negated constraint",
+			sources: map[string]string{"/p/a.go": "//go:build !windows\n\npackage p\n", "/p/b.go": "package p\n"},
+			want:    "",
+		},
+		{
+			name:    "a first file with a Go version constraint",
+			sources: map[string]string{"/p/a.go": "//go:build go1.26\n\npackage p\n", "/p/b.go": "package p\n"},
+			want:    "",
+		},
+		{
+			name:    "a first file with a +build line",
+			sources: map[string]string{"/p/a.go": "// +build custom\n\npackage p\n", "/p/b.go": "package p\n"},
+			want:    "",
+		},
+		{
+			name:    "a constraint in a comment after the package clause does not count",
+			sources: map[string]string{"/p/a.go": "package p\n\n//go:build linux\nvar x = 1\n"},
+			want:    "/p/a.go",
+		},
+		{
+			name:    "a file that imports C compiles after the others",
+			sources: map[string]string{"/p/a.go": "package p\n\nimport \"C\"\n", "/p/b.go": "package p\n"},
+			want:    "/p/b.go",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sources := map[string][]byte{}
+			for path, src := range c.sources {
+				sources[filepath.FromSlash(path)] = []byte(src)
+			}
+			want := c.want
+			if want != "" {
+				want = filepath.FromSlash(want)
+			}
+			if got := Host(sources); got != want {
+				t.Errorf("Host = %q, want %q", got, want)
+			}
+		})
 	}
 }

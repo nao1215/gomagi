@@ -821,6 +821,140 @@ func TestGuardsLeaveTheProcessAsItWas(t *testing.T) {
 	}
 }
 
+// TestMutantRunsDuringPackageInitialization: a package variable whose
+// initializer calls a mutated function through an interface sees the
+// mutant. Go orders the initialization by the references it can see, and a
+// call through an interface shows none, so the variable was initialized in
+// declaration order, before the switch the helpers read, and saw no mutant.
+func TestMutantRunsDuringPackageInitialization(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles a program")
+	}
+	src := `package main
+
+import "os"
+
+type adder interface{ add(a, b int) int }
+
+type plain struct{}
+
+func (plain) add(a, b int) int { return a + b }
+
+var (
+	via adder = plain{}
+	sum       = via.add(2, 3)
+)
+
+func main() {
+	if sum != 5 {
+		os.Exit(3)
+	}
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
+	id := 0
+	for _, s := range sites {
+		if s.Op == token.ADD {
+			id = s.Mutants[0].ID
+		}
+	}
+	if id == 0 {
+		t.Fatal("no mutant of a + b")
+	}
+	bin := build(t, src, sites)
+	cmd := exec.CommandContext(context.Background(), bin) // #nosec G204 -- bin is inside this test's temporary directory.
+	cmd.Env = append(os.Environ(), EnvActive+"="+strconv.Itoa(id))
+	err = cmd.Run()
+	if _, exited := errors.AsType[*exec.ExitError](err); err != nil && !exited {
+		t.Fatal(err)
+	}
+	if got := cmd.ProcessState.ExitCode(); got != 3 {
+		t.Errorf("exit %d with mutant %d of a + b active, want 3: the initializer of sum did not see the mutant", got, id)
+	}
+}
+
+// TestHelpersKeepTheOrderOfInitialization: with no mutant active, the
+// package's variables initialize in the order the original gives them. Go
+// initializes a variable once the variables it reaches are, and the helpers
+// reach the package variables of gomagi: declared after B, they made A wait
+// for B.
+func TestHelpersKeepTheOrderOfInitialization(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("compiles programs")
+	}
+	src := `package main
+
+import "os"
+
+var order []int
+
+var A = first(1)
+
+var B = mark(2)
+
+func mark(x int) int {
+	order = append(order, x)
+	return x
+}
+
+func first(x int) int {
+	mark(x)
+	return x + 1
+}
+
+func main() {
+	if len(order) != 2 || order[0] != 1 || order[1] != 2 {
+		println("order", order[0], order[1])
+		os.Exit(3)
+	}
+}
+`
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "/p/main.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("main", fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
+	ids := 0
+	for _, s := range sites {
+		for _, m := range s.Mutants {
+			ids = max(ids, m.ID)
+		}
+	}
+	record := filepath.Join(t.TempDir(), "record")
+	for name, splice := range map[string]func([]byte) ([]byte, error){
+		"runtime":  WithRuntime,
+		"recorder": func(src []byte) ([]byte, error) { return WithRecorder(src, ids) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bin := buildWith(t, src, sites, splice)
+			cmd := exec.CommandContext(context.Background(), bin) // #nosec G204 -- bin is inside this test's temporary directory.
+			cmd.Env = append(os.Environ(), EnvRecord+"="+record+"-"+name)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Errorf("%v: A and B initialized out of order with the %s:\n%s", err, name, out)
+			}
+		})
+	}
+}
+
 // TestSwitchedCopyKeepsPositions: a stack trace names the line the original
 // source has, whether the original body or the switched copy ran, and so
 // does every function after the copy.

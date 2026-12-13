@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"go/build/constraint"
 	"go/version"
+	"slices"
 )
 
 // raisedGo is the language version a rewritten file is raised to when its
@@ -32,7 +33,13 @@ func Raise(path string, src []byte) ([]byte, error) {
 	var expr constraint.Expr = &constraint.TagExpr{Tag: raisedGo}
 	var plus []constraint.Expr
 	var goBuild constraint.Expr
-	out := bytes.Clone(src)
+	// Go accepts a byte order mark only as the first bytes of a file: it
+	// goes before the header, and the constraint after it is the file's.
+	bom := []byte("\xef\xbb\xbf")
+	if !bytes.HasPrefix(src, bom) {
+		bom = nil
+	}
+	out := bytes.Clone(src[len(bom):])
 	inBlock := false
 	for start := 0; start < len(out); {
 		end := bytes.IndexByte(out[start:], '\n')
@@ -83,7 +90,7 @@ func Raise(path string, src []byte) ([]byte, error) {
 		}
 	}
 	header := fmt.Sprintf("//go:build %s\n\n//line %s:1\n", expr, path)
-	return append([]byte(header), out...), nil
+	return slices.Concat(bom, []byte(header), out), nil
 }
 
 // blank turns a comment line into an empty comment of the same length, so

@@ -58,6 +58,14 @@ func TestDeclsHoldWhileNothingOutsideFunctionsThatCodeCanUseChanged(t *testing.T
 		}
 	}
 
+	// Go initializes variables in the order of their declarations, where
+	// the references between them leave it a choice, and a mutant reached
+	// while it does can end otherwise in the other order.
+	const two = "package p\n\nvar a = next()\n\nvar b = next()\n"
+	if declChanged(decls(t, two, false), decls(t, "package p\n\nvar b = next()\n\nvar a = next()\n", false)) == "" {
+		t.Error("two variables swapped: hold = true, want false")
+	}
+
 	const test = "package p\n\nfunc helper() int { return 1 }\n\nfunc TestF(t *testing.T) { _ = helper() }\n"
 	tests := []struct {
 		name, src string

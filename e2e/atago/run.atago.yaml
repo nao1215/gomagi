@@ -252,6 +252,21 @@ scenarios:
               - "Killed: 7, Lived: 5, Not covered: 0"
               - "Timed out: 2, Not viable: 0"
 
+  - name: a mutant reached while the package initializes is active
+    steps:
+      - fixture: {path: initorder/go.mod, from: ../../testdata/initorder/go.mod}
+      - fixture: {path: initorder/init.go, from: ../../testdata/initorder/init.go}
+      - fixture: {path: initorder/plain.go, from: ../../testdata/initorder/plain.go}
+      - fixture: {path: initorder/init_test.go, from: ../../testdata/initorder/init_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: initorder
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 0, Not covered: 0"
+
   - name: --critical lists the mutants no test catches and says why survivors lived, only in the packages it names
     steps:
       - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}

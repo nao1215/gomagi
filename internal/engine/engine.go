@@ -993,9 +993,18 @@ func writeSources(u *unit, dir string, splice func([]byte) ([]byte, error), orig
 	if schemata.NeedsRaise(u.pkg.GoVersion) {
 		raise = schemata.Raise
 	}
-	// The helpers go into the first rewritten file, so the overlay only
-	// replaces files the package has.
-	host := slices.Min(slices.Collect(maps.Keys(files)))
+	// The helpers go into the file Go initializes first, rewritten or not,
+	// when every build of the package holds it, so the switch is set before
+	// the package's variables reach a mutant; otherwise into the first
+	// rewritten file. Either way the overlay only replaces files the package
+	// has.
+	host := schemata.Host(u.pkg.Sources)
+	if host == "" {
+		host = slices.Min(slices.Collect(maps.Keys(files)))
+	}
+	if _, ok := files[host]; !ok {
+		files[host] = u.pkg.Sources[host]
+	}
 	withHelpers, err := splice(files[host])
 	if err != nil {
 		return nil, fmt.Errorf("add the helpers to %s: %w", host, err)
