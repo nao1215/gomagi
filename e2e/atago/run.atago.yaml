@@ -913,3 +913,66 @@ scenarios:
           exit_code: 2
           stderr:
             contains: "--shard"
+
+  # testdata/nested holds a module in inner, with its own go.mod, under the
+  # module gomagi runs in.
+  - name: a package in a nested module is an error that says where to run
+    steps:
+      - fixture: {path: nested/go.mod, from: ../../testdata/nested/go.mod}
+      - fixture: {path: nested/outer.go, from: ../../testdata/nested/outer.go}
+      - fixture: {path: nested/inner/go.mod, from: ../../testdata/nested/inner/go.mod}
+      - fixture: {path: nested/inner/calc/calc.go, from: ../../testdata/nested/inner/calc/calc.go}
+      - fixture: {path: nested/inner/calc/calc_test.go, from: ../../testdata/nested/inner/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 ./inner/calc
+          cwd: nested
+          timeout: 60s
+      - assert:
+          exit_code: 1
+          stdout:
+            equals: ""
+          stderr:
+            contains: "gomagi: load packages: ./inner/calc is in the module in inner, not in the module gomagi runs in: run gomagi in inner, or add that module to go.work; main module (example.com/outer) does not contain package example.com/outer/inner/calc"
+
+  - name: a package in a nested module runs from that module
+    steps:
+      - fixture: {path: nested/go.mod, from: ../../testdata/nested/go.mod}
+      - fixture: {path: nested/outer.go, from: ../../testdata/nested/outer.go}
+      - fixture: {path: nested/inner/go.mod, from: ../../testdata/nested/inner/go.mod}
+      - fixture: {path: nested/inner/calc/calc.go, from: ../../testdata/nested/inner/calc/calc.go}
+      - fixture: {path: nested/inner/calc/calc_test.go, from: ../../testdata/nested/inner/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 ./calc
+          cwd: nested/inner
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 0, Not covered: 0"
+
+  - name: a package in a nested module runs when go.work lists that module
+    steps:
+      - fixture: {path: nested/go.mod, from: ../../testdata/nested/go.mod}
+      - fixture: {path: nested/outer.go, from: ../../testdata/nested/outer.go}
+      - fixture: {path: nested/inner/go.mod, from: ../../testdata/nested/inner/go.mod}
+      - fixture: {path: nested/inner/calc/calc.go, from: ../../testdata/nested/inner/calc/calc.go}
+      - fixture: {path: nested/inner/calc/calc_test.go, from: ../../testdata/nested/inner/calc/calc_test.go}
+      - fixture:
+          path: nested/go.work
+          content: |
+            go 1.26
+
+            use (
+            	.
+            	./inner
+            )
+      - run:
+          command: ${env:GOMAGI} run --workers 2 ./inner/calc
+          cwd: nested
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 0, Not covered: 0"
+          stderr:
+            contains: "example.com/inner/calc: 1 mutants"

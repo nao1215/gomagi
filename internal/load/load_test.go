@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nao1215/gomagi/internal/mutant"
@@ -225,5 +226,60 @@ func TestPackagesOutsideAModule(t *testing.T) {
 	}
 	if want := map[int]bool{6: false, 9: true}; !maps.Equal(notViable, want) {
 		t.Errorf("not viable by line %v, want %v", notViable, want)
+	}
+}
+
+// TestPackagesInANestedModule: a directory under the module that has its own
+// go.mod belongs to another module. Named from the outer module, it loads
+// when go.work lists that module, and otherwise fails with an error that
+// names the module's directory and how to reach it.
+func TestPackagesInANestedModule(t *testing.T) {
+	t.Parallel()
+	nested := map[string]string{
+		"go.mod":                  "module example.com/outer\n\ngo 1.26\n",
+		"outer.go":                "package outer\n\n// F adds one.\nfunc F(x int) int { return x + 1 }\n",
+		"inner/go.mod":            "module example.com/inner\n\ngo 1.26\n",
+		"inner/calc/calc.go":      "package calc\n\n// Add adds.\nfunc Add(a, b int) int { return a + b }\n",
+		"inner/calc/calc_test.go": "package calc\n",
+	}
+	const hint = "./inner/calc is in the module in inner, not in the module gomagi runs in: run gomagi in inner, or add that module to go.work"
+	cases := []struct {
+		name    string
+		goWork  string
+		pattern string
+		want    string // the package loaded, empty when the load fails
+		wantErr string
+	}{
+		{name: "without go.work", pattern: "./inner/calc", wantErr: hint},
+		{name: "without go.work, a wildcard", pattern: "./inner/...", wantErr: "./inner/... is in the module in inner"},
+		{name: "a go.work without the module", goWork: "go 1.26\n\nuse .\n", pattern: "./inner/calc", wantErr: hint},
+		{name: "a go.work with the module", goWork: "go 1.26\n\nuse (\n\t.\n\t./inner\n)\n", pattern: "./inner/calc", want: "example.com/inner/calc"},
+		{name: "the outer module", pattern: "./...", want: "example.com/outer"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			files := maps.Clone(nested)
+			if c.goWork != "" {
+				files["go.work"] = c.goWork
+			}
+			dir := writeModule(t, files)
+			pkgs, err := Packages(context.Background(), dir, []string{c.pattern}, "", Filter{})
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("err = %v, want one that contains %q", err, c.wantErr)
+				}
+				if strings.Contains(err.Error(), "-: ") {
+					t.Errorf("err = %v, want no position placeholder", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pkgs) != 1 || pkgs[0].ImportPath != c.want {
+				t.Errorf("packages %+v, want %s only", pkgs, c.want)
+			}
+		})
 	}
 }

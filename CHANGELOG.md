@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Naming a package of a nested module, a directory under the module with its own go.mod, from the outer module stopped with only the go command's error, `main module (example.com/outer) does not contain package example.com/outer/inner/calc`, which does not say why. The error now starts with `./inner/calc is in the module in inner, not in the module gomagi runs in: run gomagi in inner, or add that module to go.work`. A load error without a position no longer starts with `-: `.
+
 ## [0.7.1] - 2026-12-13
 
 ### Fixed
