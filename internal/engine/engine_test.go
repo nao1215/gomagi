@@ -288,8 +288,11 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	}
 }
 
+// TestRunKeepsOnlyTheCollidingTestApart runs beside no parallel test: on a
+// Windows runner that busy, a TestCap process could end before its cleanup
+// and leave the lock behind, so TestCap failed without a mutant too, no
+// longer ran, and the negated condition only it kills lived.
 func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
-	t.Parallel()
 	dir := copyFixture(t, "partcollide")
 	var progress notes
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
@@ -326,7 +329,8 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	// The fixture holds one lock file, so the second run follows the first.
 	// --covering-only runs only the colliding tests that cover a mutant;
 	// --verify compiles a lived mutant again before its colliding tests run.
-	pkgs, err = Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, SkipSuite: true, Verify: 1})
+	var again notes
+	pkgs, err = Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, SkipSuite: true, Verify: 1, Observer: &again})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +339,7 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 		got[place(m)] = m.Status
 	}
 	if !reflect.DeepEqual(got, wantStatus) {
-		t.Errorf("with --covering-only and --verify 1, got %v, want %v", got, wantStatus)
+		t.Errorf("with --covering-only and --verify 1, got %v, want %v; the progress:\n%s", got, wantStatus, again.String())
 	}
 }
 
