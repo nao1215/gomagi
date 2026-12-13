@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
+	"github.com/nao1215/gomagi/internal/mutant"
 	"github.com/nao1215/gomagi/internal/schemata"
 )
 
@@ -516,20 +518,30 @@ func TestSurvivorServeStartupEconomics(t *testing.T) {
 		t.Skip("shell fixture")
 	}
 	bin := writeScript(t, "exit 0")
+	// The coverage build writes an empty profile for the run of no test
+	// that finds the mutants the package reaches as it initializes.
+	cover := writeScript(t, `while [ $# -gt 0 ]; do [ "$1" = -test.coverprofile ] && echo "mode: count" > "$2"; shift; done; exit 0`)
+	broken := writeScript(t, failing("init"))
 	for _, c := range []struct {
 		name            string
 		median          time.Duration
 		always, enabled bool
 		longest         time.Duration
+		coverBin        string
 	}{
-		{"startup dominates", time.Nanosecond, false, true, 2 * time.Nanosecond},
-		{"tests dominate", time.Hour, false, false, 2 * time.Hour},
-		{"no timed tests", 0, false, false, 0},
-		{"forced", time.Hour, true, true, time.Duration(math.MaxInt64)},
+		{"startup dominates", time.Nanosecond, false, true, 2 * time.Nanosecond, cover},
+		{"tests dominate", time.Hour, false, false, 2 * time.Hour, cover},
+		{"no timed tests", 0, false, false, 0, cover},
+		{"forced", time.Hour, true, true, time.Duration(math.MaxInt64), cover},
+		{"initialization fails with coverage", time.Nanosecond, false, false, 2 * time.Nanosecond, broken},
+		// A TestMain may return before m.Run() when no test is selected,
+		// and then no profile tells what initialization reaches.
+		{"no profile", time.Nanosecond, false, false, 2 * time.Nanosecond, bin},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			u := scriptUnit(bin, []string{"TestA"})
+			u.coverBin, u.work = c.coverBin, t.TempDir()
 			u.duration[0] = c.median
 			u.residents.start = gotool.Run{Bin: bin}
 			if err := newRunner(Options{serveAlways: c.always}, "", 1).decideServe(t.Context(), u); err != nil {
@@ -542,5 +554,29 @@ func TestSurvivorServeStartupEconomics(t *testing.T) {
 	}
 	if got := medianRun([]time.Duration{0, 1, 2}, []bool{false, false, false}); got != 2 {
 		t.Errorf("median including unmeasured tests=%v", got)
+	}
+}
+
+// TestFindInitKeepsInitializersFromServing: coverage records no block for
+// an expression of a package variable's initializer, as in var t = a + b,
+// so the mutants of such a site never run served even with an empty
+// profile; the mutants of a site no profile reaches do.
+func TestFindInitKeepsInitializersFromServing(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	bin := writeScript(t, "exit 0")
+	cover := writeScript(t, `while [ $# -gt 0 ]; do [ "$1" = -test.coverprofile ] && echo "mode: count" > "$2"; shift; done; exit 0`)
+	u := scriptUnit(bin, []string{"TestA"}, []int{0}, []int{0})
+	u.coverBin, u.work = cover, t.TempDir()
+	u.sites[0] = mutant.Site{Init: true, Mutants: []mutant.Mutant{{ID: 1}, {ID: 2}}}
+	u.sites[1] = mutant.Site{Mutants: []mutant.Mutant{{ID: 3}}}
+	u.residents.start = gotool.Run{Bin: bin}
+	if err := newRunner(Options{serveAlways: true}, "", 1).decideServe(t.Context(), u); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int]bool{1: true, 2: true}; !maps.Equal(u.residents.init, want) {
+		t.Errorf("mutants kept from serving %v, want %v", u.residents.init, want)
 	}
 }

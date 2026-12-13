@@ -3,6 +3,8 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -55,6 +57,9 @@ type residents struct {
 	logs     string
 	logged   func(log string, mutant int)
 	logsMade int
+	// init holds the mutants whose sites run before any test does, which
+	// never run served; set before the first run and only read after.
+	init map[int]bool
 }
 
 // account adds a served run that took spent, which a process of its own
@@ -264,7 +269,7 @@ func (r *runner) startServing(u *unit) {
 // the time they took served is lost.
 func (u *unit) residentRun(ctx context.Context, run gotool.Run, mutant int) (gotool.Result, bool, error) {
 	alone := u.alone(run.Resident)
-	if alone > u.residents.longest || u.residents.endedOne(mutant) {
+	if alone > u.residents.longest || u.residents.init[mutant] || u.residents.endedOne(mutant) {
 		return gotool.Result{}, false, nil
 	}
 	start := time.Now()
@@ -509,10 +514,54 @@ func (r *runner) decideServe(ctx context.Context, u *unit) error {
 	u.residents.empty, u.residents.longest = empty, 2*median
 	if r.opts.serveAlways {
 		u.residents.longest = time.Duration(math.MaxInt64)
+	} else if median == 0 || float64(empty) < serveShare*float64(median) {
+		u.residents.start = gotool.Run{}
 		return nil
 	}
-	if median == 0 || float64(empty) < serveShare*float64(median) {
+	return r.findInit(ctx, u)
+}
+
+// findInit sets the mutants of u whose sites run before any test does, as
+// the package initializes or its TestMain sets up, which a serving process
+// does once without a mutant: a run of theirs there would test what the
+// mutant did not change, and fail where a process of its own passes. Their
+// runs start processes of their own. When the coverage build cannot tell
+// them, u does not serve.
+func (r *runner) findInit(ctx context.Context, u *unit) error {
+	children := filepath.Join(u.work, "covdata", "init")
+	if err := os.MkdirAll(children, 0o750); err != nil {
+		return err
+	}
+	profile := filepath.Join(u.work, "cover-init.out")
+	args := append(gotool.Selection{CoverProfile: profile}.Args(), "-test.run", "^$")
+	res, err := u.execute(ctx, gotool.Run{
+		Bin: u.coverBin, Dir: u.pkg.Dir, Env: []string{"GOCOVERDIR=" + children}, Args: args,
+		Timeout: startTimeout, TempRoot: r.tmp,
+	}, share, 0)
+	if err != nil {
+		return err
+	}
+	_, statErr := os.Stat(profile)
+	if !res.Passed || errors.Is(statErr, fs.ErrNotExist) {
+		// A TestMain may also return before m.Run() when no test is
+		// selected, and then writes no profile.
 		u.residents.start = gotool.Run{}
+		return nil
+	}
+	lines, err := readCoverage(ctx, u, profile, children)
+	if err != nil {
+		return fmt.Errorf("read coverage of the package initialization: %w", err)
+	}
+	u.residents.init = map[int]bool{}
+	for s := range u.sites {
+		// Coverage records no block for the initializer of a package
+		// variable, as in var t = a + b.
+		if !u.sites[s].Init && siteRuns(lines, &u.sites[s]) == 0 {
+			continue
+		}
+		for _, m := range u.sites[s].Mutants {
+			u.residents.init[m.ID] = true
+		}
 	}
 	return nil
 }
