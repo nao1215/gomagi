@@ -3458,3 +3458,20 @@ func TestCriticalFilesMatchADirectoryByWhatItIs(t *testing.T) {
 		}
 	}
 }
+
+// TestRunNamesAKillerPastAMegabyteOfOutput: TestAdd of testdata/noisy
+// prints two megabytes before it fails, so the line that names it comes
+// past the output a run keeps; every mutant it kills still names it.
+func TestRunNamesAKillerPastAMegabyteOfOutput(t *testing.T) {
+	t.Parallel()
+	defer slot()()
+	p := runFixture(t, "noisy", Options{})
+	if len(p.Mutants) == 0 {
+		t.Fatal("no mutants")
+	}
+	for _, m := range p.Mutants {
+		if m.Status == Killed && !slices.Equal(m.KilledBy, []string{"TestAdd"}) {
+			t.Errorf("%s:%d %s: killed by %q, want TestAdd", m.File, m.Line, m.To, m.KilledBy)
+		}
+	}
+}

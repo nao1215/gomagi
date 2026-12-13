@@ -439,7 +439,8 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
 	}
-	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(out.Bytes(), "--- FAIL: "), Skipped: reported(out.Bytes(), "--- SKIP: "), Hung: hung(out.Bytes()), Output: out.Bytes()}
+	reports := out.reports()
+	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(reports, failLine), Skipped: reported(reports, skipLine), Hung: hung(reports), Output: out.Bytes()}
 	// The limit stores waited before it stops the process, so a run it
 	// stopped finds it set.
 	if waitedKnown.Load() {
@@ -577,6 +578,13 @@ func privateTemp(cmd *exec.Cmd, root string) (string, func(), error) {
 	}, nil
 }
 
+// The lines of a test binary's output that report the results of tests.
+const (
+	failLine     = "--- FAIL: "
+	skipLine     = "--- SKIP: "
+	timeoutPanic = "panic: test timed out after "
+)
+
 // reported lists, once each, the top-level tests of the result lines that
 // start with prefix, such as "--- FAIL: ".
 func reported(out []byte, prefix string) []string {
@@ -600,7 +608,7 @@ func reported(out []byte, prefix string) []string {
 // hung lists, once each, the top-level tests that the panic of a test
 // binary past its -test.timeout names as running.
 func hung(out []byte) []string {
-	_, rest, ok := strings.Cut(string(out), "panic: test timed out after ")
+	_, rest, ok := strings.Cut(string(out), timeoutPanic)
 	if !ok {
 		return nil
 	}
@@ -623,25 +631,98 @@ func hung(out []byte) []string {
 	return names
 }
 
+// limitedBuffer keeps the first limit bytes written to it. Past them it
+// keeps, up to limit bytes more, only the lines that name a failing, skipped
+// or hung test, so a test that prints a lot before it fails is still named.
 type limitedBuffer struct {
 	buf   bytes.Buffer
 	limit int
+	// line holds the start of the line under way past the limit, and results
+	// the lines past the limit that report a test's result. listing is set
+	// within the list of running tests a timeout panic prints.
+	line    []byte
+	results bytes.Buffer
+	listing bool
 }
+
+// maxLine bounds how much of a line past the limit is kept; a result line
+// needs only its start.
+const maxLine = 4 << 10
 
 func (b *limitedBuffer) Write(p []byte) (int, error) {
 	b.add(p)
 	return len(p), nil
 }
 
-// add keeps what of p fits.
+// add keeps what of p fits, and past the limit the result lines of p.
 func (b *limitedBuffer) add(p []byte) {
 	if room := b.limit - b.buf.Len(); room > 0 {
-		if len(p) > room {
-			b.buf.Write(p[:room])
-		} else {
-			b.buf.Write(p)
+		n := min(room, len(p))
+		b.buf.Write(p[:n])
+		p = p[n:]
+		if b.buf.Len() < b.limit {
+			return
 		}
+		// The limit is reached: carry what the kept lines say into the
+		// lines past it, and the line that crosses it over.
+		kept := b.buf.Bytes()
+		end := bytes.LastIndexByte(kept, '\n') + 1
+		for line := range bytes.Lines(kept[:end]) {
+			_, b.listing = result(line, b.listing)
+		}
+		b.extend(kept[end:])
 	}
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			b.extend(p)
+			return
+		}
+		b.extend(p[:i+1])
+		var keep bool
+		if keep, b.listing = result(b.line, b.listing); keep && b.results.Len()+len(b.line) <= b.limit {
+			b.results.Write(b.line)
+			if b.line[len(b.line)-1] != '\n' {
+				b.results.WriteByte('\n')
+			}
+		}
+		b.line = b.line[:0]
+		p = p[i+1:]
+	}
+}
+
+// extend adds p to the line under way, up to maxLine bytes.
+func (b *limitedBuffer) extend(p []byte) {
+	b.line = append(b.line, p[:min(len(p), max(maxLine-len(b.line), 0))]...)
+}
+
+// result reports whether line names a test's result to reported or hung,
+// and whether the lines after it are within the list of running tests of a
+// timeout panic, given whether line is.
+func result(line []byte, listing bool) (keep, listingAfter bool) {
+	if listing && bytes.HasPrefix(line, []byte("\t")) {
+		return true, true
+	}
+	if bytes.Contains(line, []byte(timeoutPanic)) {
+		return true, true
+	}
+	t := bytes.TrimSpace(line)
+	return bytes.HasPrefix(t, []byte(failLine)) || bytes.HasPrefix(t, []byte(skipLine)), false
+}
+
+// reports returns what reported and hung read: the output kept, up to its
+// last whole line once the limit cut it, then the result lines past the
+// limit, the one under way included.
+func (b *limitedBuffer) reports() []byte {
+	kept := b.buf.Bytes()
+	if len(kept) < b.limit {
+		return kept
+	}
+	out := slices.Concat(kept[:bytes.LastIndexByte(kept, '\n')+1], b.results.Bytes())
+	if keep, _ := result(b.line, b.listing); keep {
+		out = append(out, b.line...)
+	}
+	return out
 }
 
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
