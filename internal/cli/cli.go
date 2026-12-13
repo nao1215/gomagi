@@ -14,8 +14,10 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/diff"
@@ -68,8 +70,12 @@ tests whose coverage reaches it.
                             default only a package whose tests start processes that run it, whose
                             coverage the profile may miss, does
   --diff REV                mutate only the lines changed since the git revision REV, such as origin/main
-  --exclude REGEXP          leave out the files whose path relative to this directory, with slashes,
-                            the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat
+  --exclude REGEXP          leave out the files whose path relative to this directory, with slashes and
+                            symbolic links resolved, the regular expression matches, such as '_gen\.go$'
+                            or '^cmd/'; may repeat
+  --critical PATTERN        test the packages PATTERN names, such as ./internal/auth/..., hardest:
+                            make every kind of mutant there, say why survivors lived, list each
+                            mutant no test runs, and count them all by outcome; may repeat
   --exclude-mutators LIST   leave out the kinds of mutant LIST names, comma separated, each as the
                             report names it in lower case with dashes, such as invert-bitwise; may repeat
   --include-mutators LIST   also make the kinds of mutant LIST names that runs leave out unless asked:
@@ -130,9 +136,26 @@ type runFlags struct {
 	cache        bool
 	cacheMutants bool
 	exclude      []*regexp.Regexp
+	critical     []string
 	mutators     []mutant.Kind
 	optional     []mutant.Kind
 	patterns     []string
+}
+
+// regexpFlag adds to fs the flag name, which may repeat, and appends each
+// regular expression it is given to list. The flag package hides why a
+// value is invalid, which for a regular expression the user needs to know,
+// so the reason goes to setInvalid.
+func regexpFlag(fs *flag.FlagSet, name string, list *[]*regexp.Regexp, setInvalid func(error)) {
+	fs.Func(name, "", func(expr string) error {
+		re, err := regexp.Compile(expr)
+		if err != nil {
+			setInvalid(usageError("--" + name + " has an invalid value: " + err.Error() + seeHelp))
+			return err
+		}
+		*list = append(*list, re)
+		return nil
+	})
 }
 
 // usageError is a mistake in the command line; it exits with ExitUsage.
@@ -166,13 +189,17 @@ func parseRun(args []string) (*runFlags, error) {
 	// The flag package hides why a value is invalid, which for a regular
 	// expression the user needs to know.
 	var invalid error
-	fs.Func("exclude", "", func(expr string) error {
-		re, err := regexp.Compile(expr)
-		if err != nil {
-			invalid = usageError("--exclude has an invalid value: " + err.Error() + seeHelp)
-			return err
+	setInvalid := func(err error) { invalid = err }
+	regexpFlag(fs, "exclude", &f.exclude, setInvalid)
+	// go list would read a value that starts with a dash as one of its own
+	// flags, and a Go file as a package of that file alone, whose directory
+	// holds the whole package.
+	fs.Func("critical", "", func(pattern string) error {
+		if strings.HasPrefix(pattern, "-") || strings.HasSuffix(pattern, ".go") || pattern == "" {
+			invalid = usageError("--critical takes a package pattern, such as ./internal/auth/..., not " + strconv.Quote(pattern) + seeHelp)
+			return invalid
 		}
-		f.exclude = append(f.exclude, re)
+		f.critical = append(f.critical, pattern)
 		return nil
 	})
 	fs.Func("exclude-mutators", "", func(list string) error {
@@ -406,8 +433,9 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		opts.Include = changed.Contains
 	}
 	if len(f.exclude) > 0 {
-		opts.Include = f.leaveOut(dir, opts.Include)
+		opts.Include = leaveOut(newPathMatcher(dir, f.exclude), opts.Include)
 	}
+	opts.Critical = f.critical
 	if f.cache || f.cacheMutants {
 		opts.CacheMutants = f.cacheMutants
 		base, err := os.UserCacheDir()
@@ -420,22 +448,55 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 }
 
 // leaveOut returns include without the files that an --exclude expression
-// matches. An expression is matched against the path of the file relative
-// to dir, the directory gomagi runs in, with slashes. A nil include accepts every line.
-func (f *runFlags) leaveOut(dir string, include func(file string, line int) bool) func(file string, line int) bool {
+// matches. A nil include accepts every line.
+func leaveOut(exclude *pathMatcher, include func(file string, line int) bool) func(file string, line int) bool {
 	return func(file string, line int) bool {
-		rel, err := filepath.Rel(dir, file)
-		if err != nil {
-			rel = file
-		}
-		rel = filepath.ToSlash(rel)
-		for _, re := range f.exclude {
-			if re.MatchString(rel) {
-				return false
-			}
-		}
-		return include == nil || include(file, line)
+		return !exclude.match(file) && (include == nil || include(file, line))
 	}
+}
+
+// pathMatcher matches the regular expressions of --exclude
+// against the path of a file relative to dir, the directory gomagi runs
+// in, with slashes. Symbolic links are resolved in both first, so a
+// directory reached through a link still gives the path inside it. A file
+// that has no path relative to dir, as one on another volume on Windows,
+// matches none. It remembers each file's answer, as a file is asked about
+// once per line.
+type pathMatcher struct {
+	dir   string
+	exprs []*regexp.Regexp
+	mu    sync.Mutex
+	seen  map[string]bool
+}
+
+// newPathMatcher returns the matcher of exprs relative to dir.
+func newPathMatcher(dir string, exprs []*regexp.Regexp) *pathMatcher {
+	return &pathMatcher{dir: resolve(dir), exprs: exprs, seen: map[string]bool{}}
+}
+
+// match reports whether one of the expressions matches file.
+func (m *pathMatcher) match(file string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if hit, ok := m.seen[file]; ok {
+		return hit
+	}
+	hit := false
+	if rel, err := filepath.Rel(m.dir, resolve(file)); err == nil {
+		rel = filepath.ToSlash(rel)
+		hit = slices.ContainsFunc(m.exprs, func(re *regexp.Regexp) bool { return re.MatchString(rel) })
+	}
+	m.seen[file] = hit
+	return hit
+}
+
+// resolve returns path with its symbolic links resolved, or path itself
+// when they cannot be, as for a file that does not exist.
+func resolve(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return path
 }
 
 // kindName is the name --exclude-mutators and --include-mutators take for
@@ -479,6 +540,14 @@ func kindsNamed(flag, list string, allowed []mutant.Kind) ([]mutant.Kind, error)
 func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, elapsed time.Duration) error {
 	if err := report.Text(stdout, dir, pkgs, elapsed, colored(stdout)); err != nil {
 		return err
+	}
+	// The summary counts --critical mutants only where there are some; a
+	// zero is printed too, so a package the run leaves out, as with --diff
+	// or --exclude, does not pass for one tested.
+	if len(f.critical) > 0 && report.Count(pkgs).Critical == nil {
+		if _, err := fmt.Fprintln(stdout, "--critical mutants: 0"); err != nil {
+			return fmt.Errorf("write report: %w", err)
+		}
 	}
 	if f.matrix {
 		if err := report.Matrix(stdout, pkgs); err != nil {

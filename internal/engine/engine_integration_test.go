@@ -330,6 +330,120 @@ func TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing(t *testing.T) {
 	}
 }
 
+// TestRunTellsWhySurvivorsLived: the recorder sees that no test calls Clamp
+// with 10, so the boundary mutant there never gives another value, and that
+// the mutant of Tally does give another value, which no test reads. A run
+// that would not build the recorder anyway, by default or with
+// --covering-only, says neither: the recorder costs a build and a run of
+// the suite.
+func TestRunTellsWhySurvivorsLived(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name         string
+		opts         Options
+		clamp, tally Effect
+	}{
+		{"whole suite", Options{WholeSuite: true}, EffectNone, EffectChanged},
+		{"default", Options{}, EffectUnknown, EffectUnknown},
+		{"covering only", Options{SkipSuite: true}, EffectUnknown, EffectUnknown},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			o := c.opts
+			o.Dir, o.Patterns, o.Workers, o.MemoryLimit = copyFixture(t, "effect"), []string{"."}, 2, 1<<30
+			pkgs, err := Run(context.Background(), o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]Effect{}
+			for _, m := range pkgs[0].Mutants {
+				if m.Status == Lived {
+					got[place(m)+" "+m.To] = m.Effect
+				} else if m.Effect != EffectUnknown {
+					t.Errorf("%s: %v keeps the effect %v", place(m), m.Status, m.Effect)
+				}
+			}
+			want := map[string]Effect{
+				"9:7 CONDITIONALS_BOUNDARY >=": c.clamp,
+				"18:35 ARITHMETIC_BASE -":      c.tally,
+			}
+			if !maps.Equal(got, want) {
+				t.Errorf("got %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+// TestRunTellsWhyCriticalMutantsLived: with --critical, a critical package
+// where a mutant lives runs the recorder, and every survivor there gets its
+// reason; the removed issuer check ran and changed what the code computes.
+// A survivor of another package gets none.
+func TestRunTellsWhyCriticalMutantsLived(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "critical")
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, MemoryLimit: 1 << 30, Critical: []string{"./auth"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Effect{}
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			if m.Status == Lived {
+				got[filepath.Base(m.File)+":"+place(m)] = m.Effect
+			}
+		}
+	}
+	want := map[string]Effect{
+		"calc.go:7:7 CONDITIONALS_BOUNDARY": EffectUnknown,
+		"auth.go:24:3 REMOVE_BLOCKS":        EffectRan,
+		"auth.go:24:3 ZERO_RETURNS":         EffectRan,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// TestRunTellsWhyCriticalMutantsLivedFromTheCache: a survivor whose outcome
+// --cache-mutants takes from the last run gets its reason from the recorder
+// as one that ran does, after a change that leaves the package's results
+// unreusable as a whole.
+func TestRunTellsWhyCriticalMutantsLivedFromTheCache(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "critical")
+	opts := Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: t.TempDir(), CacheMutants: true, Critical: []string{"./auth"}}
+	if _, err := Run(context.Background(), opts); err != nil {
+		t.Fatal(err)
+	}
+	auth := filepath.Join(dir, "auth", "auth.go")
+	src, err := os.ReadFile(auth) // #nosec G304 -- the copy of the fixture in this test's temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auth, append(src, "\n// Changed after the first run.\n"...), 0o600); err != nil { // #nosec G703 -- the same file.
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Effect{}
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			if m.Status == Lived {
+				got[filepath.Base(m.File)+":"+place(m)] = m.Effect
+			}
+		}
+	}
+	want := map[string]Effect{
+		"calc.go:7:7 CONDITIONALS_BOUNDARY": EffectUnknown,
+		"auth.go:24:3 REMOVE_BLOCKS":        EffectRan,
+		"auth.go:24:3 ZERO_RETURNS":         EffectRan,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // TestRunCountsTheRunsOfABlockBody: a removed block counts as covered only
 // when a test enters it, not when a test reaches the if around it.
 func TestRunCountsTheRunsOfABlockBody(t *testing.T) {

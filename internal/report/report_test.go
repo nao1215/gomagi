@@ -561,3 +561,199 @@ func TestAnnotationsThroughASymlink(t *testing.T) {
 		t.Errorf("Annotations:\n%s\nwant it to start with:\n%s", b.String(), want)
 	}
 }
+
+// TestTextListsTheCriticalMutantsNoTestCatches: a mutant of a package
+// --critical names that survives gets a LIVED line like any other, one that
+// no test of its package reached gets a NOT COVERED line after the
+// survivors, and the summary counts the mutants of those packages by
+// outcome. A run with no such mutant prints neither, as one without
+// --critical.
+func TestTextListsTheCriticalMutantsNoTestCatches(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	file := filepath.Join(root, "auth.go")
+	cases := []struct {
+		name    string
+		mutants []engine.Mutant
+		want    string
+	}{
+		{
+			"critical mutants no test catches, the uncovered after the survivors",
+			[]engine.Mutant{
+				{Kind: mutant.RemoveBlocks, File: file, Line: 3, Column: 3, From: "if !ok { … }", To: "if !ok {}", Status: engine.Lived, CoveredBy: []string{"TestLogin"}, Critical: true},
+				{Kind: mutant.ZeroReturns, File: file, Line: 9, Column: 3, From: "return errNo", To: "return nil", Status: engine.NotCovered, Critical: true},
+				{Kind: mutant.ZeroReturns, File: file, Line: 12, Column: 3, From: "return errBad", To: "return nil", Status: engine.Killed, Critical: true},
+				{Kind: mutant.ArithmeticBase, File: file, Line: 20, Column: 9, From: "+", To: "-", Status: engine.Lived, Critical: true},
+			},
+			"LIVED REMOVE_BLOCKS auth.go:3:3 if !ok { … } -> if !ok {} (covered by TestLogin)\n" +
+				"LIVED ARITHMETIC_BASE auth.go:20:9 + -> -\n" +
+				"NOT COVERED ZERO_RETURNS auth.go:9:3 return errNo -> return nil: the coverage of its package's tests did not record it\n" +
+				"\nKilled: 1, Lived: 2, Not covered: 1\nTimed out: 0, Not viable: 0\nMutation score: 33.33%\nMutant coverage: 75.00%\nElapsed: 1s\n" +
+				"--critical mutants: 4 (killed 1, survived 2, not covered 1)\n",
+		},
+		{
+			"a mutant that only timed out is counted as such, not as one a test caught",
+			[]engine.Mutant{
+				{Kind: mutant.RemoveBlocks, File: file, Line: 5, Column: 3, From: "for { … }", To: "for {}", Status: engine.TimedOut, Critical: true},
+			},
+			"\nKilled: 0, Lived: 0, Not covered: 0\nTimed out: 1, Not viable: 0\nMutation score: 0.00%\nMutant coverage: 100.00%\nElapsed: 1s\n" +
+				"--critical mutants: 1 (timed out 1)\n",
+		},
+		{
+			"no critical mutant, no critical line",
+			[]engine.Mutant{
+				{Kind: mutant.ZeroReturns, File: file, Line: 9, Column: 3, From: "return errNo", To: "return nil", Status: engine.NotCovered},
+			},
+			"\nKilled: 0, Lived: 0, Not covered: 1\nTimed out: 0, Not viable: 0\nMutation score: 0.00%\nMutant coverage: 0.00%\nElapsed: 1s\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var b bytes.Buffer
+			if err := Text(&b, root, []engine.Package{{Mutants: c.mutants}}, time.Second, false); err != nil {
+				t.Fatal(err)
+			}
+			if b.String() != c.want {
+				t.Errorf("Text:\n%s\nwant:\n%s", b.String(), c.want)
+			}
+		})
+	}
+}
+
+// TestJSONLeavesCriticalSelectionOut: a mutant of a package --critical
+// names is reported in the JSON like any other, with no field of gomagi's
+// own.
+func TestJSONLeavesCriticalSelectionOut(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	file := filepath.Join(root, "auth.go")
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{Kind: mutant.ZeroReturns, File: file, Line: 1, Column: 1, From: "package", To: "return nil", Status: engine.Lived, Critical: true},
+	}}}
+	var b bytes.Buffer
+	if err := JSON(&b, root, "v0", pkgs, source); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), `"critical"`) {
+		t.Errorf("JSON names the critical selection:\n%s", b.String())
+	}
+}
+
+// TestReportsSayWhyASurvivorLived: what the recorder saw a survivor do goes
+// on its LIVED line, its annotation and its statusReason in the JSON, and a
+// survivor the recorder did not run for says nothing.
+func TestReportsSayWhyASurvivorLived(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.go")
+	if err := os.WriteFile(file, []byte("package a\n\nfunc f(a, b int) int {\n\treturn a * b\n}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		effect             engine.Effect
+		line, note, reason string
+	}{
+		{engine.EffectNone, ": its package's tests never made it change a value", ": its package's tests never made it change a value", "its package's tests never made it change a value"},
+		{engine.EffectChanged, ": it changed a value in its package's tests, and none failed", ": it changed a value in its package's tests, and none failed", "it changed a value in its package's tests, and none failed"},
+		{engine.EffectUnknown, "", "", ""},
+	}
+	for _, c := range cases {
+		pkgs := []engine.Package{{Mutants: []engine.Mutant{
+			{Kind: mutant.ArithmeticBase, File: file, Line: 4, Column: 11, From: "*", To: "/", Status: engine.Lived, CoveredBy: []string{"TestA"}, Effect: c.effect},
+		}}}
+		var text, notes, js bytes.Buffer
+		if err := Text(&text, dir, pkgs, time.Second, false); err != nil {
+			t.Fatal(err)
+		}
+		if want := "LIVED ARITHMETIC_BASE a.go:4:11 * -> /" + c.line + " (covered by TestA)\n"; !strings.HasPrefix(text.String(), want) {
+			t.Errorf("Text:\n%s\nwant it to start with:\n%s", text.String(), want)
+		}
+		if err := Annotations(&notes, dir, pkgs); err != nil {
+			t.Fatal(err)
+		}
+		if want := "::warning file=a.go,line=4,col=11,title=LIVED ARITHMETIC_BASE::* -> / survived the tests" + c.note + " (covered by TestA)\n"; notes.String() != want {
+			t.Errorf("Annotations:\n%s\nwant:\n%s", notes.String(), want)
+		}
+		if err := JSON(&js, dir, "devel", pkgs, os.ReadFile); err != nil {
+			t.Fatal(err)
+		}
+		var r struct {
+			Files map[string]struct {
+				Mutants []struct {
+					StatusReason string `json:"statusReason"`
+				} `json:"mutants"`
+			} `json:"files"`
+		}
+		if err := json.Unmarshal(js.Bytes(), &r); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.Files["a.go"].Mutants[0].StatusReason; got != c.reason {
+			t.Errorf("statusReason %q, want %q", got, c.reason)
+		}
+	}
+}
+
+// TestReasonOfAKindNotedWhenItRuns: the recorder notes an emptied block
+// whenever it runs, so its reason says only that the tests ran it.
+func TestReasonOfAKindNotedWhenItRuns(t *testing.T) {
+	t.Parallel()
+	m := engine.Mutant{Kind: mutant.RemoveBlocks, Status: engine.Lived, Effect: engine.EffectRan}
+	if got, want := effectReason(m), "its package's tests ran it, and none failed"; got != want {
+		t.Errorf("effectReason = %q, want %q", got, want)
+	}
+}
+
+// TestTextGivesABlockAndItsReturnOneLine: the REMOVE_BLOCKS mutant of a
+// block that starts with a return and the ZERO_RETURNS mutant of that
+// return share a line when they end the same way on the same tests;
+// otherwise each keeps its own.
+func TestTextGivesABlockAndItsReturnOneLine(t *testing.T) {
+	t.Parallel()
+	root := filepath.FromSlash("/r")
+	file := filepath.Join(root, "v.go")
+	block := engine.Mutant{Kind: mutant.RemoveBlocks, File: file, Line: 7, Column: 3, From: "if err != nil { … }", To: "if err != nil {}", Status: engine.Lived, CoveredBy: []string{"TestV"}, Critical: true}
+	zero := engine.Mutant{Kind: mutant.ZeroReturns, File: file, Line: 7, Column: 3, From: "return err", To: "return nil", Status: engine.Lived, CoveredBy: []string{"TestV"}, Critical: true}
+	otherTests, killed, uncoveredBlock, uncoveredZero := zero, zero, block, zero
+	otherTests.CoveredBy = []string{"TestW"}
+	killed.Status = engine.Killed
+	uncoveredBlock.Status, uncoveredBlock.CoveredBy = engine.NotCovered, nil
+	uncoveredZero.Status, uncoveredZero.CoveredBy = engine.NotCovered, nil
+	cases := []struct {
+		name    string
+		mutants []engine.Mutant
+		want    []string
+	}{
+		{"both lived on the same tests", []engine.Mutant{block, zero}, []string{
+			"LIVED REMOVE_BLOCKS v.go:7:3 if err != nil { … } -> if err != nil {}, and ZERO_RETURNS return err -> return nil (covered by TestV)",
+		}},
+		{"other tests covered the return", []engine.Mutant{block, otherTests}, []string{
+			"LIVED REMOVE_BLOCKS v.go:7:3 if err != nil { … } -> if err != nil {} (covered by TestV)",
+			"LIVED ZERO_RETURNS v.go:7:3 return err -> return nil (covered by TestW)",
+		}},
+		{"a test caught the return", []engine.Mutant{block, killed}, []string{
+			"LIVED REMOVE_BLOCKS v.go:7:3 if err != nil { … } -> if err != nil {} (covered by TestV)",
+		}},
+		{"no test reached either", []engine.Mutant{uncoveredBlock, uncoveredZero}, []string{
+			"NOT COVERED REMOVE_BLOCKS v.go:7:3 if err != nil { … } -> if err != nil {}, and ZERO_RETURNS return err -> return nil: the coverage of its package's tests did not record it",
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var b bytes.Buffer
+			if err := Text(&b, root, []engine.Package{{Mutants: c.mutants}}, time.Second, false); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for line := range strings.Lines(b.String()) {
+				if strings.HasPrefix(line, "LIVED") || strings.HasPrefix(line, "NOT COVERED") {
+					got = append(got, strings.TrimSuffix(line, "\n"))
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(c.want, "\n"))
+			}
+		})
+	}
+}

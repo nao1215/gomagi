@@ -80,10 +80,10 @@ var Kinds = []KindChange{
 	{RemoveSelfAssignments, "`x op= y` becomes `x = y`"},
 	{InvertBitwise, "`&` and `\\|` swap, `<<` and `>>` swap, `^` and `&^` become `&`"},
 	{InvertBitwiseAssignments, "the same for `&=`, `\\|=`, `^=`, `&^=`, `<<=` and `>>=`"},
-	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls`"},
-	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns`"},
-	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks`"},
-	{RemoveAssignments, "an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments`"},
+	{RemoveCalls, "a statement that only calls a function is removed, `panic` aside; only with `--include-mutators remove-calls` or in a package `--critical` names"},
+	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns` or in a package `--critical` names"},
+	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` or in a package `--critical` names"},
+	{RemoveAssignments, "an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments` or in a package `--critical` names"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -201,8 +201,10 @@ type Site struct {
 	Text, Replacement string
 	// Zero is the list of the zero values a ShapeReturn site returns, as
 	// Go source.
-	Zero    string
-	Mutants []Mutant
+	Zero string
+	// Critical reports that the site is in a file Wanted.Critical accepts.
+	Critical bool
+	Mutants  []Mutant
 }
 
 // Change returns how a report shows m, a mutant of s: what the source has
@@ -214,16 +216,45 @@ func (s *Site) Change(m Mutant) (from, to string) {
 	return m.From.String(), m.To.String()
 }
 
+// Wanted selects the kinds Find makes besides the ones it always makes.
+type Wanted struct {
+	// Optional names the Optional kinds to make in every file.
+	Optional []Kind
+	// Critical, when not nil, reports whether the file at an absolute path
+	// is critical. In such a file Find makes the CriticalKinds as well
+	// and marks every site Critical.
+	Critical func(file string) bool
+	// CriticalKinds lists the Optional kinds to make in a critical file:
+	// those a run does not leave out.
+	CriticalKinds []Kind
+}
+
+// forFile returns the Optional kinds to make in file and whether it is
+// critical.
+func (w Wanted) forFile(file string) ([]Kind, bool) {
+	if w.Critical == nil || !w.Critical(file) {
+		return w.Optional, false
+	}
+	kinds := slices.Clone(w.Optional)
+	for _, k := range w.CriticalKinds {
+		if !slices.Contains(kinds, k) {
+			kinds = append(kinds, k)
+		}
+	}
+	return kinds, true
+}
+
 // Find returns the sites of every file in files, in source order, with
 // mutant IDs numbered from 1. Generated files, cgo files and files with a
-// //line directive are skipped. Of the Optional kinds it makes those
-// optional names, so a run without them numbers its mutants as before.
-func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package, optional ...Kind) []Site {
+// //line directive are skipped. Of the Optional kinds it makes those kinds
+// selects, so a run without them numbers its mutants as before.
+func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package, kinds Wanted) []Site {
 	var sites []Site
 	for _, file := range files {
 		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
 			continue
 		}
+		optional, critical := kinds.forFile(fset.Position(file.Package).Filename)
 		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
@@ -236,6 +267,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 					site.Init = packageInit(stack)
 					site.Func = f.enclosingFunc(stack)
 					site.Loops = f.funcLoops(stack)
+					site.Critical = critical
 					sites = append(sites, site)
 				}
 			}

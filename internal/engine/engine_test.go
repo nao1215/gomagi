@@ -3425,3 +3425,36 @@ func TestSurvivorLongerRunRetriesOnlyAnEndlessMutant(t *testing.T) {
 		})
 	}
 }
+
+// TestCriticalFilesMatchADirectoryByWhatItIs: a run from a directory
+// reached through a symbolic link names the critical package by the link,
+// while the files of the package may come by their real paths; both are
+// in it, and the package beside it is not.
+func TestCriticalFilesMatchADirectoryByWhatItIs(t *testing.T) {
+	t.Parallel()
+	if testing.Short() {
+		t.Skip("runs go list")
+	}
+	target := copyFixture(t, "critical")
+	link := filepath.Join(t.TempDir(), "work")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	critical, err := criticalFiles(context.Background(), Options{Dir: link, Critical: []string{"./auth"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		file string
+		want bool
+	}{
+		{filepath.Join(target, "auth", "auth.go"), true},
+		{filepath.Join(link, "auth", "auth.go"), true},
+		{filepath.Join(target, "calc", "calc.go"), false},
+	}
+	for _, c := range cases {
+		if got := critical(c.file); got != c.want {
+			t.Errorf("critical(%s) = %t, want %t", c.file, got, c.want)
+		}
+	}
+}

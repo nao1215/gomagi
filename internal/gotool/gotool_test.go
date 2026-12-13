@@ -772,3 +772,19 @@ func TestBuildFilesKeepsOnlyLocallyChangeableModules(t *testing.T) {
 		})
 	}
 }
+
+// TestInheritedDropsGomagisOwnSwitches: a variable gomagi sets for one run,
+// left in its own environment by a run that started it, reaches no test
+// binary. Windows reads a name in any case, so one in another case goes
+// too.
+func TestInheritedDropsGomagisOwnSwitches(t *testing.T) {
+	for _, kv := range []string{"GOMAGI_ACTIVE=3", "Gomagi_Record=/tmp/record", "GOMAGI_CHILDLOG=/tmp/log", "GOCOVERDIR=/tmp/cover"} {
+		k, v, _ := strings.Cut(kv, "=")
+		t.Setenv(k, v)
+	}
+	for _, kv := range inherited() {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains([]string{"GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "GOCOVERDIR"}, strings.ToUpper(k)) {
+			t.Errorf("inherited keeps %s", kv)
+		}
+	}
+}

@@ -47,6 +47,11 @@ type Filter struct {
 	Kinds func(mutant.Kind) bool
 	// Optional names the mutant.Optional kinds to make; the others are not.
 	Optional []mutant.Kind
+	// Critical, when not nil, accepts the critical files, by absolute
+	// path: mutant.Find also makes there the CriticalKinds.
+	Critical func(file string) bool
+	// CriticalKinds names the mutant.Optional kinds to make in those files.
+	CriticalKinds []mutant.Kind
 }
 
 // Packages loads the packages that patterns name, resolved from dir, with
@@ -113,7 +118,7 @@ func convert(p *packages.Package, keep Filter) (Package, error) {
 	}
 	// Before the viability checks, which type-check the package once per
 	// mutant they look at.
-	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, keep.Optional...))
+	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, mutant.Wanted{Optional: keep.Optional, Critical: keep.Critical, CriticalKinds: keep.CriticalKinds}))
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,

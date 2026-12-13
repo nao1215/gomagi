@@ -16,7 +16,7 @@ On a terminal gomagi draws a row per package with one mark per mutant. Written t
 
 <!-- output: testdata/calc -->
 ```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 255ms, coverage 79ms
+example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 293ms, coverage 91ms
 1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
 LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
@@ -25,7 +25,7 @@ Killed: 22, Lived: 2, Not covered: 2
 Timed out: 1, Not viable: 0
 Mutation score: 91.67%
 Mutant coverage: 92.59%
-Elapsed: 1.036s
+Elapsed: 1.166s
 ```
 
 ## Read the result
@@ -57,6 +57,14 @@ Before the totals, `HINT` lines name what a change to the tests would improve, a
 ## Fix a lived mutant
 
 A lived mutant means one of two things: a test is missing, or the change cannot be observed.
+
+When gomagi runs the recorder for a package, a LIVED line also says what it saw the mutant do in one run of the package's tests without it. That run costs one more build and one more run of the tests, so gomagi does it only with `--whole-suite`, in a package whose tests it runs as a whole anyway, and with `--critical` in a critical package where a mutant lives:
+
+| Reason | What to look at |
+|---|---|
+| `its package's tests never made it change a value` | No test of the package gives the line a value where the mutant computes something else, such as the boundary of a comparison. Add that input, or the mutant may be equivalent. Tests of other packages are not counted |
+| `it changed a value in its package's tests, and none failed` | The value changed where the mutant is, and the tests gomagi ran with the mutant passed. Find where that value goes and whether a test checks it |
+| `its package's tests ran it, and none failed` | For a removed call, block or assignment, a zeroed return, a changed `break` or `continue`, or `&&` and `\|\|`: the tests reached it, and the tests gomagi ran with the mutant passed |
 
 A missing test is the usual case. Take a discount that starts at 100:
 

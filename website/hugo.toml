@@ -44,6 +44,11 @@ pageRef = "/mutants"
 weight = 50
 
 [[menus.main]]
+name = "Critical packages"
+pageRef = "/critical"
+weight = 55
+
+[[menus.main]]
 name = "GitHub Actions"
 pageRef = "/github-actions"
 weight = 60

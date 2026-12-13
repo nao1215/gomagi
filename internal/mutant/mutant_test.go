@@ -8,6 +8,8 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +27,12 @@ func find(t *testing.T, src string) []Site {
 // optional kinds asked for.
 func findFiles(t *testing.T, sources [][2]string, optional ...Kind) []Site {
 	t.Helper()
+	return findWanted(t, sources, Wanted{Optional: optional})
+}
+
+// findWanted is findFiles with every choice of Find.
+func findWanted(t *testing.T, sources [][2]string, want Wanted) []Site {
+	t.Helper()
 	fset := token.NewFileSet()
 	var files []*ast.File
 	for _, src := range sources {
@@ -40,7 +48,7 @@ func findFiles(t *testing.T, sources [][2]string, optional ...Kind) []Site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Find(fset, files, info, pkg, optional...)
+	return Find(fset, files, info, pkg, want)
 }
 
 func TestFind(t *testing.T) {
@@ -706,7 +714,7 @@ func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
 			t.Skip("the expression does not type-check")
 		}
 		ret := returned(t, file)
-		for _, s := range Find(fset, []*ast.File{file}, info, pkg) {
+		for _, s := range Find(fset, []*ast.File{file}, info, pkg, Wanted{}) {
 			for _, m := range s.Mutants {
 				if !binary(s.Shape) {
 					continue
@@ -1077,5 +1085,87 @@ func TestFindDoesNotCountALoopBodyForAFunctionLiteralInTheCondition(t *testing.T
 		if s.Mutants[0].Kind == RemoveAssignments && s.Body != [4]int{} {
 			t.Errorf("the assignment in the function literal takes the loop body %v", s.Body)
 		}
+	}
+}
+
+// TestFindMakesEveryOptionalKindOnlyInCriticalFiles: a file
+// Wanted.Critical accepts gets the CriticalKinds even when Optional leaves
+// them out, and every site there is marked Critical; another file of the
+// package gets only what Optional asks for.
+func TestFindMakesEveryOptionalKindOnlyInCriticalFiles(t *testing.T) {
+	t.Parallel()
+	const body = "package p\n\nimport \"errors\"\n\nvar n%[1]s int\n\nfunc log%[1]s() {}\n\nfunc %[1]s(ok bool) error {\n\tlog%[1]s()\n\tn%[1]s++\n\tif !ok {\n\t\treturn errors.New(\"no\")\n\t}\n\treturn nil\n}\n"
+	cases := []struct {
+		name     string
+		optional []Kind
+		want     map[string][]string
+	}{
+		{
+			"only the critical file gets the optional kinds",
+			nil,
+			map[string][]string{
+				"guard.go": {"INCREMENT_DECREMENT critical", "REMOVE_ASSIGNMENTS critical", "REMOVE_BLOCKS critical", "REMOVE_CALLS critical", "ZERO_RETURNS critical"},
+				"other.go": {"INCREMENT_DECREMENT"},
+			},
+		},
+		{
+			"an optional kind asked for everywhere is made once in the critical file",
+			[]Kind{ZeroReturns},
+			map[string][]string{
+				"guard.go": {"INCREMENT_DECREMENT critical", "REMOVE_ASSIGNMENTS critical", "REMOVE_BLOCKS critical", "REMOVE_CALLS critical", "ZERO_RETURNS critical"},
+				"other.go": {"INCREMENT_DECREMENT", "ZERO_RETURNS"},
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			sites := findWanted(t, [][2]string{{"guard.go", fmt.Sprintf(body, "Guard")}, {"other.go", fmt.Sprintf(body, "Other")}}, Wanted{
+				Optional:      c.optional,
+				Critical:      func(file string) bool { return filepath.Base(file) == "guard.go" },
+				CriticalKinds: Optional,
+			})
+			got := map[string][]string{}
+			for _, s := range sites {
+				for _, m := range s.Mutants {
+					label := string(m.Kind)
+					if s.Critical {
+						label += " critical"
+					}
+					if !slices.Contains(got[filepath.Base(s.File)], label) {
+						got[filepath.Base(s.File)] = append(got[filepath.Base(s.File)], label)
+					}
+				}
+			}
+			for f := range got {
+				slices.Sort(got[f])
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestFindNumbersAsBeforeWhenTheCriticalKindsAreLeftOut: with every
+// optional kind left out, as --exclude-mutators with all four does, a
+// critical file gets the same mutants with the same IDs as without
+// --critical.
+func TestFindNumbersAsBeforeWhenTheCriticalKindsAreLeftOut(t *testing.T) {
+	t.Parallel()
+	const src = "package p\n\nimport \"errors\"\n\nfunc Check(n int) error {\n\tif n > 0 {\n\t\treturn errors.New(\"no\")\n\t}\n\treturn nil\n}\n\nfunc Next(n int) int { return n + 1 }\n"
+	ids := func(want Wanted) []string {
+		var out []string
+		for _, s := range findWanted(t, [][2]string{{"guard.go", src}}, want) {
+			for _, m := range s.Mutants {
+				out = append(out, fmt.Sprintf("%d %s %d:%d", m.ID, m.Kind, s.Line, s.Column))
+			}
+		}
+		return out
+	}
+	without := ids(Wanted{})
+	with := ids(Wanted{Critical: func(string) bool { return true }})
+	if !slices.Equal(with, without) {
+		t.Errorf("with --critical and no optional kind:\n%v\nwithout --critical:\n%v", with, without)
 	}
 }

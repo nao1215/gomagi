@@ -38,7 +38,7 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 	for i := range sites {
 		s := &sites[i]
 		for _, m := range s.Mutants {
-			keyLine(h, "mutant %d %s:%d:%d %s %s\n", m.ID, relTo(p.ModuleDir, s.File), s.Line, s.Column, m.Kind, m.To)
+			keyLine(h, "mutant %d %s:%d:%d %s %s critical=%t\n", m.ID, relTo(p.ModuleDir, s.File), s.Line, s.Column, m.Kind, m.To, s.Critical)
 		}
 	}
 	dirs, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})

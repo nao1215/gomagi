@@ -35,7 +35,7 @@ func sitesOf(t *testing.T, src string, optional ...mutant.Kind) []mutant.Site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return mutant.Find(fset, []*ast.File{file}, info, pkg, optional...)
+	return mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: optional})
 }
 
 // checkWithRuntime adds the helpers to the rewritten source got of package
@@ -172,7 +172,7 @@ func TestRewriteLeavesASiteWhoseMutantsDoNotCompile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 	// load marks the mutant of the negated minimum as not viable: +9223372036854775808
 	// overflows int64, and so would the switched call.
 	sites[0].Mutants[0].NotViable = true
@@ -283,7 +283,7 @@ func TestRewriteKeepsHelperSlotsForPartOfASite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			sites := mutant.Find(fset, []*ast.File{file}, info, pkg)
+			sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{})
 			for i := range sites {
 				var kept []mutant.Mutant
 				for _, m := range sites[i].Mutants {
@@ -339,7 +339,7 @@ func FuzzRewrite(f *testing.F) {
 		// The optional kinds wrap whole statements around the sites of the
 		// others, so they run on top of them.
 		for _, optional := range [][]mutant.Kind{nil, mutant.Optional} {
-			checkFuzzRewrite(t, src, mutant.Find(fset, []*ast.File{file}, info, pkg, optional...))
+			checkFuzzRewrite(t, src, mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: optional}))
 		}
 	})
 }
@@ -441,7 +441,7 @@ func TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(c.src)}, mutant.Find(fset, []*ast.File{file}, info, pkg))["/p/p.go"])
+			got := string(Rewrite(map[string][]byte{"/p/p.go": []byte(c.src)}, mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{}))["/p/p.go"])
 			if got != c.want {
 				t.Fatalf("Rewrite:\n got %q\nwant %q", got, c.want)
 			}
@@ -622,7 +622,7 @@ func h[T any](xs []T) (first T, ok bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Optional...)
+	sites := mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: mutant.Optional})
 	kinds := map[mutant.Kind]int{}
 	for _, s := range sites {
 		for _, m := range s.Mutants {

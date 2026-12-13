@@ -54,9 +54,19 @@ func WithRecorder(src []byte, ids int) ([]byte, error) {
 		if h.shift {
 			params, set, operand = "T, U _gomagiInteger", "T(y)", "U"
 		}
+		// A zero divisor panics in the inverse alone, or in the original,
+		// where the removal, which only sets y, does not: then both differ.
+		// Where only the inverse divides, the original and the removal both
+		// run and are compared as usual. A negative shift count panics in
+		// the original and the inverse, but not in the removal.
 		guard := ""
-		if divides(h.original) || divides(h.mutant) {
+		switch {
+		case h.shift:
+			guard = "\tif y < 0 {\n\t\t_gomagiMark(rem)\n\t\t*p " + h.original + " y\n\t\treturn\n\t}\n"
+		case divides(h.original):
 			guard = "\tif y == 0 {\n\t\t_gomagiMark(inv)\n\t\t_gomagiMark(rem)\n\t\t*p " + h.original + " y\n\t\treturn\n\t}\n"
+		case divides(h.mutant):
+			guard = "\tif y == 0 {\n\t\t_gomagiMark(inv)\n\t\to := *p\n\t\to " + h.original + " y\n\t\tif !_gomagiSame(" + set + ", o) {\n\t\t\t_gomagiMark(rem)\n\t\t}\n\t\t*p = o\n\t\treturn\n\t}\n"
 		}
 		fmt.Fprintf(b, "\nfunc %[1]s[%[2]s](inv, rem int, p *T, y %[3]s) {\n\tif _gomagiNoted[inv] && _gomagiNoted[rem] {\n\t\t*p %[5]s y\n\t\treturn\n\t}\n\t%[1]sNote(inv, rem, p, y)\n}\n\nfunc %[1]sNote[%[2]s](inv, rem int, p *T, y %[3]s) {\n%[4]s\to, m := *p, *p\n\to %[5]s y\n\tm %[6]s y\n\tif !_gomagiSame(m, o) {\n\t\t_gomagiMark(inv)\n\t}\n\tif !_gomagiSame(%[7]s, o) {\n\t\t_gomagiMark(rem)\n\t}\n\t*p = o\n}\n",
 			h.name, params, operand, guard, h.original, h.mutant, set)
@@ -83,6 +93,12 @@ var recorderImports = []string{
 // recorderCore holds the note and the helpers whose shape is unlike the
 // generated families.
 const recorderCore = `
+// _gomagiRecord reads the record path before any test runs, so a test that
+// changes the environment cannot move the record. A package variable whose
+// value comes through an interface method can reach a helper before it is
+// read, as Go orders the initialization of a package by the references it
+// sees; _gomagiMark then reads the environment, which no test has touched
+// yet. The other variables need no initializer.
 var (
 	_gomagiRecord = _gomagiOS.Getenv(%[1]q)
 	_gomagiSeen   [%[3]d]_gomagiAtomic.Bool
@@ -109,7 +125,11 @@ func _gomagiMark(id int) {
 	}
 	_gomagiNoted[id] = true
 	_gomagiOnce.Do(func() {
-		_gomagiOut, _ = _gomagiOS.OpenFile(_gomagiRecord, _gomagiOS.O_APPEND|_gomagiOS.O_CREATE|_gomagiOS.O_WRONLY, 0o600)
+		path := _gomagiRecord
+		if path == "" {
+			path = _gomagiOS.Getenv(%[1]q)
+		}
+		_gomagiOut, _ = _gomagiOS.OpenFile(path, _gomagiOS.O_APPEND|_gomagiOS.O_CREATE|_gomagiOS.O_WRONLY, 0o600)
 	})
 	if _gomagiOut == nil {
 		_gomagiFail()

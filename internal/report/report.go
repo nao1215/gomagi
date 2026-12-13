@@ -27,6 +27,9 @@ type Totals struct {
 	NotViable  int
 	// Total counts every mutant, whatever its outcome.
 	Total int
+	// Critical counts, by outcome, the mutants of the packages --critical
+	// names (engine.Mutant Critical); nil when there are none.
+	Critical *Totals
 }
 
 // Score is the mutation score: killed / (killed + lived) in percent. A
@@ -54,22 +57,33 @@ func Count(pkgs []engine.Package) Totals {
 	var t Totals
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {
-			t.Total++
-			switch m.Status {
-			case engine.Killed:
-				t.Killed++
-			case engine.Lived:
-				t.Lived++
-			case engine.NotCovered:
-				t.NotCovered++
-			case engine.TimedOut:
-				t.TimedOut++
-			case engine.NotViable:
-				t.NotViable++
+			t.add(m.Status)
+			if m.Critical {
+				if t.Critical == nil {
+					t.Critical = &Totals{}
+				}
+				t.Critical.add(m.Status)
 			}
 		}
 	}
 	return t
+}
+
+// add counts one mutant whose outcome is status.
+func (t *Totals) add(status engine.Status) {
+	t.Total++
+	switch status {
+	case engine.Killed:
+		t.Killed++
+	case engine.Lived:
+		t.Lived++
+	case engine.NotCovered:
+		t.NotCovered++
+	case engine.TimedOut:
+		t.TimedOut++
+	case engine.NotViable:
+		t.NotViable++
+	}
 }
 
 // Text writes the lived mutants and a summary. root is the directory paths
@@ -100,7 +114,45 @@ func Text(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration
 	if err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
+	if c := t.Critical; c != nil {
+		if _, err := fmt.Fprintf(w, "--critical mutants: %d (%s)\n", c.Total, c.outcomes()); err != nil {
+			return fmt.Errorf("write report: %w", err)
+		}
+	}
 	return nil
+}
+
+// outcomes lists t's counts by outcome, leaving out the outcomes no mutant
+// had: "killed 1, survived 2, not covered 2".
+func (t Totals) outcomes() string {
+	var parts []string
+	for _, c := range []struct {
+		n    int
+		name string
+	}{{t.Killed, "killed"}, {t.Lived, "survived"}, {t.NotCovered, "not covered"}, {t.TimedOut, "timed out"}, {t.NotViable, "not viable"}} {
+		if c.n > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d", c.name, c.n))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// effectReason says why a survivor lived, from what the recorder saw its
+// operator do in one run of its package's tests without a mutant, or
+// nothing when the recorder did not run for it. It names what was seen and
+// where: tests of other packages, or a test the run skipped, may give the
+// line other inputs.
+func effectReason(m engine.Mutant) string {
+	switch m.Effect {
+	case engine.EffectNone:
+		return "its package's tests never made it change a value"
+	case engine.EffectChanged:
+		return "it changed a value in its package's tests, and none failed"
+	case engine.EffectRan:
+		return "its package's tests ran it, and none failed"
+	case engine.EffectUnknown:
+	}
+	return ""
 }
 
 // coveredBy names the first three tests, the order of the list, that
@@ -131,7 +183,11 @@ func Annotations(w io.Writer, workspace string, pkgs []engine.Package) error {
 			}
 			file := commandProperty(rel(workspace, resolved(m.File)))
 			title := commandProperty("LIVED " + string(m.Kind))
-			text := commandData(m.From + " -> " + m.To + " survived the tests" + coveredBy(m.CoveredBy))
+			why := " survived the tests"
+			if r := effectReason(m); r != "" {
+				why += ": " + r
+			}
+			text := commandData(m.From + " -> " + m.To + why + coveredBy(m.CoveredBy))
 			if _, err := fmt.Fprintf(w, "::warning file=%s,line=%d,col=%d,title=%s::%s\n", file, m.Line, m.Column, title, text); err != nil {
 				return fmt.Errorf("write annotations: %w", err)
 			}
@@ -163,22 +219,112 @@ func commandProperty(s string) string {
 	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A", ":", "%3A", ",", "%2C").Replace(s)
 }
 
-// lines writes a line for each lived mutant and then one for each hint.
+// lines writes a line for each lived mutant, then one for each --critical
+// mutant no test reached, then one for each hint.
 func lines(w io.Writer, root string, pkgs []engine.Package, paint func(code, text string) string) error {
+	for _, write := range []func(io.Writer, string, []engine.Package, func(code, text string) string) error{livedLines, uncoveredCriticalLines, hintLines} {
+		if err := write(w, root, pkgs, paint); err != nil {
+			return fmt.Errorf("write report: %w", err)
+		}
+	}
+	return nil
+}
+
+// livedLines writes a LIVED line for each lived mutant.
+func livedLines(w io.Writer, root string, pkgs []engine.Package, paint func(code, text string) string) error {
 	for _, p := range pkgs {
-		for _, m := range p.Mutants {
-			if m.Status != engine.Lived {
+		with, folded := pairs(p.Mutants)
+		for i, m := range p.Mutants {
+			if m.Status != engine.Lived || folded[i] {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "%s %s %s:%d:%d %s -> %s%s\n", paint(boldRed, "LIVED"), m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To, coveredBy(m.CoveredBy)); err != nil {
-				return fmt.Errorf("write report: %w", err)
+			why := ""
+			if r := effectReason(m); r != "" {
+				why = ": " + r
+			}
+			if _, err := fmt.Fprintf(w, "%s %s%s%s\n", paint(boldRed, "LIVED"), change(root, p.Mutants, i, with), why, coveredBy(m.CoveredBy)); err != nil {
+				return err
 			}
 		}
 	}
+	return nil
+}
+
+// change shows the mutant ms[i], with the ZERO_RETURNS mutant with names
+// for it, if any: KIND file:line:column from -> to.
+func change(root string, ms []engine.Mutant, i int, with map[int]int) string {
+	m := ms[i]
+	out := fmt.Sprintf("%s %s:%d:%d %s -> %s", m.Kind, rel(root, m.File), m.Line, m.Column, m.From, m.To)
+	if j, ok := with[i]; ok {
+		out += fmt.Sprintf(", and %s %s -> %s", ms[j].Kind, ms[j].From, ms[j].To)
+	}
+	return out
+}
+
+// removeBlocks and zeroReturns are the kinds pairs joins, by the names the
+// report prints.
+const (
+	removeBlocks = "REMOVE_BLOCKS"
+	zeroReturns  = "ZERO_RETURNS"
+)
+
+// pairs finds the mutants that one line reports together. A block whose
+// first statement is a return, as in if err != nil { return err }, gets a
+// REMOVE_BLOCKS mutant and a ZERO_RETURNS mutant at the same place; when
+// both end the same way, on the same tests and for the same reason, they
+// show one missing check, so the line of the first names the second too.
+// with maps the first to the second, and folded marks the second.
+func pairs(ms []engine.Mutant) (with map[int]int, folded map[int]bool) {
+	type place struct {
+		file         string
+		line, column int
+		status       engine.Status
+		effect       engine.Effect
+		tests        string
+	}
+	key := func(m engine.Mutant) place {
+		return place{m.File, m.Line, m.Column, m.Status, m.Effect, strings.Join(m.CoveredBy, "\n")}
+	}
+	blocks := map[place]int{}
+	for i, m := range ms {
+		if m.Kind == removeBlocks {
+			blocks[key(m)] = i
+		}
+	}
+	with, folded = map[int]int{}, map[int]bool{}
+	for j, m := range ms {
+		if i, ok := blocks[key(m)]; ok && m.Kind == zeroReturns {
+			with[i], folded[j] = j, true
+		}
+	}
+	return with, folded
+}
+
+// uncoveredCriticalLines writes a NOT COVERED line for each mutant of a
+// package --critical names that the coverage of its package's tests did
+// not record, after the survivors: code no test runs, such as a refusal no
+// test sends a caller to, is code no test checks.
+func uncoveredCriticalLines(w io.Writer, root string, pkgs []engine.Package, paint func(code, text string) string) error {
+	for _, p := range pkgs {
+		with, folded := pairs(p.Mutants)
+		for i, m := range p.Mutants {
+			if !m.Critical || m.Status != engine.NotCovered || folded[i] {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "%s %s: the coverage of its package's tests did not record it\n", paint(boldRed, "NOT COVERED"), change(root, p.Mutants, i, with)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// hintLines writes the hints of every package.
+func hintLines(w io.Writer, _ string, pkgs []engine.Package, paint func(code, text string) string) error {
 	for _, p := range pkgs {
 		for _, h := range p.Hints {
 			if _, err := fmt.Fprintf(w, "%s %s: %s\n", paint(yellow, "HINT"), p.ImportPath, h.Text); err != nil {
-				return fmt.Errorf("write report: %w", err)
+				return err
 			}
 		}
 	}
@@ -327,6 +473,9 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 		}
 		if m.OutOfMemory {
 			jm.StatusReason = "the tests used more memory than the limit"
+		}
+		if m.Status == engine.Lived {
+			jm.StatusReason = effectReason(m)
 		}
 		f.Mutants = append(f.Mutants, jm)
 	}
