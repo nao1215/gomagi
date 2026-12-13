@@ -237,10 +237,31 @@ scenarios:
           cwd: shop
           command: >-
             git init -q && git add . &&
-            git -c user.name=gomagi -c user.email=gomagi@example.com commit -qm base &&
-            sed -i.orig 's|if n < min {|if n < min { // never below min|' limit/limit.go && rm limit/limit.go.orig
+            git -c user.name=gomagi -c user.email=gomagi@example.com commit -qm base
       - assert:
           exit_code: 0
+      # Only Floor's comparison line changes, so --diff leaves price without mutants.
+      - fixture:
+          path: shop/limit/limit.go
+          content: |
+            // Package limit is a gomagi fixture: its own test lets mutants live that
+            // the tests of the package importing it kill.
+            package limit
+
+            // Sum returns a added to b. Its own test adds zeros, which a subtraction
+            // gives too.
+            func Sum(a, b int) int {
+            	return a + b
+            }
+
+            // Floor returns n, or min when n is less. No test of this package reaches
+            // it.
+            func Floor(n, min int) int {
+            	if n < min { // never below min
+            		return min
+            	}
+            	return n
+            }
       - run:
           command: ${env:GOMAGI} run --workers 2 --diff HEAD --output report.json ./...
           cwd: shop
