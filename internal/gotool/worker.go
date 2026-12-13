@@ -209,10 +209,10 @@ func (w *Worker) finished(start time.Time, end []byte) (Result, int64, bool, err
 	if err := errors.Join(err1, err2); err != nil {
 		return Result{}, 0, false, err
 	}
-	out := w.output()
+	out, reports := w.output()
 	res := Result{
 		Passed: code == 0, ExitCode: code, Elapsed: time.Since(start), Output: out,
-		Failed: reported(out, "--- FAIL: "), Skipped: reported(out, "--- SKIP: "),
+		Failed: reported(reports, failLine), Skipped: reported(reports, skipLine),
 	}
 	return res, hits, true, nil
 }
@@ -220,17 +220,18 @@ func (w *Worker) finished(start time.Time, end []byte) (Result, int64, bool, err
 // ended reports a run whose process ended, as Execute would.
 func (w *Worker) ended(start time.Time, timedOut bool) (Result, int64, bool, error) {
 	<-w.done
-	out := w.output()
-	res := Result{Elapsed: time.Since(start), Failed: reported(out, "--- FAIL: "), Skipped: reported(out, "--- SKIP: "), Hung: hung(out), Output: out}
+	out, reports := w.output()
+	res := Result{Elapsed: time.Since(start), Failed: reported(reports, failLine), Skipped: reported(reports, skipLine), Hung: hung(reports), Output: out}
 	res, err := settle(res, w.cmd.Path, w.cmd, w.waitErr, w.over.Load(), timedOut, w.killErr)
 	return res, 0, false, errors.Join(err, w.readErr)
 }
 
-// output returns what the run under way printed so far.
-func (w *Worker) output() []byte {
+// output returns what the run under way printed so far, and the lines of
+// it that report results; see limitedBuffer.reports.
+func (w *Worker) output() (out, reports []byte) {
 	w.outMu <- struct{}{}
 	defer func() { <-w.outMu }()
-	return bytes.Clone(w.out.Bytes())
+	return bytes.Clone(w.out.Bytes()), w.out.reports()
 }
 
 // Runs returns how many runs the worker started.

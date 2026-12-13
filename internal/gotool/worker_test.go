@@ -55,8 +55,10 @@ func TestMain(m *testing.M) {
 const servedTests = `package p
 
 import (
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -88,6 +90,11 @@ func TestStdin(t *testing.T) {
 }
 
 func TestPanic(t *testing.T) { panic("boom") }
+
+func TestNoisy(t *testing.T) {
+	fmt.Print(strings.Repeat("noise\n", 2<<20/6))
+	t.Fatal("failing")
+}
 
 func TestSleep(t *testing.T) { time.Sleep(time.Minute) }
 `
@@ -137,6 +144,8 @@ func TestWorkerRunsOneTestPerRequest(t *testing.T) {
 		{WorkerRequest{Test: "TestEnv", Unset: []string{"X"}}, false, []string{"TestEnv"}},
 		{WorkerRequest{Test: "TestPWD"}, true, nil},
 		{WorkerRequest{Test: "TestStdin"}, true, nil},
+		// More than the output kept comes before the failure.
+		{WorkerRequest{Test: "TestNoisy"}, false, []string{"TestNoisy"}},
 	}
 	for _, s := range steps {
 		res, _, alive, err := w.Run(ctx, s.req, time.Minute)
@@ -144,7 +153,7 @@ func TestWorkerRunsOneTestPerRequest(t *testing.T) {
 			t.Fatalf("%+v: alive %v, %v\n%s", s.req, alive, err, res.Output)
 		}
 		if res.Passed != s.passed || !slices.Equal(res.Failed, s.failed) {
-			t.Errorf("%+v: passed %v, failed %v; want %v, %v\n%s", s.req, res.Passed, res.Failed, s.passed, s.failed, res.Output)
+			t.Errorf("%+v: passed %v, failed %v; want %v, %v\n%.2000s", s.req, res.Passed, res.Failed, s.passed, s.failed, res.Output)
 		}
 	}
 	if w.Runs() != len(steps) {

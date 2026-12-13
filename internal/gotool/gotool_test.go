@@ -1,6 +1,7 @@
 package gotool
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -90,6 +91,125 @@ func TestLimitedBufferKeepsTheStart(t *testing.T) {
 	}
 	if got := string(b.Bytes()); got != "abcd" {
 		t.Errorf("kept %q, want %q", got, "abcd")
+	}
+}
+
+// TestLimitedBufferKeepsTheResultsPastTheLimit: the lines that name a
+// failing, skipped or hung test still count when they come after the part
+// of the output that is kept, even split across writes, while the output
+// itself stays within the limit.
+func TestLimitedBufferKeepsTheResultsPastTheLimit(t *testing.T) {
+	t.Parallel()
+	b := &limitedBuffer{limit: 256}
+	for _, s := range []string{
+		strings.Repeat("noise\n", 42) + "noise noise noise noise\n--- FA", "IL: TestA (0.00s)\n",
+		"    --- SKIP: TestB/sub (0.00s)\nmore noise\n",
+		"panic: test timed out after 1s\n\trunning tests:\n\t\tTestC (1s)\n\t\tTestD/x (1s)\n\ngoroutine 1 [running]:\n\t\tTestE (1s)\n",
+		"--- FAIL: TestF (0.00s)", // the run ended before the line did
+	} {
+		if n, err := b.Write([]byte(s)); n != len(s) || err != nil {
+			t.Fatalf("Write(%q) = %d, %v", s, n, err)
+		}
+	}
+	if len(b.Bytes()) != 256 {
+		t.Errorf("kept %d bytes, want 256", len(b.Bytes()))
+	}
+	res := b.reports()
+	if got, want := reported(res, "--- FAIL: "), []string{"TestA", "TestF"}; !slices.Equal(got, want) {
+		t.Errorf("failed %q, want %q", got, want)
+	}
+	if got, want := reported(res, "--- SKIP: "), []string{"TestB"}; !slices.Equal(got, want) {
+		t.Errorf("skipped %q, want %q", got, want)
+	}
+	if got, want := hung(res), []string{"TestC", "TestD"}; !slices.Equal(got, want) {
+		t.Errorf("hung %q, want %q", got, want)
+	}
+}
+
+// TestLimitedBufferFollowsATimeoutListAcrossTheLimit: the list of running
+// tests that a timeout panic within the kept output starts may go on past
+// the limit.
+func TestLimitedBufferFollowsATimeoutListAcrossTheLimit(t *testing.T) {
+	t.Parallel()
+	head := "panic: test timed out after 1s\n\trunning tests:\n\t\tTestA (1s)\n"
+	b := &limitedBuffer{limit: len(head) + 4}
+	b.add([]byte(head + "\t\tTestB (1s)\n\t\tTestC (1s)\n\ngoroutine 1 [running]:\n\t\tTestD (1s)\n"))
+	if got, want := hung(b.reports()), []string{"TestA", "TestB", "TestC"}; !slices.Equal(got, want) {
+		t.Errorf("hung %q, want %q", got, want)
+	}
+}
+
+// TestLimitedBufferBoundsTheResultsItKeeps: a mutant that prints result
+// lines without end must not exhaust memory either.
+func TestLimitedBufferBoundsTheResultsItKeeps(t *testing.T) {
+	t.Parallel()
+	b := &limitedBuffer{limit: 16}
+	line := []byte("--- FAIL: TestA (0.00s)\n")
+	for range 1000 {
+		b.add(line)
+	}
+	b.add(append([]byte("--- FAIL: "), bytes.Repeat([]byte("x"), 2*maxLine)...))
+	if n := len(b.reports()); n > 2*16+maxLine {
+		t.Errorf("kept %d bytes of results for a limit of 16", n)
+	}
+}
+
+// TestExecuteNamesTheTestsPastAMegabyteOfOutput: a test that prints more
+// than the output gomagi keeps before it fails, or before the binary's own
+// time limit stops it, is still named.
+func TestExecuteNamesTheTestsPastAMegabyteOfOutput(t *testing.T) {
+	t.Parallel()
+	dir := writeTree(t, map[string]string{
+		"go.mod": "module example.com/p\n\ngo 1.26\n",
+		"p.go":   "package p\n",
+		"p_test.go": `package p
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNoisyFail(t *testing.T) {
+	fmt.Print(strings.Repeat("noise\n", 2<<20/6))
+	t.Fatal("failing")
+}
+
+func TestNoisySkip(t *testing.T) {
+	fmt.Print(strings.Repeat("noise\n", 2<<20/6))
+	t.Skip("skipping")
+}
+
+func TestNoisyHang(t *testing.T) {
+	fmt.Print(strings.Repeat("noise\n", 2<<20/6))
+	time.Sleep(time.Minute)
+}
+`,
+	})
+	bin := filepath.Join(t.TempDir(), "p.test")
+	if err := BuildTest(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/p", Output: bin}); err != nil {
+		t.Fatal(err)
+	}
+	run := func(test string, args ...string) Result {
+		t.Helper()
+		res, err := Execute(context.Background(), Run{Bin: bin, Dir: dir, Args: append([]string{"-test.v", "-test.run", "^" + test + "$"}, args...), Timeout: time.Minute, TempRoot: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(res.Output) > maxOutput {
+			t.Errorf("%s: kept %d bytes of output", test, len(res.Output))
+		}
+		return res
+	}
+	if res := run("TestNoisyFail"); res.Passed || !slices.Equal(res.Failed, []string{"TestNoisyFail"}) {
+		t.Errorf("TestNoisyFail: passed %v, failed %q", res.Passed, res.Failed)
+	}
+	if res := run("TestNoisySkip"); !res.Passed || !slices.Equal(res.Skipped, []string{"TestNoisySkip"}) {
+		t.Errorf("TestNoisySkip: passed %v, skipped %q", res.Passed, res.Skipped)
+	}
+	if res := run("TestNoisyHang", "-test.timeout", "2s"); res.Passed || !slices.Equal(res.Hung, []string{"TestNoisyHang"}) {
+		t.Errorf("TestNoisyHang: passed %v, hung %q", res.Passed, res.Hung)
 	}
 }
 
