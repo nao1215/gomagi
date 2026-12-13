@@ -60,6 +60,17 @@ func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	if o.Workers == 0 {
 		o.Workers = 2
 	}
+	// A run whose outcome breaks a relation shows what it noted, such as
+	// the collisions it saw, since the failure may not repeat.
+	if o.Observer == nil {
+		progress := &notes{}
+		o.Observer = progress
+		t.Cleanup(func() {
+			if t.Failed() {
+				t.Logf("notes of the run with %+v:\n%s", o, progress)
+			}
+		})
+	}
 	pkgs, err := Run(context.Background(), o)
 	if err != nil {
 		return nil, err
@@ -73,15 +84,21 @@ func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	return got, nil
 }
 
-// metamorphic runs fixture eight times at once, each in its own copy, and
-// checks every relation on the outcomes: a second default run, --workers 1
-// and 4, --covering-only, --whole-suite, a process for every run, and the
-// odd lines alone, as --diff would select them. The runs used to go one
-// after another, and these tests took most of the time of every mutant of
-// the engine that gomagi runs on itself.
-func metamorphic(t *testing.T, fixture string) {
+// metamorphic runs fixture eight times, each in its own copy, and checks
+// every relation on the outcomes: a second default run, --workers 1 and 4,
+// --covering-only, --whole-suite, a process for every run, and the odd
+// lines alone, as --diff would select them. The runs go at once, beside the
+// other parallel tests, as one after another these tests took most of the
+// time of every mutant of the engine that gomagi runs on itself. With
+// alone, they go one after another and beside no parallel test: gomagi
+// finds the tests that collide by starting a copy of the suite 50ms after
+// the first run, and on a machine that busy the copy can start after the
+// colliding test ended, so a collision goes unseen.
+func metamorphic(t *testing.T, fixture string, alone bool) {
 	t.Helper()
-	t.Parallel()
+	if !alone {
+		t.Parallel()
+	}
 	// The first run serves whatever the start costs on the machine, so the
 	// last, which starts a process for every run, compares the two.
 	opts := []Options{{serveAlways: true}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}, {WholeSuite: true}, {noServe: true}}
@@ -89,6 +106,10 @@ func metamorphic(t *testing.T, fixture string) {
 	errs := make([]error, len(opts))
 	var wg sync.WaitGroup
 	for i, o := range opts {
+		if alone {
+			got[i], errs[i] = run(t, fixture, o)
+			continue
+		}
 		wg.Go(func() { got[i], errs[i] = run(t, fixture, o) })
 	}
 	wg.Wait()
@@ -135,12 +156,12 @@ func metamorphic(t *testing.T, fixture string) {
 // Each fixture is a test of its own, so a mutation run of gomagi selects
 // the one whose coverage reaches a mutant instead of all of them.
 
-func TestRunIsMetamorphicOnCalc(t *testing.T)        { metamorphic(t, "calc") }
-func TestRunIsMetamorphicOnState(t *testing.T)       { metamorphic(t, "state") }
-func TestRunIsMetamorphicOnGrouped(t *testing.T)     { metamorphic(t, "grouped") }
-func TestRunIsMetamorphicOnDependent(t *testing.T)   { metamorphic(t, "dependent") }
-func TestRunIsMetamorphicOnPartcollide(t *testing.T) { metamorphic(t, "partcollide") }
-func TestRunIsMetamorphicOnApartdep(t *testing.T)    { metamorphic(t, "apartdep") }
+func TestRunIsMetamorphicOnCalc(t *testing.T)        { metamorphic(t, "calc", false) }
+func TestRunIsMetamorphicOnState(t *testing.T)       { metamorphic(t, "state", false) }
+func TestRunIsMetamorphicOnGrouped(t *testing.T)     { metamorphic(t, "grouped", false) }
+func TestRunIsMetamorphicOnDependent(t *testing.T)   { metamorphic(t, "dependent", false) }
+func TestRunIsMetamorphicOnPartcollide(t *testing.T) { metamorphic(t, "partcollide", true) }
+func TestRunIsMetamorphicOnApartdep(t *testing.T)    { metamorphic(t, "apartdep", false) }
 
 // TestRunDoesNoMoreWorkThanItDid bounds the test binaries a run compiles
 // and the test processes it starts on fixtures. Unlike time these counts do
