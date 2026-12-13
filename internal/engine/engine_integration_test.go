@@ -162,6 +162,28 @@ func TestRunIsMetamorphicOnGrouped(t *testing.T)     { metamorphic(t, "grouped",
 func TestRunIsMetamorphicOnDependent(t *testing.T)   { metamorphic(t, "dependent", false) }
 func TestRunIsMetamorphicOnPartcollide(t *testing.T) { metamorphic(t, "partcollide", true) }
 func TestRunIsMetamorphicOnApartdep(t *testing.T)    { metamorphic(t, "apartdep", false) }
+func TestRunIsMetamorphicOnInitserve(t *testing.T)   { metamorphic(t, "initserve", false) }
+
+// TestRunServesNoMutantThePackageReachesAsItInitializes: initserve computes
+// Sum with Plain.Add as it initializes, and its test compares Sum with
+// another call. With the mutant active from the start both give -1 and the
+// mutant lives; a serving process initialized the package without it, so
+// there Sum is 5, the test fails, and passes again without the mutant.
+func TestRunServesNoMutantThePackageReachesAsItInitializes(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "initserve", Options{serveAlways: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("no mutants")
+	}
+	for m, s := range got {
+		if s != Lived {
+			t.Errorf("%s: %s, want %s", m, s, Lived)
+		}
+	}
+}
 
 // TestRunDoesNoMoreWorkThanItDid bounds the test binaries a run compiles
 // and the test processes it starts on fixtures. Unlike time these counts do
@@ -183,10 +205,14 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 		// 3 builds and 24 to 28 runs, grouped 3 and 25, whose few runs do
 		// not repay the three, ops 3 and 24. With a process for every run
 		// they start 60 to 65, 22 and 62 to 63. The bounds leave a tenth
-		// for the noise of an endless-loop mutant and the scheduling.
-		{"calc", 3, 31, 72},
-		{"grouped", 3, 28, 28},
-		{"ops", 3, 27, 70},
+		// for the noise of an endless-loop mutant and the scheduling. Since
+		// 2026-12-13 a package that serves also runs its coverage build once
+		// with no test, to keep the mutants its initialization reaches from
+		// serving: one start more each, measured calc 23 to 27, grouped 25
+		// to 29 and ops 25.
+		{"calc", 3, 32, 72},
+		{"grouped", 3, 29, 28},
+		{"ops", 3, 28, 70},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {
