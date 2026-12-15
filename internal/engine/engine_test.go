@@ -632,11 +632,14 @@ func TestRunPutsBackWhatMutantsWrite(t *testing.T) {
 
 // TestRunKeepsItsFilesFromWhatTestsRemove runs a mutant whose test removes
 // the directory two levels above the one it made in its temporary directory:
-// the test binaries must not be in that directory.
+// the test binaries must not be in that directory. One worker runs the
+// mutants one after another: that directory holds the temporary directories
+// of every test run, so a mutant running beside the one that removes it would
+// lose its own and fail.
 func TestRunKeepsItsFilesFromWhatTestsRemove(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "rmwork")
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
 	if err != nil {
 		t.Fatal(err)
 	}

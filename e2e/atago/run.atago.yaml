@@ -926,8 +926,10 @@ scenarios:
       - fixture: {path: rmwork/go.mod, from: ../../testdata/rmwork/go.mod}
       - fixture: {path: rmwork/rmwork.go, from: ../../testdata/rmwork/rmwork.go}
       - fixture: {path: rmwork/rmwork_test.go, from: ../../testdata/rmwork/rmwork_test.go}
+      # One worker: a mutant running beside the one that removes the
+      # directory would lose its own temporary directory and fail.
       - run:
-          command: ${env:GOMAGI} run --workers 2 .
+          command: ${env:GOMAGI} run --workers 1 .
           cwd: rmwork
           timeout: 120s
       - assert:
