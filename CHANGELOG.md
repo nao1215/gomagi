@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.4] - 2026-12-15
+
 ### Fixed
 
 - A package whose TestMain hands `m` to a function of its tests that takes `*testing.M`, as `os.Exit(runTests(m))` does, failed with a build error: `cannot use _gomagiServing(m) (value of struct type _gomagiServingM) as *testing.M value in argument to runTests`. gomagi rewrites TestMain so the test binary can serve runs, and builds the package again without serving when the rewritten TestMain does not compile, but it looked for the error under the test file's own name, while the compiler names the copy gomagi builds in its place (`serving_<name>`). The package now builds without serving, says so (`the test binary cannot serve runs; a process runs each`), and its mutants run as usual.
