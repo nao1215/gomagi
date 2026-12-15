@@ -414,6 +414,30 @@ scenarios:
           stdout:
             contains: "Killed: 0, Lived: 1, Not covered: 0"
 
+  - name: a TestMain that hands m to a function taking *testing.M runs its mutants without serving
+    steps:
+      - fixture: {path: handm/go.mod, from: ../../testdata/handm/go.mod}
+      - fixture: {path: handm/handm.go, from: ../../testdata/handm/handm.go}
+      - fixture: {path: handm/handm_test.go, from: ../../testdata/handm/handm_test.go}
+      - fixture: {path: handm/run_test.go, from: ../../testdata/handm/run_test.go}
+      - fixture: {path: handm/wrapped_test.go, from: ../../testdata/handm/wrapped_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: handm
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 2, Lived: 0, Not covered: 0"
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --tags wrapped .
+          cwd: handm
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 2, Lived: 0, Not covered: 0"
+
   - name: --critical lists the mutants no test catches and says why survivors lived, only in the packages it names
     steps:
       - fixture: {path: critical/go.mod, from: ../../testdata/critical/go.mod}

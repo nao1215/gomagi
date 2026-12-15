@@ -221,7 +221,7 @@ func (r *runner) addServe(u *unit, overlay gotool.Overlay) error {
 		if err != nil || !ok {
 			return err
 		}
-		to := filepath.Join(dir, "serving_"+filepath.Base(main))
+		to := filepath.Join(dir, servingPrefix+filepath.Base(main))
 		if err := os.WriteFile(to, rewritten, 0o600); err != nil { // #nosec G703 -- to is in gomagi's work directory.
 			return err
 		}
@@ -233,14 +233,21 @@ func (r *runner) addServe(u *unit, overlay gotool.Overlay) error {
 	return nil
 }
 
-// dropServe reports whether the build failed in the serving test file, and
-// then keeps the next builds of u from adding it.
+// servingPrefix starts the name of the file that holds a test file of the
+// package with its TestMain rewritten to serve.
+const servingPrefix = "serving_"
+
+// dropServe reports whether the build failed in the serving test file or in
+// the TestMain rewritten to serve, as when it hands m to a function that
+// takes *testing.M, and then keeps the next builds of u from adding them.
+// The compiler names the rewritten TestMain by the file the overlay put in
+// place of the test file.
 func dropServe(u *unit, errs []gotool.CompileError) bool {
 	if !u.serving {
 		return false
 	}
 	for _, e := range errs {
-		if base := filepath.Base(e.File); base == serveName || base == u.serveMain {
+		if base := filepath.Base(e.File); base == serveName || base == u.serveMain || base == servingPrefix+u.serveMain {
 			u.serving, u.serveBroken = false, true
 			return true
 		}

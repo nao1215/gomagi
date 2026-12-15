@@ -69,7 +69,13 @@ func TestDropServeOnlyForServingCompileErrors(t *testing.T) {
 		name, file    string
 		serving, want bool
 	}{
-		{"generated file", serveName, true, true}, {"rewritten main", "main_test.go", true, true}, {"other file", "p.go", true, false}, {"not serving", serveName, false, false},
+		{"generated file", serveName, true, true},
+		{"rewritten main", "main_test.go", true, true},
+		// The compiler names the file the overlay put in place of main_test.go.
+		{"rewritten main as compiled", "/tmp/gomagi-1/p0/src/serving_main_test.go", true, true},
+		{"other file", "p.go", true, false},
+		{"other serving_ file", "serving_other_test.go", true, false},
+		{"not serving", serveName, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()

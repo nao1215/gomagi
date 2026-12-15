@@ -185,6 +185,32 @@ func TestRunServesNoMutantThePackageReachesAsItInitializes(t *testing.T) {
 	}
 }
 
+// TestRunBuildsWithoutServingWhenTestMainHandsMOn: the TestMain of handm
+// passes m to runTests, which takes *testing.M, so the value that serves in
+// its place does not compile there. The compiler names the file the
+// rewritten TestMain went to, and the run builds the package again without
+// serving, with either runTests the build tags pick.
+func TestRunBuildsWithoutServingWhenTestMainHandsMOn(t *testing.T) {
+	t.Parallel()
+	for _, tags := range []string{"", "wrapped"} {
+		t.Run("tags="+tags, func(t *testing.T) {
+			t.Parallel()
+			got, err := run(t, "handm", Options{Tags: tags, serveAlways: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) == 0 {
+				t.Fatal("no mutants")
+			}
+			for m, s := range got {
+				if s != Killed {
+					t.Errorf("%s: %s, want %s", m, s, Killed)
+				}
+			}
+		})
+	}
+}
+
 // TestRunDoesNoMoreWorkThanItDid bounds the test binaries a run compiles
 // and the test processes it starts on fixtures. Unlike time these counts do
 // not depend on the machine, so a change that makes gomagi do more work,
