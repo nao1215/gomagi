@@ -710,6 +710,6 @@ func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run) 
 	}
 	defer u.pool.release(share)
 	defer u.track("tests of another package")()
-	run.Memory, run.TempRoot = r.opts.MemoryLimit, r.tmp
+	run.Memory, run.TempRoot = r.opts.MemoryLimit, r.tests
 	return gotool.Execute(ctx, run)
 }

@@ -630,6 +630,58 @@ func TestRunPutsBackWhatMutantsWrite(t *testing.T) {
 	}
 }
 
+// TestRunKeepsItsFilesFromWhatTestsRemove runs a mutant whose test removes
+// the directory two levels above the one it made in its temporary directory:
+// the test binaries must not be in that directory. One worker runs the
+// mutants one after another: that directory holds the temporary directories
+// of every test run, so a mutant running beside the one that removes it would
+// lose its own and fail.
+func TestRunKeepsItsFilesFromWhatTestsRemove(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "rmwork")
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)] = m.Status
+	}
+	want := map[string]Status{"11:7 CONDITIONALS_BOUNDARY": Lived, "11:7 CONDITIONALS_NEGATION": Killed}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestBlameRemovedWork(t *testing.T) {
+	t.Parallel()
+	kept := t.TempDir()
+	removed := filepath.Join(t.TempDir(), "gone")
+	failure := errors.New("example.com/a: start a.test: no such file or directory")
+	cases := []struct {
+		name     string
+		work     string
+		failures []error
+		want     string
+	}{
+		{"no failures", removed, nil, ""},
+		{"work kept", kept, []error{failure}, failure.Error()},
+		{"work removed", removed, []error{failure}, "gomagi's work directory " + removed + " was removed during the run, so the errors below can come from that alone: a mutant may make a test remove files outside its temporary directory\n" + failure.Error()},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := ""
+			if err := errors.Join(blameRemovedWork(c.work, c.failures)...); err != nil {
+				got = err.Error()
+			}
+			if got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestListOrNone(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

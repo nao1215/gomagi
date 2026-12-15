@@ -562,6 +562,11 @@ func privateTemp(cmd *exec.Cmd, root string) (string, func(), error) {
 	if root == "" {
 		return "", func() {}, nil
 	}
+	// A test that removes a directory above its own can remove root; the
+	// runs after it make it again.
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", nil, err
+	}
 	tmp, err := os.MkdirTemp(root, "")
 	if err != nil {
 		return "", nil, err

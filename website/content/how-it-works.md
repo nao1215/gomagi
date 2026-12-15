@@ -86,7 +86,7 @@ An operator that cannot be switched at run time, such as one in a constant decla
 
 Test binaries run in the package directory, as under `go test`.
 
-- Each test process gets its own `TMPDIR`, and `TMP` and `TEMP` on Windows.
+- Each test process gets its own `TMPDIR`, and `TMP` and `TEMP` on Windows. These directories are in a tree apart from the test binaries, so a test that removes a directory above its own, as a mutant of a cleanup path can make it do, does not remove the binaries. A test that removes the system's temporary directory still removes them, and then the run fails and says that gomagi's work directory was removed.
 - A test that fails beside other processes but passes alone collides, for example by taking a fixed port. Mutants run without such tests, and a survivor then runs the whole suite alone with them. gomagi finds them by starting a copy of the suite 50ms after its first run without a mutant, so it can miss one: a colliding test shorter than that gap, or a copy that starts late on a busy machine, as when other jobs share a CI runner. A test it misses can fail beside a mutant's run and count as a kill. With `--workers 1` no two runs of a package overlap, so no test collides.
 - pgregory.net/rapid properties run with `RAPID_SHRINKTIME=0s`, `RAPID_SEED=1` unless you set one, and `RAPID_NOFAILFILE=true`, so they stay short and draw the same inputs in every run.
 

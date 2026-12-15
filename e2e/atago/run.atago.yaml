@@ -921,6 +921,22 @@ scenarios:
             path: litter/gomagi-litter.txt
             exists: false
 
+  - name: a mutant whose test removes a directory above its own leaves the test binaries
+    steps:
+      - fixture: {path: rmwork/go.mod, from: ../../testdata/rmwork/go.mod}
+      - fixture: {path: rmwork/rmwork.go, from: ../../testdata/rmwork/rmwork.go}
+      - fixture: {path: rmwork/rmwork_test.go, from: ../../testdata/rmwork/rmwork_test.go}
+      # One worker: a mutant running beside the one that removes the
+      # directory would lose its own temporary directory and fail.
+      - run:
+          command: ${env:GOMAGI} run --workers 1 .
+          cwd: rmwork
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 1, Lived: 1"
+
   - name: a Go file a mutant writes into the package directory is moved out of the module
     steps:
       - fixture: {path: straygo/go.mod, from: ../../testdata/straygo/go.mod}
