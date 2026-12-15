@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A test that removed a directory above its own temporary directory, as a mutant of a cleanup path can make it do, removed the test binaries of every package, since each test's `TMPDIR` was inside gomagi's work directory. The run then stopped with `stat /tmp/gomagi-NNN: no such file or directory`, and the other packages failed with errors that name only a missing test binary. The test directories are now in a tree of their own, made again when a test removes it. A test that removes more, such as the whole system temporary directory, still removes the binaries; the run then says first that gomagi's work directory was removed during the run.
+
 ## [0.7.2] - 2026-12-14
 
 ### Fixed

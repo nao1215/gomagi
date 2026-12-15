@@ -255,7 +255,7 @@ func (r *runner) startServing(u *unit) {
 		if u.logInputs {
 			u.residents.logs, u.residents.logged = u.work, u.servedLog
 		}
-		u.residents.start = gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Memory: r.opts.MemoryLimit, TempRoot: r.tmp}
+		u.residents.start = gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(), Memory: r.opts.MemoryLimit, TempRoot: r.tests}
 	}
 }
 
@@ -501,7 +501,7 @@ func (r *runner) decideServe(ctx context.Context, u *unit) error {
 	for range startProbes {
 		res, err := u.execute(ctx, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: []string{"-test.count=1", "-test.run", "^$"},
-			Timeout: startTimeout, TempRoot: r.tmp,
+			Timeout: startTimeout, TempRoot: r.tests,
 		}, share, 0)
 		if err != nil {
 			return err
@@ -536,7 +536,7 @@ func (r *runner) findInit(ctx context.Context, u *unit) error {
 	args := append(gotool.Selection{CoverProfile: profile}.Args(), "-test.run", "^$")
 	res, err := u.execute(ctx, gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Env: []string{"GOCOVERDIR=" + children}, Args: args,
-		Timeout: startTimeout, TempRoot: r.tmp,
+		Timeout: startTimeout, TempRoot: r.tests,
 	}, share, 0)
 	if err != nil {
 		return err

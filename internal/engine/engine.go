@@ -315,12 +315,14 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 		return nil, err
 	}
 	slices.SortFunc(pkgs, func(a, b load.Package) int { return strings.Compare(a.ImportPath, b.ImportPath) })
-	tmp, err := os.MkdirTemp("", "gomagi-")
+	tmp, tests, err := workDirs()
 	if err != nil {
-		return nil, fmt.Errorf("create work directory: %w", err)
+		return nil, err
 	}
-	defer os.RemoveAll(tmp) //nolint:errcheck // best-effort cleanup of a private temporary directory.
+	defer os.RemoveAll(tmp)   //nolint:errcheck // best-effort cleanup of a private temporary directory.
+	defer os.RemoveAll(tests) //nolint:errcheck // best-effort cleanup of a private temporary directory.
 	r := newRunner(o, tmp, len(pkgs))
+	r.tests = tests
 	r.testers = testers
 	r.index(pkgs)
 	if o.CacheDir != "" {
@@ -346,7 +348,38 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 		return results, ctx.Err()
 	}
 	r.noteRetries()
-	return results, errors.Join(failures...)
+	return results, errors.Join(blameRemovedWork(tmp, failures)...)
+}
+
+// workDirs makes the two directories of a run in the temporary directory:
+// one for the test binaries and other files gomagi makes, and one apart from
+// it for the temporary directories of the test runs.
+func workDirs() (tmp, tests string, err error) {
+	tmp, err = os.MkdirTemp("", "gomagi-")
+	if err != nil {
+		return "", "", fmt.Errorf("create work directory: %w", err)
+	}
+	tests, err = os.MkdirTemp("", "gomagi-tests-")
+	if err != nil {
+		return "", "", errors.Join(fmt.Errorf("create work directory: %w", err), os.RemoveAll(tmp))
+	}
+	return tmp, tests, nil
+}
+
+// blameRemovedWork puts first in failures, when there are any and the work
+// directory work is gone, that it was removed: a test that removes a
+// directory far above its own, which a mutant can make it do, removes the
+// test binaries, and the errors of the packages after it only name a missing
+// file.
+func blameRemovedWork(work string, failures []error) []error {
+	if len(failures) == 0 {
+		return failures
+	}
+	if _, err := os.Stat(work); !errors.Is(err, fs.ErrNotExist) {
+		return failures
+	}
+	gone := fmt.Errorf("gomagi's work directory %s was removed during the run, so the errors below can come from that alone: a mutant may make a test remove files outside its temporary directory", work)
+	return append([]error{gone}, failures...)
 }
 
 // index fills r.loaded with pkgs and r.byPath with those that have mutants.
@@ -444,7 +477,12 @@ func collect(ctx context.Context, pkgs []load.Package, done []Package, errs []er
 
 type runner struct {
 	opts Options
-	tmp  string
+	// tmp holds the test binaries and other files gomagi makes for the run.
+	tmp string
+	// tests holds the temporary directories of the test runs. It is apart
+	// from tmp, so a test that removes a directory above its own, which a
+	// mutant can make it do, cannot remove the binaries.
+	tests string
 	// moveDir is where Go files that mutants write go, by import path.
 	moveDir string
 	// seen counts the mutants passed to the shard so far, across packages.
@@ -1226,7 +1264,7 @@ func (r *runner) record(ctx context.Context, u *unit) error {
 	release := r.hold(u.exclusive(nil))
 	res, err := u.execute(ctx, gotool.Run{
 		Bin: u.recorder, Dir: u.pkg.Dir, Env: append(overlayEnv(u.recorder), schemata.EnvRecord+"="+file), Args: gotool.Selection{}.Args(),
-		Timeout: u.limit(u.recorder, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Timeout: u.limit(u.recorder, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 	}, r.parts(u, nil), 0)
 	release()
 	if err != nil {
@@ -1419,7 +1457,7 @@ func (r *runner) listTests(ctx context.Context, u *unit) ([]string, error) {
 	}
 	defer u.pool.release(share)
 	u.starts.Add(1)
-	return gotool.ListTests(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: startTimeout, TempRoot: r.tmp})
+	return gotool.ListTests(ctx, gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: startTimeout, TempRoot: r.tests})
 }
 
 // cover runs test i on its own with coverage and adds the sites it reaches
@@ -1438,7 +1476,7 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		return false, err
 	}
 	run := gotool.Run{
-		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tests,
 		Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
 	}
 	res, err := r.coverRun(ctx, u, i, run, alone)
@@ -1604,7 +1642,7 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 	}
 	release := r.hold(false)
 	res, err := u.execute(ctx, gotool.Run{
-		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tmp,
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children}, TempRoot: r.tests,
 		Args: gotool.Selection{CoverProfile: profile}.Args(),
 	}, share, 0)
 	release()
@@ -1668,7 +1706,7 @@ func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex, copied *
 			return gotool.Result{}, err
 		}
 		env := append(overlayEnv(u.bin), schemata.EnvChildLog+"="+starts)
-		run := gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp}
+		run := gotool.Run{Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Timeout: suiteLimit}.Args(), Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tests}
 		var full gotool.Result
 		if try == 0 && r.opts.Workers >= 2 {
 			full, err = r.withCopy(ctx, u, run, copied)
@@ -1734,7 +1772,7 @@ func (r *runner) findStarters(ctx context.Context, u *unit) error {
 		release := r.hold(false)
 		res, err := u.execute(ctx, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: env, Args: gotool.Selection{Only: u.tests[i : i+1]}.Args(),
-			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 		}, share, 0)
 		release()
 		if err != nil {
@@ -2147,7 +2185,7 @@ func (r *runner) withCopy(ctx context.Context, u *unit, run gotool.Run, copied *
 		copied.overlapped = true
 		copied.res, copied.err = u.launch(ctx, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{Timeout: suiteLimit}.Args(),
-			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 		}, 0)
 	}()
 	full, err := u.launch(ctx, run, 0)
@@ -2179,7 +2217,7 @@ func (r *runner) collide(ctx context.Context, u *unit, copied collision) error {
 		}
 		res, err := r.execute(ctx, u, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{}.Args(),
-			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+			Timeout: u.limit(u.bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 		}, share, 0)
 		runs[i] = res
 		return err
@@ -2761,7 +2799,7 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 	selected, budget := u.names(g)
 	release := r.hold(u.exclusive(g))
 	run, last, err := r.mutantRunLast(ctx, u, gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, budget), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 		// --matrix runs every covering test, to see which kill.
 		Args:     gotool.Selection{Only: selected, FailFast: !r.opts.Matrix}.Args(),
 		Resident: residentTests(r.opts.Matrix, u, g),
@@ -2827,7 +2865,7 @@ func (r *runner) passTogether(ctx context.Context, u *unit, g []int) (bool, erro
 	}
 	release := r.hold(u.exclusive(g))
 	run, err := r.execute(ctx, u, gotool.Run{
-		Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: u.limit(u.bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Timeout: u.limit(u.bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 		Args: gotool.Selection{Only: names}.Args(),
 	}, r.parts(u, g), 0)
 	release()
@@ -3001,7 +3039,7 @@ func (r *runner) suiteRun(u *unit, bin string, env, skip []string) (gotool.Run, 
 	if !u.wholeSuite && len(u.starters) > 0 {
 		names, took := u.names(u.starters)
 		return gotool.Run{
-			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 			Args: gotool.Selection{Only: names, Skip: skip, FailFast: true}.Args(),
 		}, u.starters
 	}
@@ -3010,7 +3048,7 @@ func (r *runner) suiteRun(u *unit, bin string, env, skip []string) (gotool.Run, 
 		indexes = []int{}
 	}
 	return gotool.Run{
-		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tmp,
+		Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, u.full), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
 		Args: gotool.Selection{Skip: skip, FailFast: true}.Args(),
 	}, indexes
 }
