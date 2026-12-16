@@ -3492,6 +3492,10 @@ func (u *unit) launch(ctx context.Context, run gotool.Run, mutant int) (gotool.R
 	case err != nil || stopped(res):
 		// One gomagi stopped for its time or memory never flushed its log,
 		// and its outcome comes from the mutant's own behavior.
+	case mutant != 0 && res.ExitCode != 0:
+		// One the mutant made crash, as a panic does, failed by the
+		// mutant's own behavior too: until the mutated code ran, its tests
+		// read what they read without the mutant, which the inputs hold.
 	case mutant != 0:
 		// The process ended on its own without a log, as one whose test
 		// panics does: what the mutant made it read is unknown, so the

@@ -107,8 +107,9 @@ type cacheEntry struct {
 	InputsHash string
 	Result     Package
 	// Again lists the mutants, by ID, whose outcome is not reused: a run
-	// of theirs ended without its test log, as a test process that panics
-	// does, so what they made the tests read is unknown.
+	// of theirs passed without its test log, so what they made the tests
+	// read is unknown. A run the mutant made crash, as a panic does, is
+	// not among them: it failed by the mutant's own behavior.
 	Again []int `json:",omitempty"`
 	// Reach is what the package's tests reached of the other packages they
 	// link, for the survivors of those to run with.

@@ -250,9 +250,9 @@ func TestRunReusesAResultOnlyWhileWhatTheTestsReadIsUnchanged(t *testing.T) {
 }
 
 // TestRunCachesAPackageWhoseMutantCrashesATest: a test process that panics
-// never writes its test log, so what the mutant made it read is unknown.
-// The package used to be left out of the cache altogether; now only that
-// mutant runs again and the others come from the cache.
+// never writes its test log, but it failed by the mutant's own behavior,
+// as a run stopped for its time does, so the whole package comes from the
+// cache with the same outcomes.
 func TestRunCachesAPackageWhoseMutantCrashesATest(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "panics")
@@ -268,8 +268,8 @@ func TestRunCachesAPackageWhoseMutantCrashesATest(t *testing.T) {
 	}
 	first, _ := run()
 	second, progress := run()
-	if !strings.Contains(progress, "example.com/panics: 2 mutants from the cache, 1 run again") {
-		t.Errorf("the second run did not reuse the mutants that did not crash:\n%s", progress)
+	if !strings.Contains(progress, "example.com/panics: 3 mutants from the cache") || strings.Contains(progress, "run again") {
+		t.Errorf("the second run did not reuse every mutant:\n%s", progress)
 	}
 	if !reflect.DeepEqual(statuses(first), statuses(second)) {
 		t.Errorf("outcomes differ:\n%v\n%v", statuses(first), statuses(second))

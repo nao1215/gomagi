@@ -27,9 +27,9 @@ empty=4b825dc642cb6eb9a060e54bf8d69288fbee4904 # the empty tree
 
 mkdir -p "$work/tools" "$work/src" "$work/runs"
 
-# gomu at its last release and at the last commit of its main branch.
-GOBIN="$work/tools/gomu-v0.3.0" go install github.com/sivchari/gomu/cmd/gomu@v0.3.0
-GOBIN="$work/tools/gomu-main" go install github.com/sivchari/gomu/cmd/gomu@15c32f9af3cd0fc1ad7aa1c6e7b98df0e0a5b55b
+# gomu at the last commit of its main branch, 19 commits after its last
+# release, 0.3.0, with the same kinds of mutant.
+GOBIN="$work/tools/gomu-main" go install github.com/sivchari/gomu/cmd/gomu@15c32f98ab6fe873e34471a5e2165d3343106eed
 (cd "$root" && go build -ldflags "-X github.com/nao1215/gomagi/internal/cli.Version=${GOMAGI_VERSION:-$(git describe --tags --always)}" -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
 # The kinds gomagi makes that gomu also makes, beyond the default ones.
@@ -37,10 +37,17 @@ common=remove-calls,zero-returns,remove-blocks,remove-assignments,force-conditio
 
 # Measured modules: name, repository, commit. The commit's parent is the
 # base of the diff runs.
+# The modules of compare.sh.
 targets=(
-	"uuid https://github.com/google/uuid 2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
-	"mux https://github.com/gorilla/mux db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265"
+	"cobra https://github.com/spf13/cobra adbc8813901bba65827259daa8e22ff94ec1f30e"
 	"pflag https://github.com/spf13/pflag 45c23e5380f6004325d018c001c548012bec00aa"
+	"logrus https://github.com/sirupsen/logrus 954b418844d9dd2b6321f3fa09f8aad97e3015de"
+	"chi https://github.com/go-chi/chi c64ed7d6635f33a8b2feaff7dcfa55677023ac7d"
+	"mux https://github.com/gorilla/mux db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265"
+	"toml https://github.com/BurntSushi/toml d733fc535e4a9f3c454e421a87b90ade5d49bf31"
+	"uuid https://github.com/google/uuid 2d3c2a9cc518326daf99a383f07c4d3c44317e4d"
+	"zap https://github.com/uber-go/zap 4892335e05f14bce8a98a69a577fcf3844a42623"
+	"gin https://github.com/gin-gonic/gin eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8"
 )
 
 clone() { # name url commit
@@ -89,23 +96,32 @@ for t in "${targets[@]}"; do
 	(cd "$dir" && go test -count=1 ./... >/dev/null)
 	g="$work/tools/gomagi/gomagi"
 
+	# gomu goes first: it takes longer, and its times bound the comparison.
+	# It walks every directory, where ./... stops at another module: the
+	# directories of those modules go into .gomuignore.
+	ignore() {
+		(cd "$dir" && find . -mindepth 2 -name go.mod -printf '%h/\n' | sed 's|^\./||') >"$dir/.gomuignore"
+	}
+	for v in main; do
+		u="$work/tools/gomu-$v/gomu"
+		ignore
+		run "$name" "gomu-$v-full" "$dir" - "$u" run --workers "$workers" --incremental=false --output json --fail-on-gate=false .
+		# gomu runs the files changed since --base-sha that its history does
+		# not hold unchanged. Against the empty tree every file has changed:
+		# the first run has no history and runs them all, and the second
+		# finds them all unchanged.
+		ignore
+		run "$name" "gomu-$v-cache-first" "$dir" keep "$u" run --workers "$workers" --base-sha "$empty" --output json --fail-on-gate=false .
+		run "$name" "gomu-$v-cached" "$dir" - "$u" run --workers "$workers" --base-sha "$empty" --output json --fail-on-gate=false .
+		ignore
+		run "$name" "gomu-$v-diff" "$dir" - "$u" run --workers "$workers" --base-sha "$base" --output json --fail-on-gate=false .
+	done
+
 	run "$name" gomagi-full "$dir" - "$g" run --workers "$workers" --include-mutators all --output "$work/runs/$name-gomagi-full.json" ./...
 	run "$name" gomagi-common "$dir" - "$g" run --workers "$workers" --include-mutators "$common" --output "$work/runs/$name-gomagi-common.json" ./...
 	rm -rf "$work/cache/$name"
 	run "$name" gomagi-cache-first "$dir" - "$g" run --workers "$workers" --include-mutators all --cache --output "$work/runs/$name-gomagi-cache-first.json" ./...
 	run "$name" gomagi-cached "$dir" - "$g" run --workers "$workers" --include-mutators all --cache --output "$work/runs/$name-gomagi-cached.json" ./...
 	run "$name" gomagi-diff "$dir" - "$g" run --workers "$workers" --include-mutators all --diff "$base" --output "$work/runs/$name-gomagi-diff.json" ./...
-
-	for v in main v0.3.0; do
-		u="$work/tools/gomu-$v/gomu"
-		run "$name" "gomu-$v-full" "$dir" - "$u" run --workers "$workers" --incremental=false --output json --fail-on-gate=false .
-		# gomu runs the files changed since --base-sha that its history does
-		# not hold unchanged. Against the empty tree every file has changed:
-		# the first run has no history and runs them all, and the second
-		# finds them all unchanged.
-		run "$name" "gomu-$v-cache-first" "$dir" keep "$u" run --workers "$workers" --base-sha "$empty" --output json --fail-on-gate=false .
-		run "$name" "gomu-$v-cached" "$dir" - "$u" run --workers "$workers" --base-sha "$empty" --output json --fail-on-gate=false .
-		run "$name" "gomu-$v-diff" "$dir" - "$u" run --workers "$workers" --base-sha "$base" --output json --fail-on-gate=false .
-	done
 done
 echo "finished" >&2
