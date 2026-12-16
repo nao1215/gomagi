@@ -401,6 +401,9 @@ func (r *runner) elsewhere(ctx context.Context, results []Package) {
 	if killed > 0 {
 		r.opts.Observer.Note(fmt.Sprintf("%d mutants that the tests of their own package let live or never reached were killed by the tests of another package", killed))
 	}
+	if n := r.elsewhereTimedOut.Load(); n > 0 {
+		r.opts.Observer.Note(fmt.Sprintf("%d runs of survivors with the tests of another package hit the time limit; they kill nothing", n))
+	}
 }
 
 // elsewherePair is one package's survivors, results[res], to run with the
@@ -705,6 +708,25 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 
 // runElsewhereOnce runs one test process on a worker of the pool.
 func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
+	res, err := r.runElsewhereProcess(ctx, u, run)
+	if err != nil || !res.TimedOut {
+		return res, err
+	}
+	// The limit comes from runs on a quieter machine, as in execute: a run
+	// a busy one slowed gets retryFactor times it, and one that timed out
+	// even so is counted, since it kills nothing.
+	if r.slowedByLoad(res, run.Timeout) {
+		run.Timeout *= retryFactor
+		if res, err = r.runElsewhereProcess(ctx, u, run); err != nil || !res.TimedOut {
+			return res, err
+		}
+	}
+	r.elsewhereTimedOut.Add(1)
+	return res, nil
+}
+
+// runElsewhereProcess runs one test process for runElsewhereOnce.
+func (r *runner) runElsewhereProcess(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
 	if err := u.acquire(ctx, share); err != nil {
 		return gotool.Result{}, err
 	}

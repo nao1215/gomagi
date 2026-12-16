@@ -199,6 +199,10 @@ scenarios:
           timeout: 120s
       - assert:
           exit_code: 0
+          # A failure here shows the notes, which say why a survivor was
+          # not killed by the tests of price.
+          stderr:
+            not_contains: ["hit the time limit", "did not run with the tests of"]
           stdout:
             contains: "Killed: 3, Lived: 0, Not covered: 1"
           file:

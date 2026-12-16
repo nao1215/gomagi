@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -425,5 +426,40 @@ func TestMarkKillsCountsAMutantOnce(t *testing.T) {
 	}
 	if note := "m/p: the survivors did not run with the tests of m/b: boom"; !slices.Contains(progress.lines, note) {
 		t.Errorf("the progress lacks %q: %v", note, progress.lines)
+	}
+}
+
+// TestRunElsewhereOnceRunsASlowedRunAgain: a run of a survivor with the
+// tests of another package that a busy machine slowed past its limit runs
+// again with a longer one, as a run of its own package's tests does; one
+// that hits that too is counted, so the run notes it.
+func TestRunElsewhereOnceRunsASlowedRunAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name     string
+		script   string
+		timedOut bool
+		counted  int64
+	}{
+		{"a run that ends within the longer limit stands", "if [ -e once ]; then sleep 0.6; exit 1; fi; : > once; exec sleep 5", false, 0},
+		{"a run that hits the longer limit too is counted", "exec sleep 5", true, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(Options{}, "", 1)
+			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
+			run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", c.script}, Timeout: 300 * time.Millisecond}
+			res, err := r.runElsewhereOnce(context.Background(), &unit{pool: r.pool}, run)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.TimedOut != c.timedOut || r.elsewhereTimedOut.Load() != c.counted {
+				t.Errorf("timed out %t, counted %d; want %t and %d", res.TimedOut, r.elsewhereTimedOut.Load(), c.timedOut, c.counted)
+			}
+		})
 	}
 }

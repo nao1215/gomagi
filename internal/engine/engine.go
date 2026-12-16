@@ -533,6 +533,9 @@ type runner struct {
 	// tests reached of the other packages they link, under reachMu.
 	reachMu sync.Mutex
 	reach   map[string]*testerReach
+	// elsewhereTimedOut counts the runs of survivors with the tests of
+	// another package that hit the time limit.
+	elsewhereTimedOut atomic.Int64
 	// keys holds, by import path, the cache key of each package's result,
 	// under keysMu.
 	keysMu sync.Mutex
