@@ -227,13 +227,14 @@ const (
 // reachedEffect is the Effect of a mutant of kind k the recorder noted.
 func reachedEffect(k mutant.Kind) Effect {
 	switch k {
-	case mutant.RemoveCalls, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical:
+	case mutant.RemoveCalls, mutant.RemoveStatements, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical:
 		return EffectRan
 	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
 		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
 		// A forced condition or operand and a dropped ! are noted only
 		// where the value they give differs from the original's.
-		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings:
+		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings, mutant.NilErrors,
+		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise:
 	}
 	return EffectChanged
 }

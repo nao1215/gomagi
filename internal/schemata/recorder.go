@@ -29,6 +29,8 @@ func WithRecorder(src []byte, ids int) ([]byte, error) {
 		return nil, err
 	}
 	fmt.Fprintf(b, recorderCore, ExitRecord, EnvRecord)
+	b.WriteString(operatorCore)
+	b.WriteString(familyRecorder)
 	for _, h := range binaryHelpers {
 		// Where one of the operator and its mutant divides and the other
 		// does not, a zero divisor panics in only one of them: the note
@@ -98,6 +100,95 @@ var recorderImports = []string{
 // budget; a read that misses a note only takes the slower path, which
 // checks _gomagiSeen again.
 const recorderSwitch = `var (_gomagiRecord = _gomagiOS.Getenv(%[1]q); _gomagiSeen [%[2]d]_gomagiAtomic.Bool; _gomagiNoted [%[2]d]bool; _gomagiOnce _gomagiSync.Once; _gomagiOut *_gomagiOS.File)`
+
+// familyRecorder holds the recorder's helpers of the operator families:
+// each notes the mutants whose operator gives another value than the
+// original's. Where y is 0 a division panics: a mutant that divides where
+// the original does not, or the other way round, is noted without being
+// computed, and one that divides like the original panics like it.
+const familyRecorder = `
+func _gomagiDivides(op int) bool { return op >= 3 }
+
+func _gomagiArith[T _gomagiNumber](orig int, ids [5]int, x, y T) T {
+	for op, id := range ids {
+		if id == 0 || _gomagiNoted[id] {
+			continue
+		}
+		switch {
+		case y == 0 && _gomagiDivides(op) != _gomagiDivides(orig):
+			_gomagiMark(id)
+		case y == 0 && _gomagiDivides(op):
+		case !_gomagiSame(_gomagiArithOp(op, x, y), _gomagiArithOp(orig, x, y)):
+			_gomagiMark(id)
+		}
+	}
+	return _gomagiArithOp(orig, x, y)
+}
+
+func _gomagiArithInt[T _gomagiInteger](orig int, ids [5]int, x, y T) T {
+	for op, id := range ids {
+		if id == 0 || _gomagiNoted[id] {
+			continue
+		}
+		switch {
+		case y == 0 && _gomagiDivides(op) != _gomagiDivides(orig):
+			_gomagiMark(id)
+		case y == 0 && _gomagiDivides(op):
+		case _gomagiArithIntOp(op, x, y) != _gomagiArithIntOp(orig, x, y):
+			_gomagiMark(id)
+		}
+	}
+	return _gomagiArithIntOp(orig, x, y)
+}
+
+func _gomagiCompare[T _gomagiCmp.Ordered](orig int, ids [6]int, x, y T) bool {
+	o := _gomagiCompareOp(orig, x, y)
+	for op, id := range ids {
+		if id != 0 && !_gomagiNoted[id] && _gomagiCompareOp(op, x, y) != o {
+			_gomagiMark(id)
+		}
+	}
+	return o
+}
+
+func _gomagiBits[T _gomagiInteger](orig int, ids [4]int, x, y T) T {
+	o := _gomagiBitsOp(orig, x, y)
+	for op, id := range ids {
+		if id != 0 && !_gomagiNoted[id] && _gomagiBitsOp(op, x, y) != o {
+			_gomagiMark(id)
+		}
+	}
+	return o
+}
+
+// _gomagiRemoved notes rem, the mutant that sets y alone, where y differs
+// from what the original sets, or where the original panics.
+func _gomagiRemoved[T _gomagiNumber](rem int, divides bool, y T, set func() T) T {
+	if y == 0 && divides {
+		if rem != 0 {
+			_gomagiMark(rem)
+		}
+		return set()
+	}
+	o := set()
+	if rem != 0 && !_gomagiNoted[rem] && !_gomagiSame(y, o) {
+		_gomagiMark(rem)
+	}
+	return o
+}
+
+func _gomagiArithAssign[T _gomagiNumber](orig int, ids [5]int, rem int, p *T, y T) {
+	*p = _gomagiRemoved(rem, _gomagiDivides(orig), y, func() T { return _gomagiArith(orig, ids, *p, y) })
+}
+
+func _gomagiArithIntAssign[T _gomagiInteger](orig int, ids [5]int, rem int, p *T, y T) {
+	*p = _gomagiRemoved(rem, _gomagiDivides(orig), y, func() T { return _gomagiArithInt(orig, ids, *p, y) })
+}
+
+func _gomagiBitsAssign[T _gomagiInteger](orig int, ids [4]int, rem int, p *T, y T) {
+	*p = _gomagiRemoved(rem, false, y, func() T { return _gomagiBits(orig, ids, *p, y) })
+}
+`
 
 // recorderCore holds the note and the helpers whose shape is unlike the
 // generated families.
@@ -259,6 +350,14 @@ func _gomagiNum[T _gomagiNumber](up, down int, x, more, less T) T {
 func _gomagiStr[T ~string](id int, x, _ T) T {
 	_gomagiOn(id)
 	return x
+}
+
+// _gomagiNilErr is err; its mutant gives another value unless err is nil.
+func _gomagiNilErr(id int, err error) error {
+	if err != nil {
+		_gomagiOn(id)
+	}
+	return err
 }
 
 // _gomagiNot is !x, whose mutant always gives another value.

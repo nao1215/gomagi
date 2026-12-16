@@ -79,7 +79,7 @@ On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/mai
 
 <!-- output: testdata/calc -->
 ```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 283ms, coverage 78ms
+example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 267ms, coverage 99ms
 1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
 LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
@@ -88,7 +88,7 @@ Killed: 22, Lived: 2, Not covered: 2
 Timed out: 1, Not viable: 0
 Mutation score: 91.67%
 Mutant coverage: 92.59%
-Elapsed: 1.096s
+Elapsed: 1.021s
 ```
 
 Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
@@ -125,7 +125,7 @@ Every run makes the first eleven kinds, which have the same names as in gremlins
 | `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | opt-in | yes | yes | yes |
 | `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | opt-in | yes | yes | yes |
 | `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes | yes |
-| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | yes | no | no |
+| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | yes | no | yes |
 | A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no | yes |
 | A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | yes, one result at a time | no | partial: a literal result, and an `err` becomes `nil` |
 | The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no | yes |
@@ -136,9 +136,14 @@ Every run makes the first eleven kinds, which have the same names as in gremlins
 | `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | partial: assigned values and call arguments | no | partial: in a `return` |
 | A number literal changes by one (`CHANGE_NUMBERS`) | opt-in | no | yes | yes | partial: integers only |
 | A string literal becomes `""` (`CHANGE_STRINGS`) | opt-in | no | partial: in `==` and `!=` | no | yes |
+| `+` becomes `*`, `/` and the others, and `+=` the same (`REPLACE_ARITHMETIC`) | opt-in | no | no | no | yes |
+| `<` becomes `>`, `==` and the others (`REPLACE_COMPARISONS`) | opt-in | no | no | no | yes |
+| `&` becomes `^`, `&^` and the others, and `&=` the same (`REPLACE_BITWISE`) | opt-in | no | no | no | yes |
+| A `defer`, `go` or channel send is removed (`REMOVE_STATEMENTS`) | opt-in | no | partial: `defer` and `go` run at once | no | yes |
+| A returned `err` becomes `nil` (`NIL_ERRORS`) | opt-in | no | yes | no | yes |
 | A `break` goes first in a `range` loop | no | no | yes | yes | no |
 
-go-mutesting also turns `defer f()` and `go f()` into `f()`, drops a field of a composite literal, passes `nil` for a `context.Context`, turns `%w` into `%v` in `Errorf` and makes `recover()` return `nil`. gomu also removes `defer`, `go` and channel sends, and swaps arithmetic operators and comparisons in more ways, such as `+` into `*` and `==` into `<`.
+go-mutesting also drops a field of a composite literal, passes `nil` for a `context.Context`, turns `%w` into `%v` in `Errorf` and makes `recover()` return `nil`.
 
 ## Critical packages
 

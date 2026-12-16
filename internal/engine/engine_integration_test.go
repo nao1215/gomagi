@@ -685,3 +685,20 @@ func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+// TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo: with every optional
+// kind, the operator families, removed statements and nil errors among
+// them, each switched mutant of the fixture with every operator gives the
+// outcome of a build of its own.
+func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
+	t.Parallel()
+	for _, fixture := range []string{"calc", "ops", "statements"} {
+		got, err := run(t, fixture, Options{Verify: 10000, Enable: mutant.Optional})
+		if err != nil {
+			t.Fatalf("%s: %v", fixture, err)
+		}
+		if len(got) == 0 {
+			t.Errorf("%s: no mutants", fixture)
+		}
+	}
+}

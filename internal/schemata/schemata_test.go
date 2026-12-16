@@ -953,6 +953,36 @@ func TestRewriteValueSites(t *testing.T) {
 			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 15, 15 + 1, 15 - 1)\n}\n",
 		},
 		{
+			name: "an arithmetic operator of an integer becomes each other one",
+			src:  "package p\n\nfunc f(a, b int) int {\n\treturn a + b\n}\n",
+			kind: mutant.ReplaceArithmetic,
+			want: "package p\n\nfunc f(a, b int) int {\n\treturn _gomagiArithInt(0, [5]int{0, 1, 2, 3, 4}, a , b)\n}\n",
+		},
+		{
+			name: "a comparison of strings becomes each other one",
+			src:  "package p\n\nfunc f(a, b string) bool {\n\treturn a == b\n}\n",
+			kind: mutant.ReplaceComparisons,
+			want: "package p\n\nfunc f(a, b string) bool {\n\treturn _gomagiCompare(4, [6]int{2, 3, 4, 5, 0, 1}, a , b)\n}\n",
+		},
+		{
+			name: "a bitwise assignment becomes each other one",
+			src:  "package p\n\nfunc f(a, b uint8) uint8 {\n\ta &= b\n\treturn a\n}\n",
+			kind: mutant.ReplaceBitwise,
+			want: "package p\n\nfunc f(a, b uint8) uint8 {\n\t_gomagiBitsAssign(0, [4]int{0, 1, 3, 4}, 2, &(a ), b)\n\treturn a\n}\n",
+		},
+		{
+			name: "a returned error becomes a call that may return nil",
+			src:  "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, err\n}\n",
+			kind: mutant.NilErrors,
+			want: "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, _gomagiNilErr(1, err)\n}\n",
+		},
+		{
+			name: "a defer is removed as a block",
+			src:  "package p\n\nfunc f(done func()) {\n\tdefer done()\n}\n",
+			kind: mutant.RemoveStatements,
+			want: "package p\n\nfunc f(done func()) {\n\tif !_gomagiOn(1) { defer done() }\n}\n",
+		},
+		{
 			name: "a string becomes a call in its own type",
 			src:  "package p\n\ntype key string\n\nfunc f() key {\n\treturn \"id\"\n}\n",
 			kind: mutant.ChangeStrings,
@@ -1061,6 +1091,23 @@ func pick(n int, b []byte, m map[int]string, l level) (string, error) {
 
 func exact() float32 { return 16777217 }
 
+func ops(a, b int, f float64, u uint8, s string) (int, float64, uint8, bool) {
+	a += b
+	a %= 3
+	f *= 2
+	u ^= 1
+	u &^= u | 2
+	return a%b + a/b, f / 2, u & 7, s < "m" || a == b || f != 1
+}
+
+func send(ch chan int, done func()) error {
+	defer done()
+	go done()
+	ch <- 1
+	var err error
+	return err
+}
+
 type tag string
 
 func known(t tag) bool {
@@ -1071,7 +1118,7 @@ func known(t tag) bool {
 	return t == "" || t+"x" == tag("yx")
 }
 `
-	for _, kind := range []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans, mutant.ChangeStrings} {
+	for _, kind := range []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans, mutant.ChangeStrings, mutant.RemoveStatements, mutant.NilErrors, mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise} {
 		checkEveryRewrite(t, src, kind)
 	}
 }

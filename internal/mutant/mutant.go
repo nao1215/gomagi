@@ -71,6 +71,21 @@ const (
 	// ChangeStrings makes a string literal empty, and the empty one
 	// "gomagi". It is one of the Optional kinds.
 	ChangeStrings Kind = "CHANGE_STRINGS"
+	// RemoveStatements removes a defer, go or channel send statement. It is
+	// one of the Optional kinds.
+	RemoveStatements Kind = "REMOVE_STATEMENTS"
+	// NilErrors makes a returned variable of type error nil. It is one of
+	// the Optional kinds.
+	NilErrors Kind = "NIL_ERRORS"
+	// ReplaceArithmetic replaces an arithmetic operator, or its assignment
+	// form, with each other one. It is one of the Optional kinds.
+	ReplaceArithmetic Kind = "REPLACE_ARITHMETIC"
+	// ReplaceComparisons replaces a comparison of ordered values with each
+	// other one. It is one of the Optional kinds.
+	ReplaceComparisons Kind = "REPLACE_COMPARISONS"
+	// ReplaceBitwise replaces &, |, ^ or &^, or its assignment form, with
+	// each other one. It is one of the Optional kinds.
+	ReplaceBitwise Kind = "REPLACE_BITWISE"
 )
 
 // StatementKinds lists the Optional kinds that remove or replace whole
@@ -82,7 +97,7 @@ var StatementKinds = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssign
 // Optional lists the kinds a run makes only when asked to, at the cost of
 // more mutants: the StatementKinds, and the kinds that change a condition
 // as a whole, such as a check no test makes fail.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings}
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings, RemoveStatements, NilErrors, ReplaceArithmetic, ReplaceComparisons, ReplaceBitwise}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -115,6 +130,11 @@ var Kinds = []KindChange{
 	{InvertBooleans, "`true` becomes `false` and `false` becomes `true`, outside constant declarations and constant expressions; only with `--include-mutators invert-booleans`"},
 	{ChangeNumbers, "a number literal becomes one more and one less, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers`"},
 	{ChangeStrings, "a string literal on one line becomes `\"\"` and `\"\"` becomes `\"gomagi\"`, outside constant declarations, constant expressions, imports and struct tags; only with `--include-mutators change-strings`"},
+	{RemoveStatements, "a `defer`, `go` or channel send statement is removed; only with `--include-mutators remove-statements`"},
+	{NilErrors, "`return x, err` returns `nil` for the variable `err` of type `error`; only with `--include-mutators nil-errors`"},
+	{ReplaceArithmetic, "`+`, `-`, `*`, `/` and `%` each become every other one, `%` only for integers, and the same for `+=` and the other assignments; only with `--include-mutators replace-arithmetic`"},
+	{ReplaceComparisons, "`<`, `<=`, `>`, `>=`, `==` and `!=` each become every other one, for values that `<` compares; only with `--include-mutators replace-comparisons`"},
+	{ReplaceBitwise, "`&`, `\\|`, `^` and `&^` each become every other one, and the same for `&=` and the other assignments; only with `--include-mutators replace-bitwise`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -161,6 +181,9 @@ const (
 	// ShapeString rewrites a string literal as a call that returns it, or
 	// its replacement with its mutant active.
 	ShapeString
+	// ShapeNilError rewrites a returned error variable as a call that
+	// returns it, or nil with its mutant active.
+	ShapeNilError
 )
 
 // Mutant is one replacement of one operator.
@@ -259,7 +282,7 @@ func (s *Site) Change(m Mutant) (from, to string) {
 	switch {
 	case s.Shape == ShapeForce && s.Replacement == "":
 		return s.Text, m.Forced
-	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot || s.Shape == ShapeString:
+	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot || s.Shape == ShapeString || s.Shape == ShapeNilError:
 		return s.Text, s.Replacement
 	case s.Shape == ShapeNumber:
 		return s.Text, s.Text + " " + m.To.String() + " 1"
@@ -457,6 +480,20 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 // Optional kinds f makes.
 func (f *finder) optionalSite(n ast.Node, stack []ast.Node) (Site, bool) {
 	switch n := n.(type) {
+	case *ast.Ident:
+		return f.identSite(n, stack)
+	case *ast.BasicLit:
+		return f.literalSite(n, stack)
+	case ast.Stmt:
+		return f.statementSite(n, stack)
+	}
+	return Site{}, false
+}
+
+// statementSite finds the site of the statement n, with parents stack,
+// that one of the Optional kinds f makes.
+func (f *finder) statementSite(n ast.Stmt, stack []ast.Node) (Site, bool) {
+	switch n := n.(type) {
 	case *ast.ExprStmt:
 		if slices.Contains(f.optional, RemoveCalls) {
 			return f.call(n, stack)
@@ -473,10 +510,10 @@ func (f *finder) optionalSite(n ast.Node, stack []ast.Node) (Site, bool) {
 		if slices.Contains(f.optional, RemoveBlocks) {
 			return f.caseBlock(n, n.Body, f.caseLabel(n.List), stack)
 		}
-	case *ast.Ident:
-		return f.literalSite(n, stack)
-	case *ast.BasicLit:
-		return f.literalSite(n, stack)
+	case *ast.DeferStmt, *ast.GoStmt, *ast.SendStmt:
+		if slices.Contains(f.optional, RemoveStatements) {
+			return f.statement(n, stack)
+		}
 	case *ast.CommClause:
 		if slices.Contains(f.optional, RemoveBlocks) {
 			label := "default:"
@@ -538,6 +575,11 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 			{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]},
 		}
 	case token.EQL, token.NEQ:
+		if f.orderedEquality(n) {
+			s = f.newSite(ShapeOrdered, n.Op, n.Pos(), n.End(), n.OpPos)
+			s.Mutants = []Mutant{{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}}
+			break
+		}
 		return f.boolean(n, stack, ShapeEquality, Mutant{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}), true
 	case token.LAND, token.LOR:
 		if f.callsRecover(n.Y) {
@@ -562,6 +604,7 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	default:
 		return Site{}, false
 	}
+	f.widenBinary(&s, n)
 	f.constant(&s, n, stack)
 	return s, true
 }
@@ -610,6 +653,7 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 	default:
 		return Site{}, false
 	}
+	ms = f.widenAssign(ms, n.Tok, t)
 	s := f.newSite(ShapeAssign, n.Tok, n.Lhs[0].Pos(), n.End(), n.TokPos)
 	s.Mutants = ms
 	s.Concat = n.Tok == token.ADD_ASSIGN && stringType(t)
@@ -1724,7 +1768,7 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	if s.Shape == ShapeNot {
 		return slices.Concat(source[:s.OpOffset], []byte(" "), source[s.OpOffset+1:])
 	}
-	if s.Shape == ShapeString {
+	if s.Shape == ShapeString || s.Shape == ShapeNilError {
 		return slices.Concat(source[:s.Start], []byte(s.Replacement), source[s.End:])
 	}
 	if s.Shape == ShapeNumber {
