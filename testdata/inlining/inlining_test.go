@@ -2,7 +2,7 @@ package inlining
 
 import (
 	"os/exec"
-	"strings"
+	"regexp"
 	"testing"
 )
 
@@ -22,7 +22,8 @@ func TestInlining(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !strings.Contains(string(out), "can inline Mix") {
+	// The line ends after the name, so a closure in Mix, Mix.func1, is no match.
+	if !regexp.MustCompile(`(?m)can inline Mix$`).Match(out) {
 		t.Errorf("Mix is not inlined:\n%s", out)
 	}
 }

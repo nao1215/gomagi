@@ -105,7 +105,8 @@ const (
 	// UnwrapErrors turns %w into %v in the format of an Errorf call. It is
 	// one of the Optional kinds.
 	UnwrapErrors Kind = "UNWRAP_ERRORS"
-	// IgnoreRecovers makes recover() return nil, so the panic goes on. It
+	// IgnoreRecovers makes recover() panic again with what it recovered, so
+	// the panic goes on. It
 	// is one of the Optional kinds.
 	IgnoreRecovers Kind = "IGNORE_RECOVERS"
 	// RemoveSelectCases keeps a case of a select from being chosen, and
@@ -166,7 +167,7 @@ var Kinds = []KindChange{
 	{ZeroFields, "the value of a keyed field of a struct or map literal becomes the zero value, unless it is one already; only with `--include-mutators zero-fields`"},
 	{NilContexts, "an argument of type `context.Context` becomes `nil`; only with `--include-mutators nil-contexts`"},
 	{UnwrapErrors, "`%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors`"},
-	{IgnoreRecovers, "`recover()` returns `nil`, so the panic goes on; only with `--include-mutators ignore-recovers`"},
+	{IgnoreRecovers, "`recover()` panics again with what it recovered, so the panic goes on; only with `--include-mutators ignore-recovers`"},
 	{RemoveSelectCases, "a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases`"},
 }
 
@@ -1696,7 +1697,7 @@ func (f *finder) zeroReturn(n *ast.ReturnStmt, stack []ast.Node) (Site, bool) {
 		if !ok {
 			return Site{}, false
 		}
-		code = append(code, "*new("+name+")")
+		code = append(code, zeroOf(name))
 		shown = append(shown, zeroText(v.Type(), name))
 	}
 	s := f.newSite(ShapeReturn, token.RETURN, n.Pos(), n.End(), n.Pos())
@@ -1775,6 +1776,14 @@ func zeroConstant(v constant.Value) bool {
 	case constant.Unknown:
 	}
 	return false
+}
+
+// zeroOf is code for the zero value of the type spelled name: the element
+// of an empty array of it. It names no builtin, as *new(T) does, which a
+// parameter called new would take the place of, and adds no function
+// literal, which would cost the inlining of the function it is in.
+func zeroOf(name string) string {
+	return "[1]" + name + "{}[0]"
 }
 
 // zeroText shows the zero value of t, spelled name, as a person writes it.

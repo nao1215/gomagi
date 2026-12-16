@@ -146,7 +146,7 @@ Every run makes the first eleven kinds, which have the same names as in gremlins
 | A field of a struct or map literal becomes zero (`ZERO_FIELDS`) | opt-in | no | yes | no | no |
 | A `context.Context` argument becomes `nil` (`NIL_CONTEXTS`) | opt-in | no | yes | no | no |
 | `%w` becomes `%v` in `Errorf` (`UNWRAP_ERRORS`) | opt-in | no | yes | no | no |
-| `recover()` returns `nil` (`IGNORE_RECOVERS`) | opt-in | no | yes | no | no |
+| `recover()` panics again (`IGNORE_RECOVERS`) | opt-in | no | yes | no | no |
 | A `select` case or default is removed (`REMOVE_SELECT_CASES`) | opt-in | no | yes | no | no |
 | A `range` loop breaks first (`BREAK_RANGES`) | opt-in | no | yes | yes | no |
 

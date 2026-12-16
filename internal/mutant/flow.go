@@ -17,7 +17,10 @@ func (f *finder) runNow(stmt ast.Stmt, call *ast.CallExpr, keyword string) (Site
 	switch {
 	case f.fset.Position(stmt.Pos()).Line == f.fset.Position(stmt.End()).Line:
 		s.Zero = f.source(call)
-	case literal && len(call.Args) == 0 && f.fset.Position(call.Lparen).Line == f.fset.Position(call.Rparen).Line:
+	case literal && len(call.Args) == 0 && f.fset.Position(call.Lparen).Line == f.fset.Position(call.Rparen).Line &&
+		f.fset.Position(stmt.Pos()).Line == f.fset.Position(call.Pos()).Line:
+		// The keyword and the literal on one line: the rewrite replaces
+		// what lies between them, which then holds no line break.
 		s.Split = f.fset.Position(call.Fun.End()).Offset
 	default:
 		return Site{}, false
@@ -88,9 +91,47 @@ func (f *finder) removeCase(n ast.Expr, stack []ast.Node) (Site, bool) {
 	if !ok {
 		return Site{}, false
 	}
-	s := f.zeroSite(n, RemoveSelectCases, "", "never chosen", "("+name+")(nil)")
+	s := f.zeroSite(n, RemoveSelectCases, "", "never chosen", f.nilOf(name, n))
 	s.Text = "case " + shorten(f.source(clause.Comm)) + ":"
 	return s, true
+}
+
+// plainComm reports whether the send or receive comm, nil for a default,
+// reads only variables, fields and constants.
+func plainComm(comm ast.Stmt) bool {
+	var exprs []ast.Expr
+	switch c := comm.(type) {
+	case nil:
+		return true
+	case *ast.SendStmt:
+		exprs = []ast.Expr{c.Chan, c.Value}
+	case *ast.ExprStmt:
+		exprs = []ast.Expr{c.X}
+	case *ast.AssignStmt:
+		exprs = c.Rhs
+	default:
+		return false
+	}
+	for _, e := range exprs {
+		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.ARROW {
+			e = u.X
+		}
+		if !plain(e) {
+			return false
+		}
+	}
+	return true
+}
+
+// plain reports whether e is a name, a field of one or a literal.
+func plain(e ast.Expr) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident, *ast.BasicLit:
+		return true
+	case *ast.SelectorExpr:
+		return plain(x.X)
+	}
+	return false
 }
 
 // removeDefault finds the mutant that removes the default of the select n
@@ -103,6 +144,15 @@ func (f *finder) removeDefault(n *ast.SelectStmt, stack []ast.Node) (Site, bool)
 	}
 	if _, labeled := stack[len(stack)-1].(*ast.LabeledStmt); labeled {
 		return Site{}, false
+	}
+	// The switched binary evaluates the channels and values again each
+	// time it goes back to the select, a separate build once: they must
+	// be variables, fields or constants, which reading again changes
+	// nothing.
+	for _, c := range n.Body.List {
+		if clause, ok := c.(*ast.CommClause); ok && !plainComm(clause.Comm) {
+			return Site{}, false
+		}
 	}
 	for _, c := range n.Body.List {
 		clause, ok := c.(*ast.CommClause)

@@ -9,6 +9,8 @@ func TestFindFlowMutants(t *testing.T) {
 	t.Parallel()
 	src := `package p
 
+func next() chan int { return nil }
+
 func run(xs []int, ch chan int, done func()) int {
 	defer done()
 	go func() {
@@ -27,18 +29,30 @@ func run(xs []int, ch chan int, done func()) int {
 	for len(xs) > 0 {
 		xs = xs[1:]
 	}
+	// A channel a call returns would be called again each time the
+	// switched binary goes back to the select: its default stays.
+	select {
+	case <-next():
+	default:
+	}
+	// The literal starts on the line after the keyword: no mutant, as the
+	// rewrite would take the line break out.
+	defer
+	func() {
+	}()
 	return 0
 }
 `
 	got := optionalMutants(t, src, RunNow, BreakRanges, RemoveSelectCases, ForceLoops)
 	want := []string{
-		"RUN_NOW 4:8 defer done() -> done() at once",
-		"RUN_NOW 5:5 go func(){…}() -> func(){…}() at once",
-		"BREAK_RANGES 10:2 for range xs -> break first",
-		"REMOVE_SELECT_CASES 13:14 case v := <-ch: -> never chosen",
-		"REMOVE_SELECT_CASES 15:7 case ch <- 2: -> never chosen",
-		"REMOVE_SELECT_CASES 16:2 select default -> removed",
-		"FORCE_LOOPS 18:6 len(xs) > 0 -> true",
+		"RUN_NOW 6:8 defer done() -> done() at once",
+		"RUN_NOW 7:5 go func(){…}() -> func(){…}() at once",
+		"BREAK_RANGES 12:2 for range xs -> break first",
+		"REMOVE_SELECT_CASES 15:14 case v := <-ch: -> never chosen",
+		"REMOVE_SELECT_CASES 17:7 case ch <- 2: -> never chosen",
+		"REMOVE_SELECT_CASES 18:2 select default -> removed",
+		"FORCE_LOOPS 20:6 len(xs) > 0 -> true",
+		"REMOVE_SELECT_CASES 26:9 case <-next(): -> never chosen",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
@@ -51,7 +65,7 @@ func TestApplyFlowMutants(t *testing.T) {
 	want := []string{
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\t      done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {break; \n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
-		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-(chan int)(nil):\n\tdefault:\n\t}\n}\n",
+		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-func(chan int) chan int { return nil }(ch):\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\t        \n\t}\n}\n",
 	}
 	var got []string

@@ -553,12 +553,12 @@ func TestRewriteStatementSites(t *testing.T) {
 		{
 			name: "a return of zero values goes before the return",
 			src:  "package p\n\nfunc f(x int) (int, error) {\n\treturn x, nil\n}\n",
-			want: "package p\n\nfunc f(x int) (int, error) {\n\tif _gomagiOn(1) { return *new(int), *new(error) }; return x, nil\n}\n",
+			want: "package p\n\nfunc f(x int) (int, error) {\n\tif _gomagiOn(1) { return [1]int{}[0], [1]error{}[0] }; return x, nil\n}\n",
 		},
 		{
 			name: "a labeled return keeps its label on the statement that now comes first",
 			src:  "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\treturn x\n}\n",
-			want: "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\tif _gomagiOn(1) { return *new(int) }; return x\n}\n",
+			want: "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\tif _gomagiOn(1) { return [1]int{}[0] }; return x\n}\n",
 		},
 		{
 			name: "the statements of a removed if body go in a block that runs unless its mutant is active, with their own switches",
@@ -568,7 +568,7 @@ func TestRewriteStatementSites(t *testing.T) {
 		{
 			name: "a removed case clause keeps a label and the goto to it together",
 			src:  "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tn--\n\tL:\n\t\tif n > 9 {\n\t\t\tgoto L\n\t\t}\n\t}\n\treturn n\n}\n",
-			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { if !_gomagiOn(2) { _gomagiDec(3, &(n)) }\n\tL:\n\t\tif _gomagiGtr(4, 5, n , 9) {\n\t\t\tif !_gomagiOn(6) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(7) { return *new(int) }; return n\n}\n",
+			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { if !_gomagiOn(2) { _gomagiDec(3, &(n)) }\n\tL:\n\t\tif _gomagiGtr(4, 5, n , 9) {\n\t\t\tif !_gomagiOn(6) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(7) { return [1]int{}[0] }; return n\n}\n",
 		},
 	}
 	for _, c := range cases {
@@ -1206,4 +1206,24 @@ func known(t tag) bool {
 }
 `
 	checkEveryRewrite(t, src, mutant.Optional...)
+}
+
+// TestRewriteZeroValuesBesideAParameterNamedNew: go-chi/chi names a
+// parameter new, which the *new(T) of a zero return named, so the rewrite
+// did not compile and the package's sites compiled one at a time.
+func TestRewriteZeroValuesBesideAParameterNamedNew(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type pair struct{ a, b string }
+
+func rewrite(old, new string) (string, error) {
+	return old + new, nil
+}
+
+func both(old, new string) pair {
+	return pair{a: old, b: new}
+}
+`
+	checkEveryRewrite(t, src, mutant.ZeroReturns, mutant.ZeroFields)
 }

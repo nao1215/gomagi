@@ -227,14 +227,17 @@ const (
 // reachedEffect is the Effect of a mutant of kind k the recorder noted.
 func reachedEffect(k mutant.Kind) Effect {
 	switch k {
-	case mutant.RemoveCalls, mutant.RemoveStatements, mutant.RunNow, mutant.BreakRanges, mutant.IgnoreRecovers, mutant.RemoveSelectCases, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical:
+	case mutant.RemoveCalls, mutant.RemoveStatements, mutant.RunNow, mutant.BreakRanges, mutant.IgnoreRecovers, mutant.RemoveSelectCases, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical,
+		// The recorder notes a zeroed field or context wherever it runs,
+		// whether or not the value was zero already.
+		mutant.ZeroFields, mutant.NilContexts:
 		return EffectRan
 	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
 		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
 		// A forced condition or operand and a dropped ! are noted only
 		// where the value they give differs from the original's.
 		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings, mutant.NilErrors,
-		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise, mutant.ForceLoops, mutant.ZeroFields, mutant.NilContexts, mutant.UnwrapErrors:
+		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise, mutant.ForceLoops, mutant.UnwrapErrors:
 	}
 	return EffectChanged
 }
@@ -676,10 +679,13 @@ type unit struct {
 	// logInputs has every test process log what it reads, when the cache
 	// is on. inputs gathers what all of them read; inputsLost is set when
 	// a log could not be read, and then the result is not stored.
-	logInputs  bool
-	inputsMu   sync.Mutex
-	inputs     testInputs
-	inputsLost bool
+	logInputs bool
+	// timedOutElsewhere is set when a run of a survivor with the tests of
+	// another package hit its time limit.
+	timedOutElsewhere atomic.Bool
+	inputsMu          sync.Mutex
+	inputs            testInputs
+	inputsLost        bool
 	// digests holds, by index in tests and with CacheMutants, a hash of the
 	// code each test ran alone; mutantCommon and mutantKeys are what all
 	// the mutants and each of them, by ID, depend on.

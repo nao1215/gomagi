@@ -54,7 +54,8 @@ func Offset() int {
 // a mutant in a function body leaves the other bodies out, so the import
 // only Upper uses is unused then; that alone must not make a mutant not
 // viable. First, a generic function, keeps a body, as the type checker
-// requires one. A mutant the compiler rejects is still not viable.
+// requires one, and Pass, whose parameter is named panic, a body that does
+// not call it. A mutant the compiler rejects is still not viable.
 func TestPackagesChecksAMutantInABodyWithoutTheOtherBodies(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -64,6 +65,7 @@ func TestPackagesChecksAMutantInABodyWithoutTheOtherBodies(t *testing.T) {
 		"sizes.go": "package bodies\n\nconst name = \"onions\"\n\n// Buffer has a constant capacity.\nfunc Buffer() []byte {\n\treturn make([]byte, 0, 5+len(name))\n}\n\n" +
 			"// Offset is a constant the compiler accepts either way.\nfunc Offset() int {\n\treturn 2 + 3\n}\n",
 		"generic.go": "package bodies\n\n// First returns the first of xs.\nfunc First[T any](xs []T) T {\n\treturn xs[0]\n}\n",
+		"shadow.go":  "package bodies\n\n// Pass returns its parameter, named panic.\nfunc Pass(panic int) int {\n\treturn panic\n}\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)

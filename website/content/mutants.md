@@ -40,7 +40,7 @@ Every run makes the first eleven kinds. They have the same names as in gremlins,
 | `ZERO_FIELDS` | the value of a keyed field of a struct or map literal becomes the zero value, unless it is one already; only with `--include-mutators zero-fields` |
 | `NIL_CONTEXTS` | an argument of type `context.Context` becomes `nil`; only with `--include-mutators nil-contexts` |
 | `UNWRAP_ERRORS` | `%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors` |
-| `IGNORE_RECOVERS` | `recover()` returns `nil`, so the panic goes on; only with `--include-mutators ignore-recovers` |
+| `IGNORE_RECOVERS` | `recover()` panics again with what it recovered, so the panic goes on; only with `--include-mutators ignore-recovers` |
 | `REMOVE_SELECT_CASES` | a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases` |
 <!-- END GENERATED: mutants -->
 

@@ -3548,3 +3548,22 @@ func TestOrderCoveringTrustsTheTimeTheTestsReported(t *testing.T) {
 		t.Errorf("covering = %v, want %v", u.covering[0], want)
 	}
 }
+
+// TestReachedEffect: a kind whose helper the recorder notes wherever it
+// runs, as a zeroed field or context, which may hold zero already, counts
+// as ran; one noted only where the value differs counts as changed.
+func TestReachedEffect(t *testing.T) {
+	t.Parallel()
+	for k, want := range map[mutant.Kind]Effect{
+		mutant.ZeroFields:         EffectRan,
+		mutant.NilContexts:        EffectRan,
+		mutant.RemoveCalls:        EffectRan,
+		mutant.NilErrors:          EffectChanged,
+		mutant.ChangeNumbers:      EffectChanged,
+		mutant.ReplaceComparisons: EffectChanged,
+	} {
+		if got := reachedEffect(k); got != want {
+			t.Errorf("reachedEffect(%s) = %v, want %v", k, got, want)
+		}
+	}
+}

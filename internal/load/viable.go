@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/parser"
-	"go/token"
 	"go/types"
 	"runtime"
 	"slices"
@@ -91,8 +90,9 @@ func typeChecks(p *packages.Package, bare []*ast.File, pos, at int, src []byte) 
 }
 
 // bodiless returns f with the body of every function declaration but keep
-// replaced by a lone panic(0), which ends a function with results and
-// leaves a generic function a body, as it needs one; f itself is shared and
+// replaced by an endless for, which ends a function with results, names
+// nothing a parameter or declaration called panic could take the place of,
+// and leaves a generic function the body it needs; f itself is shared and
 // stays as it is.
 func bodiless(f *ast.File, keep *ast.FuncDecl) *ast.File {
 	c := *f
@@ -101,7 +101,7 @@ func bodiless(f *ast.File, keep *ast.FuncDecl) *ast.File {
 		if fd, ok := d.(*ast.FuncDecl); ok && fd != keep && fd.Body != nil {
 			bare := *fd
 			bare.Body = &ast.BlockStmt{Lbrace: fd.Body.Lbrace, Rbrace: fd.Body.Rbrace, List: []ast.Stmt{
-				&ast.ExprStmt{X: &ast.CallExpr{Fun: ast.NewIdent("panic"), Args: []ast.Expr{&ast.BasicLit{Kind: token.INT, Value: "0"}}}},
+				&ast.ForStmt{Body: &ast.BlockStmt{}},
 			}}
 			c.Decls[i] = &bare
 		}

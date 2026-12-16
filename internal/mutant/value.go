@@ -43,8 +43,11 @@ func (f *finder) wrapped(n ast.Node, stack []ast.Node) (Site, bool) {
 func (f *finder) wrappedValue(n ast.Expr, stack []ast.Node) (Site, bool) {
 	if call, ok := n.(*ast.CallExpr); ok && f.builtin(call, "recover") && slices.Contains(f.optional, IgnoreRecovers) {
 		s := f.newSite(ShapeRepanic, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
-		s.Text, s.Replacement = "recover()", "nil"
-		s.Mutants = []Mutant{{Kind: IgnoreRecovers, Forced: "func() any { return nil }()"}}
+		// The switched binary has to call recover to tell whether there
+		// is a panic, so it panics again with what recover returned; the
+		// separate build does the same.
+		s.Text, s.Replacement = "recover()", "panic again"
+		s.Mutants = []Mutant{{Kind: IgnoreRecovers, Forced: "func(r interface{}) interface{} { if r != nil { panic(r) }; return r }(recover())"}}
 		return s, true
 	}
 	switch p := stack[len(stack)-1].(type) {
@@ -111,7 +114,9 @@ func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) 
 	if !ok {
 		return Site{}, false
 	}
-	forced := "func() " + name + " { _ = " + f.source(kv.Value) + "; return *new(" + name + ") }()"
+	// The value goes to a parameter of the field's type, so an untyped
+	// constant keeps that type, as 1<<63 for a uint64 does.
+	forced := "func(" + name + ") (z " + name + ") { return }(" + f.source(kv.Value) + ")"
 	s := f.zeroSite(kv.Value, ZeroFields, name, zeroText(t, name), forced)
 	s.Text = shorten(f.source(kv))
 	s.Replacement = shorten(f.source(kv.Key)) + ": " + zeroText(t, name)
@@ -142,12 +147,33 @@ func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
 		return Site{}, false
 	}
 	if named(f.info.TypeOf(n), "context", "Context") && slices.Contains(f.optional, NilContexts) {
-		return f.zeroSite(n, NilContexts, "", "nil", "nil"), true
+		name, ok := f.typeName(f.info.TypeOf(n), n.Pos())
+		if !ok {
+			return Site{}, false
+		}
+		return f.zeroSite(n, NilContexts, "", "nil", f.nilOf(name, n)), true
 	}
 	if named(f.info.TypeOf(call.Fun), "context", "CancelCauseFunc") && slices.Contains(f.optional, NilErrors) {
-		return f.zeroSite(n, NilErrors, "", "nil", "nil"), true
+		// The cause goes through the helper of a returned error, which
+		// takes an error whatever the argument's type, so the mutant
+		// gives a nil error, not a nil *E that is an error all the same,
+		// and the recorder notes it only for a cause that is not nil.
+		name, ok := f.typeName(types.Universe.Lookup("error").Type(), n.Pos())
+		if !ok {
+			return Site{}, false
+		}
+		s := f.newSite(ShapeNilError, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
+		s.Text, s.Replacement = shorten(f.source(n)), "nil"
+		s.Mutants = []Mutant{{Kind: NilErrors, Forced: f.nilOf(name, n)}}
+		return s, true
 	}
 	return Site{}, false
+}
+
+// nilOf returns the text of a separate build's nil of the type name for
+// the expression n, which still runs once, as in the switched binary.
+func (f *finder) nilOf(name string, n ast.Expr) string {
+	return "func(" + name + ") " + name + " { return nil }(" + f.source(n) + ")"
 }
 
 // named reports whether t is the type name of the package path.
