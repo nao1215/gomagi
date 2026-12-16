@@ -50,3 +50,9 @@ func TestCountdown(t *testing.T) {
 		t.Errorf("Countdown(3) = %v", got)
 	}
 }
+
+func TestRetrying(t *testing.T) {
+	if !Retrying(Config{Retries: 1}) || Retrying(Config{Retries: 1, Off: true}) {
+		t.Error("Retrying does not follow Off")
+	}
+}

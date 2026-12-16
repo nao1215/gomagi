@@ -14,6 +14,7 @@ import (
 type Config struct {
 	Name    string
 	Retries int
+	Off     bool
 }
 
 // Defaults returns the configuration Open uses without one.
@@ -87,4 +88,13 @@ func Countdown(n int) []int {
 		n--
 	}
 	return steps
+}
+
+// Retrying reports whether c retries: not when it is off, and not without
+// retries.
+func Retrying(c Config) bool {
+	if !c.Off && c.Retries > 0 {
+		return true
+	}
+	return false
 }

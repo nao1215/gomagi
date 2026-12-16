@@ -686,19 +686,34 @@ func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 	}
 }
 
-// TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo: with every optional
-// kind, the operator families, removed statements and nil errors among
-// them, each switched mutant of the fixture with every operator gives the
-// outcome of a build of its own.
+// TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo: each switched mutant
+// of every optional kind, the operator families, removed statements and
+// nil errors among them, gives the outcome of a build of its own.
 func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"calc", "ops", "statements", "flows"} {
-		got, err := run(t, fixture, Options{Verify: 10000, Enable: mutant.Optional})
+	// The kinds every run makes have tests of their own; leaving them out
+	// keeps the separate builds, slow on a Windows runner, to the kinds
+	// only --include-mutators makes, which the three fixtures hold.
+	var always []mutant.Kind
+	for _, k := range mutant.Kinds {
+		if !slices.Contains(mutant.Optional, k.Kind) {
+			always = append(always, k.Kind)
+		}
+	}
+	seen := map[mutant.Kind]bool{}
+	for _, fixture := range []string{"ops", "statements", "flows"} {
+		got, err := run(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
 		if err != nil {
 			t.Fatalf("%s: %v", fixture, err)
 		}
-		if len(got) == 0 {
-			t.Errorf("%s: no mutants", fixture)
+		for place := range got {
+			fields := strings.Fields(place)
+			seen[mutant.Kind(fields[1])] = true
+		}
+	}
+	for _, k := range mutant.Optional {
+		if !seen[k] {
+			t.Errorf("no fixture has a mutant of %s", k)
 		}
 	}
 }
