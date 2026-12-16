@@ -533,6 +533,17 @@ type runner struct {
 	// tests reached of the other packages they link, under reachMu.
 	reachMu sync.Mutex
 	reach   map[string]*testerReach
+	// keys holds, by import path, the cache key of each package's result,
+	// under keysMu.
+	keysMu sync.Mutex
+	keys   map[string]resultKey
+}
+
+// resultKey is the cache key of a package's result and whether this run
+// read the result back, every input its tests read being as it was.
+type resultKey struct {
+	key    string
+	reused bool
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -749,6 +760,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		return res, nil
 	}
 	key, cached, ok := r.fromCache(ctx, u)
+	r.keepKey(p.ImportPath, key, ok)
 	if ok && len(cached.Again) == 0 {
 		r.restoreReach(ctx, u, cached.Reach)
 		r.replay(u, cached.Result)

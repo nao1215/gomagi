@@ -87,6 +87,39 @@ func TestRunKillsElsewhereAlikeFromTheCache(t *testing.T) {
 	}
 }
 
+// TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache: with both results
+// read back from the cache, the outcome of running limit's survivors with
+// price's tests is read back too, so an emptied entry leaves them as they
+// were; once price's code changes, they run again.
+func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
+	t.Parallel()
+	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
+	runElsewhereIn(t, dir, Options{CacheDir: cache})
+	stored, err := filepath.Glob(filepath.Join(cache, "elsewhere-*.json"))
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored runs elsewhere: %v %v", stored, err)
+	}
+	if err := os.WriteFile(stored[0], []byte(`{"Kills":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unkilled := map[string]string{"8:11 ARITHMETIC_BASE -": "LIVED", "14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED", "14:7 CONDITIONALS_NEGATION >=": "NOT COVERED"}
+	got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
+	if !maps.Equal(got, unkilled) {
+		t.Errorf("cached run: got %v, want %v\n%s", got, unkilled, strings.Join(progress, "\n"))
+	}
+	f := filepath.Join(dir, "price", "price.go")
+	src, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, append(src, "\n// changed\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {
+		t.Errorf("after a change: got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
 // TestRunKillsElsewhereAlikeWhenTheCacheLacksASite: the first run leaves
 // out Floor, so what the cache keeps of price's tests names no site of it.
 // price's result still comes from the cache the second time, and its tests

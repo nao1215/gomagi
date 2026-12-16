@@ -424,7 +424,7 @@ func (r *runner) runPairs(ctx context.Context, results []Package, groups []strin
 		pairs := byTester[groups[g]]
 		for k := range pairs {
 			pr := &pairs[k]
-			pr.kills, pr.err = r.killElsewhere(ctx, r.byPath[results[pr.res].ImportPath], results[pr.res], pr.t)
+			pr.kills, pr.err = r.cachedElsewhere(ctx, r.byPath[results[pr.res].ImportPath], results[pr.res], pr.t)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}

@@ -218,3 +218,71 @@ func (r *runner) keyBase(ctx context.Context, h hash.Hash, moduleDir string) err
 	}
 	return nil
 }
+
+// keepKey records the cache key of the result of the package at path, and
+// whether it was read back from the cache, for the runs of its survivors
+// with the tests of other packages.
+func (r *runner) keepKey(path, key string, reused bool) {
+	if key == "" {
+		return
+	}
+	r.keysMu.Lock()
+	defer r.keysMu.Unlock()
+	if r.keys == nil {
+		r.keys = map[string]resultKey{}
+	}
+	r.keys[path] = resultKey{key: key, reused: reused}
+}
+
+// elsewhereKey returns the cache key of running the survivors ids of the
+// package at path with the tests of the package at tester, and whether a
+// stored outcome of it may be read: only when both results were read back
+// from the cache, so the code of both and every input their tests read are
+// as they were. A tester with no mutants has no key, and its runs repeat.
+func (r *runner) elsewhereKey(path, tester string, ids []int) (string, bool) {
+	r.keysMu.Lock()
+	p, okP := r.keys[path]
+	t, okT := r.keys[tester]
+	r.keysMu.Unlock()
+	if !okP || !okT {
+		return "", false
+	}
+	h := sha256.New()
+	keyLine(h, "elsewhere %s %s %v\n", p.key, t.key, ids)
+	return "elsewhere-" + hex.EncodeToString(h.Sum(nil)), p.reused && t.reused
+}
+
+// elsewhereEntry is the stored outcome of running a package's survivors
+// with the tests of another package: the tests that killed each mutant it
+// killed, by mutant ID.
+type elsewhereEntry struct {
+	Kills map[int][]string
+}
+
+// cachedElsewhere runs the survivors of res, the result of p, with the
+// tests of t as killElsewhere does, reading the outcome from the cache
+// when it is stored there and storing one that ran without an error.
+func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (map[int][]string, error) {
+	ids := survivors(res)
+	if len(ids) == 0 || r.opts.CacheDir == "" {
+		return r.killElsewhere(ctx, p, res, t)
+	}
+	key, readable := r.elsewhereKey(p.ImportPath, t.ImportPath, ids)
+	if key == "" {
+		return r.killElsewhere(ctx, p, res, t)
+	}
+	if readable {
+		b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
+		var e elsewhereEntry
+		if err == nil && json.Unmarshal(b, &e) == nil {
+			return e.Kills, nil
+		}
+	}
+	kills, err := r.killElsewhere(ctx, p, res, t)
+	if err == nil && ctx.Err() == nil {
+		if werr := r.writeCache(key, elsewhereEntry{Kills: kills}); werr != nil {
+			r.opts.Observer.Note(fmt.Sprintf("%s: could not store in the cache the run of the survivors with the tests of %s: %v", p.ImportPath, t.ImportPath, werr))
+		}
+	}
+	return kills, err
+}
