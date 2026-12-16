@@ -3,7 +3,7 @@ title: Mutants
 description: The kinds of mutant gomagi makes, and what it leaves alone.
 ---
 
-Every run makes the first eleven kinds. Their names are those of gremlins, so reports compare directly. The last seven run when `--include-mutators` names them, and the first four of those run in the packages `--critical` names too. These four reach code without an operator, such as a call whose effect no test checks, a result or a value no test reads or a block a test enters without looking at what it did, and they add a mutant for most calls, returns, blocks and assignments. The other three change a condition as a whole: they drop an operand of `&&` or `||`, make a condition `true` or `false`, or drop a `!`. They find a check no test makes fail, such as an `owner && !locked` whose tests never lock the item, and add one or two mutants for each condition and each operand of `&&` and `||`.
+Every run makes the first eleven kinds. They have the same names as in gremlins, so the reports compare line by line. `--include-mutators` adds the last seven, and a package `--critical` names gets the first four of those too. Those four change code that has no operator: a call whose effect no test checks, a result or a value no test reads, or a block a test enters without checking what it did. They add a mutant for most calls, returns, blocks and assignments. The other three change a condition: they drop an operand of `&&` or `||`, make a condition `true` or `false`, or drop a `!`. They find a check that no test makes fail, such as `owner && !locked` when no test locks the item, and add one or two mutants for each condition and each operand of `&&` and `||`.
 
 <!-- BEGIN GENERATED: mutants -->
 | Kind | Change |

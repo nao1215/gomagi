@@ -57,8 +57,8 @@ func (f *finder) taglessCase(c *ast.CaseClause, e ast.Expr, stack []ast.Node) bo
 
 // forceCondition makes the condition e true and false, leaving out the
 // value a constant condition has already. The condition of a loop only
-// becomes false: a loop whose condition is true would not end, which no
-// mutation testing tool makes for that reason.
+// becomes false: a loop whose condition is true would not end, and
+// go-mutesting, ooze and StrykerJS force a loop condition only to false.
 func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, bool) {
 	s := f.forceSite(e, stack)
 	s.Text = shorten(f.source(e))

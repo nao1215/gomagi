@@ -579,6 +579,31 @@ func TestRunMakesTheBlockOfAnAssignmentLeftOut(t *testing.T) {
 	}
 }
 
+// TestRunRebuildsAPackageWhoseTestsFailOnlyWithTheMutantsSwitched: the
+// helpers make a function larger, and a test that requires the compiler to
+// inline it, as one of a hash function does, fails with no mutant active.
+// gomagi then compiles the optional kinds one at a time, and when the
+// tests still fail every mutant, so the tests see the original code
+// around each one; it stops only when the tests fail without the helpers.
+func TestRunRebuildsAPackageWhoseTestsFailOnlyWithTheMutantsSwitched(t *testing.T) {
+	t.Parallel()
+	for _, enable := range [][]mutant.Kind{nil, mutant.Optional} {
+		progress := &notes{}
+		got, err := run(t, "inlining", Options{Enable: enable, Observer: progress})
+		if err != nil {
+			t.Fatalf("with %v: %v\n%s", enable, err, progress)
+		}
+		for m, status := range got {
+			if status != Killed && status != Lived {
+				t.Errorf("with %v: %s is %v, want killed or lived", enable, m, status)
+			}
+		}
+		if !strings.Contains(progress.String(), "rebuilt one at a time") {
+			t.Errorf("with %v: no note of the mutants rebuilt one at a time:\n%s", enable, progress)
+		}
+	}
+}
+
 // TestRunSwitchesTheConditionKindsAsSeparateBuildsDo: forced conditions,
 // dropped operands and dropped negations run in the shared binary, give
 // the outcome of a build of their own, and find the case the tests leave

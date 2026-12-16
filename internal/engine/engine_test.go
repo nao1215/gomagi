@@ -1956,7 +1956,7 @@ func TestRunnersAllowShareRunsPerWorker(t *testing.T) {
 func scriptUnit(bin string, tests []string, covering ...[]int) *unit {
 	u := &unit{
 		pkg: &load.Package{ImportPath: "example.com/p", Dir: filepath.Dir(bin)}, bin: bin, coverBin: bin,
-		tests: tests, duration: make([]time.Duration, len(tests)), cpu: make([]time.Duration, len(tests)),
+		tests: tests, duration: make([]time.Duration, len(tests)), took: make([]time.Duration, len(tests)), cpu: make([]time.Duration, len(tests)),
 		collides: make([]bool, len(tests)), excluded: make([]bool, len(tests)),
 		sites: make([]mutant.Site, len(covering)), covering: covering, reach: make([]bool, len(covering)), runs: make([]int64, len(covering)),
 		full: time.Second, wholeSuite: true,
@@ -3529,5 +3529,22 @@ func TestRunNamesAKillerPastAMegabyteOfOutput(t *testing.T) {
 		if m.Status == Killed && !slices.Equal(m.KilledBy, []string{"TestAdd"}) {
 			t.Errorf("%s:%d %s: killed by %q, want TestAdd", m.File, m.Line, m.To, m.KilledBy)
 		}
+	}
+}
+
+// TestOrderCoveringTrustsTheTimeTheTestsReported: on a busy machine the
+// process of a test that takes no time can start slower than a test that
+// sleeps a second runs, and the reported time still tells which is faster.
+func TestOrderCoveringTrustsTheTimeTheTestsReported(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		// TestSlow, TestFast, TestQuick.
+		took:     []time.Duration{time.Second, 0, 0},
+		duration: []time.Duration{1100 * time.Millisecond, 1500 * time.Millisecond, 20 * time.Millisecond},
+		covering: [][]int{{0, 1, 2}},
+	}
+	u.orderCovering()
+	if want := []int{2, 1, 0}; !slices.Equal(u.covering[0], want) {
+		t.Errorf("covering = %v, want %v", u.covering[0], want)
 	}
 }

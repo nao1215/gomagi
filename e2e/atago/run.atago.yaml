@@ -1235,3 +1235,22 @@ scenarios:
             contains: "LIVED REMOVE_OPERANDS conditions.go:10:18 owner && !locked -> owner (covered by TestAllowed)"
           stderr:
             contains: "example.com/conditions: 21 mutants"
+
+  # The helpers make Mix too large to inline, so TestInlining fails in the
+  # shared binary with no mutant active, and gomagi stopped. It now compiles
+  # the mutants one at a time, around the original code.
+  - name: a package whose tests require inlining runs with its mutants rebuilt one at a time
+    steps:
+      - fixture: {path: inlining/go.mod, from: ../../testdata/inlining/go.mod}
+      - fixture: {path: inlining/inlining.go, from: ../../testdata/inlining/inlining.go}
+      - fixture: {path: inlining/inlining_test.go, from: ../../testdata/inlining/inlining_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: inlining
+          timeout: 300s
+      - assert:
+          exit_code: 0
+          stderr:
+            contains:
+              - "example.com/inlining: the tests fail before any mutation (failing: TestInlining) with the mutants switched at run time"
+              - "example.com/inlining: 13 mutants (13 rebuilt one at a time)"
