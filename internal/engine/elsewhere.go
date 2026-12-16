@@ -483,30 +483,30 @@ var elsewhereSeq atomic.Int64
 
 // killElsewhere runs the survivors of res, the result of p, with the tests
 // of t and returns the tests that killed each it killed, by mutant ID.
-func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (map[int][]string, error) {
+func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (elsewhereOutcome, error) {
 	ids := survivors(res)
 	if len(ids) == 0 {
-		return nil, nil
+		return elsewhereOutcome{complete: true}, nil
 	}
-	u := &unit{pool: r.pool, stall: r.stall, pkg: p, sites: survivorSites(p.Sites, ids), original: map[string]string{}}
+	u := &unit{pool: r.pool, stall: r.stall, pkg: p, sites: survivorSites(p.Sites, ids), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
 	u.work = filepath.Join(r.tmp, "elsewhere"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
 	var jobs []elsewhereJob
 	var err error
 	if reach := r.reached(t.ImportPath); reach != nil {
 		jobs = coveringJobs(u, p, reach)
 	} else if jobs, err = r.suiteJobs(ctx, u, t); err != nil {
-		return nil, err
+		return elsewhereOutcome{}, err
 	}
 	if len(jobs) == 0 {
-		return nil, nil
+		return elsewhereOutcome{complete: true}, nil
 	}
 	bin, err := r.buildElsewhere(ctx, u, t)
 	if err != nil {
-		return nil, err
+		return elsewhereOutcome{}, err
 	}
 	g, err := r.guardDir(u.work, t.Dir, t.ImportPath)
 	if err != nil {
-		return nil, err
+		return elsewhereOutcome{}, err
 	}
 	by := make([][]string, len(jobs))
 	err = parallel(ctx, max(r.opts.Workers, 1), len(jobs), func(_, i int) error {
@@ -516,13 +516,23 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 	})
 	_, undoErr := g.undo()
 	err = errors.Join(err, undoErr)
-	kills := map[int][]string{}
+	out := elsewhereOutcome{kills: map[int][]string{}, inputs: u.inputs, complete: !u.inputsLost && len(u.again) == 0 && !u.timedOutElsewhere.Load()}
 	for i, j := range jobs {
 		if by[i] != nil {
-			kills[j.id] = by[i]
+			out.kills[j.id] = by[i]
 		}
 	}
-	return kills, err
+	return out, err
+}
+
+// elsewhereOutcome is what came of running a package's survivors with the
+// tests of another package: the tests that killed each mutant they
+// killed, by mutant ID, what those runs read, and whether that is all of
+// it and every run ended in time, so the outcome may be stored.
+type elsewhereOutcome struct {
+	kills    map[int][]string
+	inputs   testInputs
+	complete bool
 }
 
 // elsewhereJob is one survivor to run with the tests of another package:
@@ -634,7 +644,7 @@ func (r *runner) reachElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 	res, err := r.runElsewhereOnce(ctx, u, gotool.Run{
 		Bin: bin, Dir: t.Dir, Env: []string{"GOCOVERDIR=" + children}, Timeout: startTimeout,
 		Args: gotool.Selection{CoverProfile: profile, Timeout: suiteLimit}.Args(),
-	})
+	}, 0)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -685,19 +695,19 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 	}
 	timeout := j.timeout
 	for range 2 {
-		res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()})
+		res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()}, j.id)
 		if err != nil || !failedByTests(res) {
 			return nil, err
 		}
 		failed := slices.Compact(slices.Sorted(slices.Values(res.Failed)))
-		repeat, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()})
+		repeat, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, j.id)
 		if err != nil {
 			return nil, err
 		}
 		if !failedByTests(repeat) {
 			continue
 		}
-		without, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()})
+		without, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, 0)
 		if err != nil || !without.Passed {
 			return nil, err
 		}
@@ -707,8 +717,8 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 }
 
 // runElsewhereOnce runs one test process on a worker of the pool.
-func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
-	res, err := r.runElsewhereProcess(ctx, u, run)
+func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run, mutant int) (gotool.Result, error) {
+	res, err := r.runElsewhereProcess(ctx, u, run, mutant)
 	if err != nil || !res.TimedOut {
 		return res, err
 	}
@@ -717,21 +727,24 @@ func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run) 
 	// even so is counted, since it kills nothing.
 	if r.slowedByLoad(res, run.Timeout) {
 		run.Timeout *= retryFactor
-		if res, err = r.runElsewhereProcess(ctx, u, run); err != nil || !res.TimedOut {
+		if res, err = r.runElsewhereProcess(ctx, u, run, mutant); err != nil || !res.TimedOut {
 			return res, err
 		}
 	}
 	r.elsewhereTimedOut.Add(1)
+	u.timedOutElsewhere.Store(true)
 	return res, nil
 }
 
-// runElsewhereProcess runs one test process for runElsewhereOnce.
-func (r *runner) runElsewhereProcess(ctx context.Context, u *unit, run gotool.Run) (gotool.Result, error) {
+// runElsewhereProcess runs one test process for runElsewhereOnce, with
+// mutant active, 0 for none, logging what its tests read when the cache
+// is on, as a run of the package's own tests does.
+func (r *runner) runElsewhereProcess(ctx context.Context, u *unit, run gotool.Run, mutant int) (gotool.Result, error) {
 	if err := u.acquire(ctx, share); err != nil {
 		return gotool.Result{}, err
 	}
 	defer u.pool.release(share)
 	defer u.track("tests of another package")()
 	run.Memory, run.TempRoot = r.opts.MemoryLimit, r.tests
-	return gotool.Execute(ctx, run)
+	return u.launch(ctx, run, mutant)
 }

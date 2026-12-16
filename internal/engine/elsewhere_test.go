@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -91,7 +92,7 @@ func TestRunKillsElsewhereAlikeFromTheCache(t *testing.T) {
 // TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache: with both results
 // read back from the cache, the outcome of running limit's survivors with
 // price's tests is read back too, so an emptied entry leaves them as they
-// were; once price's code changes, they run again.
+// were; once what those runs read or price's code changes, they run again.
 func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 	t.Parallel()
 	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
@@ -100,13 +101,36 @@ func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 	if err != nil || len(stored) != 1 {
 		t.Fatalf("stored runs elsewhere: %v %v", stored, err)
 	}
-	if err := os.WriteFile(stored[0], []byte(`{"Kills":{}}`), 0o600); err != nil {
+	b, err := os.ReadFile(stored[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e elsewhereEntry
+	if err := json.Unmarshal(b, &e); err != nil || e.InputsHash == "" {
+		t.Fatalf("stored entry %s: %v", b, err)
+	}
+	e.Kills = map[int][]string{}
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	unkilled := map[string]string{"8:11 ARITHMETIC_BASE -": "LIVED", "14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED", "14:7 CONDITIONALS_NEGATION >=": "NOT COVERED"}
 	got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
 	if !maps.Equal(got, unkilled) {
 		t.Errorf("cached run: got %v, want %v\n%s", got, unkilled, strings.Join(progress, "\n"))
+	}
+	// What the runs read differs from what is stored: they run again.
+	e.InputsHash = "stale"
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {
+		t.Errorf("changed inputs: got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
 	}
 	f := filepath.Join(dir, "price", "price.go")
 	src, err := os.ReadFile(f) // #nosec G304 -- a file of the fixture copy
@@ -453,7 +477,7 @@ func TestRunElsewhereOnceRunsASlowedRunAgain(t *testing.T) {
 			r := newRunner(Options{}, "", 1)
 			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
 			run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", c.script}, Timeout: 300 * time.Millisecond}
-			res, err := r.runElsewhereOnce(context.Background(), &unit{pool: r.pool}, run)
+			res, err := r.runElsewhereOnce(context.Background(), &unit{pool: r.pool}, run, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
