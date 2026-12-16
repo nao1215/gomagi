@@ -243,6 +243,13 @@ func _gomagiForce(t, f int, x bool) bool {
 	return x
 }
 
+// _gomagiNum is the literal x; either of its mutants gives another value.
+func _gomagiNum[T _gomagiNumber](up, down int, x T) T {
+	_gomagiOn(up)
+	_gomagiOn(down)
+	return x
+}
+
 // _gomagiNot is !x, whose mutant always gives another value.
 func _gomagiNot(id int, x bool) bool {
 	_gomagiOn(id)

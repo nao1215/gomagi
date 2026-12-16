@@ -133,7 +133,8 @@ Every run makes the first eleven kinds, which have the same names as in gremlins
 | `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes |
 | A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's, `false` only | partial: a loop's, `false` only |
 | `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | no | no |
-| A number literal changes by one | no | no | yes | yes |
+| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | no | no |
+| A number literal changes by one (`CHANGE_NUMBERS`) | opt-in | no | yes | yes |
 | A `break` goes first in a `range` loop | no | no | yes | yes |
 
 ## Critical packages

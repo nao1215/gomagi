@@ -62,6 +62,12 @@ const (
 	// RemoveNot drops the ! of a negation. It is gomagi's own and one of the
 	// Optional kinds.
 	RemoveNot Kind = "REMOVE_NOT"
+	// InvertBooleans makes the literal true false, and false true. It is
+	// one of the Optional kinds.
+	InvertBooleans Kind = "INVERT_BOOLEANS"
+	// ChangeNumbers makes a number literal one more and one less. It is
+	// one of the Optional kinds.
+	ChangeNumbers Kind = "CHANGE_NUMBERS"
 )
 
 // StatementKinds lists the Optional kinds that remove or replace whole
@@ -73,7 +79,7 @@ var StatementKinds = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssign
 // Optional lists the kinds a run makes only when asked to, at the cost of
 // more mutants: the StatementKinds, and the kinds that change a condition
 // as a whole, such as a check no test makes fail.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot}
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -103,6 +109,8 @@ var Kinds = []KindChange{
 	{RemoveOperands, "`a && b` becomes `a` and `b`, the same for `\\|\\|`; the dropped operand still runs where it ran; only with `--include-mutators remove-operands`"},
 	{ForceConditions, "the condition of an `if` or a case of a `switch` without a tag becomes `true` and `false`, and that of a `for` `false`, after it runs; only with `--include-mutators force-conditions`"},
 	{RemoveNot, "`!x` becomes `x`; only with `--include-mutators remove-not`"},
+	{InvertBooleans, "`true` becomes `false` and `false` becomes `true`, outside constant declarations and constant expressions; only with `--include-mutators invert-booleans`"},
+	{ChangeNumbers, "a number literal becomes one more and one less, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -143,6 +151,9 @@ const (
 	// ShapeNot rewrites !x as a call that returns !x, or x with its mutant
 	// active.
 	ShapeNot
+	// ShapeNumber rewrites a number literal as a call that returns it, or
+	// it plus or minus one with a mutant active.
+	ShapeNumber
 )
 
 // Mutant is one replacement of one operator.
@@ -243,6 +254,8 @@ func (s *Site) Change(m Mutant) (from, to string) {
 		return s.Text, m.Forced
 	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot:
 		return s.Text, s.Replacement
+	case s.Shape == ShapeNumber:
+		return s.Text, s.Text + " " + m.To.String() + " 1"
 	}
 	return m.From.String(), m.To.String()
 }
@@ -453,6 +466,10 @@ func (f *finder) optionalSite(n ast.Node, stack []ast.Node) (Site, bool) {
 		if slices.Contains(f.optional, RemoveBlocks) {
 			return f.caseBlock(n, n.Body, f.caseLabel(n.List), stack)
 		}
+	case *ast.Ident:
+		return f.literalSite(n, stack)
+	case *ast.BasicLit:
+		return f.literalSite(n, stack)
 	case *ast.CommClause:
 		if slices.Contains(f.optional, RemoveBlocks) {
 			label := "default:"
@@ -1699,6 +1716,9 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	}
 	if s.Shape == ShapeNot {
 		return slices.Concat(source[:s.OpOffset], []byte(" "), source[s.OpOffset+1:])
+	}
+	if s.Shape == ShapeNumber {
+		return slices.Concat(source[:s.Start], []byte("("), source[s.Start:s.End], []byte(" "+m.To.String()+" 1)"), source[s.End:])
 	}
 	from := s.Op.String()
 	opEnd := s.OpOffset + len(from)

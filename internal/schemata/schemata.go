@@ -303,8 +303,8 @@ func edits(s *mutant.Site) []edit {
 		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "if !_gomagiOn(" + ids + ") { "}, {offset: s.End, class: closer, span: span + 1, text: " }"}}
 	case mutant.ShapeReturn:
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}
-	case mutant.ShapeForce, mutant.ShapeNot:
-		return conditionEdits(s, op, span)
+	case mutant.ShapeForce, mutant.ShapeNot, mutant.ShapeNumber:
+		return valueEdits(s, op, span)
 	}
 	return nil
 }
@@ -326,12 +326,24 @@ func assignEdits(s *mutant.Site, op edit, span int) []edit {
 	return []edit{{offset: s.Start, class: prefix, span: span, text: name + "(" + ids + ", &("}, op, {offset: s.End, class: closer, span: span, text: ")"}}
 }
 
-// conditionEdits returns the edits of a ShapeForce or a ShapeNot site s,
-// whose operator edit is op and whose expression spans span bytes.
-func conditionEdits(s *mutant.Site, op edit, span int) []edit {
+// valueEdits returns the edits of a site s whose mutants replace a value:
+// a ShapeForce, a ShapeNot or a ShapeNumber site, whose operator edit is op
+// and whose expression spans span bytes.
+func valueEdits(s *mutant.Site, op edit, span int) []edit {
 	if s.Shape == mutant.ShapeNot {
 		op.text = "_gomagiNot(" + idList(s.Mutants) + ", "
 		return []edit{op, {offset: s.End, class: closer, span: span, text: ")"}}
+	}
+	if s.Shape == mutant.ShapeNumber {
+		up, down := 0, 0
+		for _, m := range s.Mutants {
+			if m.To == token.ADD {
+				up = m.ID
+			} else {
+				down = m.ID
+			}
+		}
+		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiNum", s.TypeArg) + "(" + strconv.Itoa(up) + ", " + strconv.Itoa(down) + ", "}, {offset: s.End, class: closer, span: span, text: ")"}}
 	}
 	// The site of the operator that makes the value, such as a < b or
 	// a && b, has the same span: one more byte puts the call around it.

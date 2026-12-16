@@ -3,7 +3,7 @@ title: Mutants
 description: The kinds of mutant gomagi makes, and what it leaves alone.
 ---
 
-Every run makes the first eleven kinds. They have the same names as in gremlins, so the reports compare line by line. `--include-mutators` adds the last seven, and a package `--critical` names gets the first four of those too. Those four change code that has no operator: a call whose effect no test checks, a result or a value no test reads, or a block a test enters without checking what it did. They add a mutant for most calls, returns, blocks and assignments. The other three change a condition: they drop an operand of `&&` or `||`, make a condition `true` or `false`, or drop a `!`. They find a check that no test makes fail, such as `owner && !locked` when no test locks the item, and add one or two mutants for each condition and each operand of `&&` and `||`.
+Every run makes the first eleven kinds. They have the same names as in gremlins, so the reports compare line by line. `--include-mutators` adds the last nine, and a package `--critical` names gets the first four of those too. Those four change code that has no operator: a call whose effect no test checks, a result or a value no test reads, or a block a test enters without checking what it did. They add a mutant for most calls, returns, blocks and assignments. The other three change a condition: they drop an operand of `&&` or `||`, make a condition `true` or `false`, or drop a `!`. They find a check that no test makes fail, such as `owner && !locked` when no test locks the item, and add one or two mutants for each condition and each operand of `&&` and `||`. The last two change a literal: `true` becomes `false` and back, and a number becomes one more and one less, which finds a limit no test reaches, such as a length of 8 that no test gives 8 or 9 bytes.
 
 <!-- BEGIN GENERATED: mutants -->
 | Kind | Change |
@@ -26,6 +26,8 @@ Every run makes the first eleven kinds. They have the same names as in gremlins,
 | `REMOVE_OPERANDS` | `a && b` becomes `a` and `b`, the same for `\|\|`; the dropped operand still runs where it ran; only with `--include-mutators remove-operands` |
 | `FORCE_CONDITIONS` | the condition of an `if` or a case of a `switch` without a tag becomes `true` and `false`, and that of a `for` `false`, after it runs; only with `--include-mutators force-conditions` |
 | `REMOVE_NOT` | `!x` becomes `x`; only with `--include-mutators remove-not` |
+| `INVERT_BOOLEANS` | `true` becomes `false` and `false` becomes `true`, outside constant declarations and constant expressions; only with `--include-mutators invert-booleans` |
+| `CHANGE_NUMBERS` | a number literal becomes one more and one less, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers` |
 <!-- END GENERATED: mutants -->
 
 gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=` is only removed, since inverting it gives itself. A constant expression whose mutant the compiler would reject, such as a negative array length, is reported as not viable without being built.

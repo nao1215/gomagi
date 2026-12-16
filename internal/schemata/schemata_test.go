@@ -1005,3 +1005,77 @@ func wanted(a, b bool) bool { return a || b }
 		checkEveryRewrite(t, src, kind)
 	}
 }
+
+func TestRewriteLiteralSites(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		kind mutant.Kind
+		want string
+	}{
+		{
+			name: "a number becomes a call in its own type",
+			src:  "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn 15\n}\n",
+			kind: mutant.ChangeNumbers,
+			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 15)\n}\n",
+		},
+		{
+			name: "a boolean literal is forced to the other",
+			src:  "package p\n\nfunc f() bool {\n\treturn true\n}\n",
+			kind: mutant.InvertBooleans,
+			want: "package p\n\nfunc f() bool {\n\treturn _gomagiForce(0, 1, true)\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := rewrite(t, c.src, c.kind)
+			if got != c.want {
+				t.Errorf("Rewrite:\n got %q\nwant %q", got, c.want)
+			}
+			if err := checkWithRuntime(t, got); err != nil {
+				t.Errorf("rewritten source does not type-check: %v\n%s", err, got)
+			}
+		})
+	}
+}
+
+// TestRewriteLiteralSitesCompile changes numbers and booleans where Go puts
+// them: typed and untyped contexts, a shift, a slice expression, a case, a
+// map key, a float, a package variable, a function literal and a call.
+func TestRewriteLiteralSitesCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import "fmt"
+
+type level uint8
+
+var start = 3
+
+func pick(n int, b []byte, m map[int]string, l level) (string, error) {
+	x := 1 << n
+	y := uint64(1) << 63
+	if l > 200 {
+		return "", fmt.Errorf("level %d over %d", l, 200)
+	}
+	switch n {
+	case 2:
+		n += 4
+	}
+	m[7] = "seven"
+	scale := func(f float64) float64 { return f * 0.5 }
+	_ = scale(2)
+	_ = b[1:3]
+	var on = false
+	if !on {
+		return fmt.Sprint(x, y, start, true), nil
+	}
+	return "", nil
+}
+`
+	for _, kind := range []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans} {
+		checkEveryRewrite(t, src, kind)
+	}
+}

@@ -1234,7 +1234,7 @@ scenarios:
           stdout:
             contains: "LIVED REMOVE_OPERANDS conditions.go:10:18 owner && !locked -> owner (covered by TestAllowed)"
           stderr:
-            contains: "example.com/conditions: 21 mutants"
+            contains: "example.com/conditions: 25 mutants"
 
   # The helpers make Mix too large to inline, so TestInlining fails in the
   # shared binary with no mutant active, and gomagi stopped. It now compiles
@@ -1254,3 +1254,25 @@ scenarios:
             contains:
               - "example.com/inlining: the tests fail before any mutation (failing: TestInlining) with the mutants switched at run time"
               - "example.com/inlining: 13 mutants (13 rebuilt one at a time)"
+
+  # No test gives Valid a name near its limit of 8 bytes: the operator
+  # kinds see only the boundary of <=, and change-numbers sees both sides
+  # of the limit itself.
+  - name: change-numbers finds a limit no test reaches, as separate builds do
+    steps:
+      - fixture: {path: literals/go.mod, from: ../../testdata/literals/go.mod}
+      - fixture: {path: literals/literals.go, from: ../../testdata/literals/literals.go}
+      - fixture: {path: literals/literals_test.go, from: ../../testdata/literals/literals_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --include-mutators change-numbers,invert-booleans --verify 100 .
+          cwd: literals
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "LIVED CHANGE_NUMBERS literals.go:11:37 8 -> 8 + 1 (covered by TestValid)"
+              - "LIVED CHANGE_NUMBERS literals.go:11:37 8 -> 8 - 1 (covered by TestValid)"
+              - "Killed: 13, Lived: 3, Not covered: 1"
+          stderr:
+            contains: "example.com/literals: verified 16 mutants against separate builds, 0 disagree"

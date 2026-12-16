@@ -81,8 +81,8 @@ tests whose coverage reaches it.
                             report names it in lower case with dashes, such as invert-bitwise; may repeat
   --include-mutators LIST   also make the kinds of mutant LIST names that runs leave out unless asked:
                             remove-calls, zero-returns, remove-blocks, remove-assignments,
-                            remove-operands, force-conditions, remove-not, or all of them as all;
-                            may repeat
+                            remove-operands, force-conditions, remove-not, invert-booleans,
+                            change-numbers, or all of them as all; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants

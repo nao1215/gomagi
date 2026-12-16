@@ -24,7 +24,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--exclude REGEXP` | leave out the files whose path relative to this directory, with slashes and symbolic links resolved, the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat |
 | `--critical PATTERN` | test the packages PATTERN names, such as ./internal/auth/..., hardest: make there the first four kinds --include-mutators names as well, say why survivors lived, list each mutant no test runs, and count them all by outcome; may repeat |
 | `--exclude-mutators LIST` | leave out the kinds of mutant LIST names, comma separated, each as the report names it in lower case with dashes, such as invert-bitwise; may repeat |
-| `--include-mutators LIST` | also make the kinds of mutant LIST names that runs leave out unless asked: remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, or all of them as all; may repeat |
+| `--include-mutators LIST` | also make the kinds of mutant LIST names that runs leave out unless asked: remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, or all of them as all; may repeat |
 | `--tags TAG,...` | build tags |
 | `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |

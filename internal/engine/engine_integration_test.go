@@ -604,6 +604,27 @@ func TestRunRebuildsAPackageWhoseTestsFailOnlyWithTheMutantsSwitched(t *testing.
 	}
 }
 
+// TestRunSwitchesTheLiteralKindsAsSeparateBuildsDo: changed numbers and
+// inverted booleans run in the shared binary and give the outcome of a
+// build of their own; the length limit no test reaches lives both ways.
+func TestRunSwitchesTheLiteralKindsAsSeparateBuildsDo(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "literals", Options{Verify: 100, Enable: []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"11:37 CHANGE_NUMBERS 8 + 1", "11:37 CHANGE_NUMBERS 8 - 1"} {
+		if got[k] != Lived {
+			t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], Lived, got)
+		}
+	}
+	for _, k := range []string{"5:14 INVERT_BOOLEANS false", "18:16 CHANGE_NUMBERS 3 + 1", "18:18 CHANGE_NUMBERS 100 - 1", "18:24 CHANGE_NUMBERS 30 + 1"} {
+		if got[k] != Killed {
+			t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], Killed, got)
+		}
+	}
+}
+
 // TestRunSwitchesTheConditionKindsAsSeparateBuildsDo: forced conditions,
 // dropped operands and dropped negations run in the shared binary, give
 // the outcome of a build of their own, and find the case the tests leave
