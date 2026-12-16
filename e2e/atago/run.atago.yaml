@@ -880,6 +880,42 @@ scenarios:
               - "<summary><code>calc.go</code>: 2 lived of 27</summary>"
               - '<td class="lived">LIVED</td>'
 
+  - name: an .md output and a GitHub Actions job get the verdict and a line per lived mutant
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --min-score 95 --output report.md .
+          cwd: calc
+          env:
+            GITHUB_ACTIONS: "true"
+            GITHUB_SERVER_URL: https://github.com
+            GITHUB_REPOSITORY: o/r
+            GITHUB_SHA: abc
+            GITHUB_EVENT_PATH: ""
+            GITHUB_WORKSPACE: ${workdir}
+            GITHUB_STEP_SUMMARY: ${workdir}/summary.md
+            GITHUB_OUTPUT: ${workdir}/outputs
+          timeout: 120s
+      # Below --min-score the run still fails after writing them.
+      - assert:
+          exit_code: 3
+          file:
+            path: calc/report.md
+            contains:
+              - "<!-- gomagi -->\n## Mutation testing\n\n2 of 24 mutants lived, below --min-score 95 (score 91.7%).\n"
+              - "- [calc.go:13](https://github.com/o/r/blob/abc/calc/calc.go#L13) `<` to `<=`, covered by TestClamp\n"
+              - "Reported by [gomagi](https://github.com/nao1215/gomagi) "
+      - assert:
+          file:
+            path: summary.md
+            contains: "2 of 24 mutants lived, below --min-score 95 (score 91.7%)."
+      - assert:
+          file:
+            path: outputs
+            contains: "score=91.67\ncoverage=92.59\nkilled=22\nlived=2\nnot-covered=2\ntimed-out=1\nnot-viable=0\n"
+
   - name: --cache reuses the result of a package that did not change
     steps:
       - fixture: {path: ops/go.mod, from: ../../testdata/ops/go.mod}

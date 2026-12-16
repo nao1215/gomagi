@@ -183,9 +183,9 @@ func FuzzParseRun(f *testing.F) {
 
 func TestWriteReportToAMissingDirectory(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"report.json", "report.html"} {
+	for _, name := range []string{"report.json", "report.html", "report.md"} {
 		path := filepath.Join(t.TempDir(), "missing", name)
-		if err := writeReport(path, t.TempDir(), nil, time.Second); err == nil {
+		if err := writeReport(path, report.Markdown{Root: t.TempDir()}, nil, time.Second); err == nil {
 			t.Errorf("writeReport(%s) succeeded", path)
 		}
 	}
@@ -514,12 +514,12 @@ func TestWriteReportToAFullDevice(t *testing.T) {
 	if _, err := os.Stat("/dev/full"); err != nil {
 		t.Skipf("no /dev/full here: %v", err)
 	}
-	for _, name := range []string{"report.json", "report.html"} {
+	for _, name := range []string{"report.json", "report.html", "report.md"} {
 		path := filepath.Join(t.TempDir(), name)
 		if err := os.Symlink("/dev/full", path); err != nil {
 			t.Skipf("cannot make a symbolic link here: %v", err)
 		}
-		if err := writeReport(path, t.TempDir(), nil, time.Second); err == nil {
+		if err := writeReport(path, report.Markdown{Root: t.TempDir()}, nil, time.Second); err == nil {
 			t.Errorf("writeReport(%s) to a full device succeeded", name)
 		}
 	}
@@ -579,5 +579,62 @@ func TestPathMatcherResolvesSymbolicLinks(t *testing.T) {
 	}
 	if m.match(filepath.Join(target, "other.go")) {
 		t.Error("other.go matches ^auth/")
+	}
+}
+
+// TestActionsWritesTheSummaryAndTheOutputs: in GitHub Actions the Markdown
+// report goes to the job summary, its places linked at the head of the
+// pull request, and the counts to the step outputs. It sets environment
+// variables, so it does not run in parallel.
+func TestActionsWritesTheSummaryAndTheOutputs(t *testing.T) {
+	dir := t.TempDir()
+	event := filepath.Join(dir, "event.json")
+	if err := os.WriteFile(event, []byte(`{"pull_request":{"head":{"sha":"headsha"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summary, outputs := filepath.Join(dir, "summary.md"), filepath.Join(dir, "outputs")
+	for k, v := range map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r",
+		"GITHUB_SHA": "mergesha", "GITHUB_EVENT_PATH": event, "GITHUB_WORKSPACE": dir,
+		"GITHUB_STEP_SUMMARY": summary, "GITHUB_OUTPUT": outputs,
+	} {
+		t.Setenv(k, v)
+	}
+	module := filepath.Join(dir, "module")
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{File: filepath.Join(module, "a.go"), Line: 7, From: "<", To: "<=", Status: engine.Lived},
+		{File: filepath.Join(module, "a.go"), Line: 8, From: "+", To: "-", Status: engine.Killed},
+	}}}
+	f := &runFlags{minScore: 90}
+	var stderr strings.Builder
+	if err := f.actions(&stderr, module, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(summary) // #nosec G304 -- a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "1 of 2 mutants lived, below --min-score 90 (score 50.0%).") ||
+		!strings.Contains(string(got), "- [a.go:7](https://github.com/o/r/blob/headsha/module/a.go#L7) `<` to `<=`") {
+		t.Errorf("summary:\n%s", got)
+	}
+	out, err := os.ReadFile(outputs) // #nosec G304 -- a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "score=50.00\ncoverage=100.00\nkilled=1\nlived=1\nnot-covered=0\ntimed-out=0\nnot-viable=0\n"; string(out) != want {
+		t.Errorf("outputs %q, want %q", out, want)
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("stderr: %s", stderr.String())
+	}
+	// A summary that cannot be written is noted and fails nothing.
+	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(dir, "missing", "summary.md"))
+	stderr.Reset()
+	if err := f.actions(&stderr, module, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), "gomagi: could not write the job summary") {
+		t.Errorf("stderr: %q", stderr.String())
 	}
 }

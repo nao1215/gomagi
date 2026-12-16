@@ -308,8 +308,9 @@ func edits(s *mutant.Site) []edit {
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}
 	case mutant.ShapeForce, mutant.ShapeNot, mutant.ShapeNumber, mutant.ShapeString, mutant.ShapeNilError:
 		return valueEdits(s, op, span)
+	default:
+		return flowEdits(s, span)
 	}
-	return flowEdits(s, span)
 }
 
 // flowEdits returns the edits of a site s of a shape that wraps a value or
@@ -339,8 +340,10 @@ func flowEdits(s *mutant.Site, span int) []edit {
 			{offset: s.Start, class: prefix, span: span, text: label + ": "},
 			{offset: s.Split, class: prefix, span: span, text: " if _gomagiOn(" + ids + ") { _gomagiYield(); goto " + label + " };"},
 		}
+	default:
+		// edits handles the other shapes.
+		return nil
 	}
-	return nil
 }
 
 // assignEdits returns the edits of a ShapeAssign site s, whose operator

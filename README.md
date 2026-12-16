@@ -180,7 +180,7 @@ In this fixture no test fails when the issuer check lets every issuer through, a
 - run: gomagi run --diff "origin/${{ github.base_ref }}" --min-score 80 ./...
 ```
 
-Each lived mutant then shows as a warning on its line of the pull request. `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
+Each lived mutant then shows as a warning on its line of the pull request, and the summary of the job lists them under the score. `--output report.md` writes that list to a file to post as a comment, `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
 
 ## How it works and how it is tested
 

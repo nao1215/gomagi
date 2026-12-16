@@ -108,11 +108,11 @@ func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 		t.Errorf("cached run: got %v, want %v\n%s", got, unkilled, strings.Join(progress, "\n"))
 	}
 	f := filepath.Join(dir, "price", "price.go")
-	src, err := os.ReadFile(f)
+	src, err := os.ReadFile(f) // #nosec G304 -- a file of the fixture copy
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(f, append(src, "\n// changed\n"...), 0o600); err != nil {
+	if err := os.WriteFile(f, append(src, "\n// changed\n"...), 0o600); err != nil { // #nosec G703 -- a file of the fixture copy
 		t.Fatal(err)
 	}
 	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {

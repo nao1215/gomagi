@@ -1,0 +1,117 @@
+package report
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/nao1215/gomagi/internal/engine"
+)
+
+func TestWriteMarkdownShowsTheVerdictAndEachLivedMutant(t *testing.T) {
+	t.Parallel()
+	pkgs := []engine.Package{{ImportPath: "example.com/flags", Mutants: []engine.Mutant{
+		{Kind: "CONDITIONALS_BOUNDARY", File: "/m/flag.go", Line: 412, From: "<", To: "<=", Status: engine.Lived, CoveredBy: []string{"TestParse", "TestArgs", "TestMore"}},
+		{Kind: "CONDITIONALS_NEGATION", File: "/m/flag.go", Line: 412, From: "<", To: ">=", Status: engine.Killed},
+		{Kind: "CHANGE_STRINGS", File: "/m/auth/token.go", Line: 9, From: "\"a`b\"", To: "\"\"", Status: engine.Lived, Critical: true, CoveredBy: []string{"TestToken"}},
+		{Kind: "ARITHMETIC_BASE", File: "/m/flag.go", Line: 30, From: "+", To: "-", Status: engine.Lived},
+		{Kind: "ARITHMETIC_BASE", File: "/m/flag.go", Line: 31, From: "+", To: "-", Status: engine.NotCovered},
+	}}}
+	o := Markdown{Root: "/m", Version: "v0.8.0", MinScore: 90, Link: func(path string, line int) string {
+		return fmt.Sprintf("https://github.com/o/r/blob/abc/%s#L%d", path, line)
+	}}
+	var b strings.Builder
+	if err := WriteMarkdown(&b, o, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	want := `<!-- gomagi -->
+## Mutation testing
+
+3 of 4 mutants lived, below --min-score 90 (score 25.0%).
+
+- [auth/token.go:9](https://github.com/o/r/blob/abc/auth/token.go#L9) ` + "``\"a`b\"`` to `\"\"`" + `, covered by TestToken
+- [flag.go:30](https://github.com/o/r/blob/abc/flag.go#L30) ` + "`+` to `-`" + `
+- [flag.go:412](https://github.com/o/r/blob/abc/flag.go#L412) ` + "`<` to `<=`" + `, covered by TestParse +2
+
+---
+
+Reported by [gomagi](https://github.com/nao1215/gomagi) v0.8.0
+`
+	if b.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}
+
+func TestVerdict(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		o    Markdown
+		t    Totals
+		want string
+	}{
+		{"no mutant", Markdown{}, Totals{}, "No mutant."},
+		{"no mutant on a diff", Markdown{Diff: true}, Totals{}, "No mutant on the changed lines."},
+		{"none ran", Markdown{}, Totals{Total: 3, NotCovered: 3}, "No test ran the 3 mutants."},
+		{"none ended", Markdown{}, Totals{Total: 3, TimedOut: 2, NotViable: 1}, "No mutant was killed or lived: 2 timed out and 1 were not viable."},
+		{"all killed", Markdown{MinScore: 87.5}, Totals{Total: 4, Killed: 4}, "None of 4 mutants lived, meets --min-score 87.5 (score 100.0%)."},
+		{"one", Markdown{}, Totals{Total: 1, Lived: 1}, "1 of 1 mutant lived (score 0.0%)."},
+		{"diff", Markdown{Diff: true}, Totals{Total: 2, Killed: 1, Lived: 1}, "1 of 2 mutants on the changed lines lived (score 50.0%)."},
+		{"low coverage", Markdown{MinCoverage: 80}, Totals{Total: 4, Killed: 1, NotCovered: 3}, "None of 1 mutant lived (score 100.0%). Mutant coverage 25.0% is below --min-coverage 80."},
+		{"enough coverage", Markdown{MinCoverage: 20}, Totals{Total: 4, Killed: 1, NotCovered: 3}, "None of 1 mutant lived (score 100.0%)."},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := verdict(c.o, c.t); got != c.want {
+				t.Errorf("got %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+// TestWriteMarkdownFoldsAndCapsALongList: past twenty the lived mutants
+// fold away, and a list longer than a comment holds ends with how many it
+// leaves out, the folding still closed.
+func TestWriteMarkdownFoldsAndCapsALongList(t *testing.T) {
+	t.Parallel()
+	lived := func(n int, from string) []engine.Package {
+		p := engine.Package{}
+		for i := range n {
+			p.Mutants = append(p.Mutants, engine.Mutant{File: "/m/a.go", Line: i + 1, From: from, To: "x", Status: engine.Lived})
+		}
+		return []engine.Package{p}
+	}
+	var b strings.Builder
+	if err := WriteMarkdown(&b, Markdown{Root: "/m"}, lived(25, "y")); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.String(); strings.Count(got, "\n- ") != 25 || !strings.Contains(got, "- a.go:20 `y` to `x`\n\n<details><summary>5 more lived mutants</summary>\n\n- a.go:21 ") || !strings.Contains(got, "</details>") {
+		t.Errorf("25 lived mutants:\n%s", got)
+	}
+	b.Reset()
+	if err := WriteMarkdown(&b, Markdown{Root: "/m"}, lived(400, strings.Repeat("z", 500))); err != nil {
+		t.Fatal(err)
+	}
+	got := b.String()
+	if len(got) > 65536 || !strings.Contains(got, " more lived mutants are not shown.") || !strings.Contains(got, "</details>") || !strings.HasSuffix(got, "Reported by [gomagi](https://github.com/nao1215/gomagi) \n") {
+		t.Errorf("400 long lived mutants: %d characters, ending\n%s", len(got), got[max(0, len(got)-400):])
+	}
+}
+
+func TestCode(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"a < b":      "`a < b`",
+		"x\n\ty":     "`x y`",
+		"":           "nothing",
+		"a`b":        "``a`b``",
+		"`raw`":      "`` `raw` ``",
+		"a``b":       "```a``b```",
+		"err != nil": "`err != nil`",
+	} {
+		if got := code(in); got != want {
+			t.Errorf("code(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

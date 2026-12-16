@@ -4,6 +4,7 @@ package cli
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -87,7 +88,7 @@ tests whose coverage reaches it.
                             run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors,
                             ignore-recovers, remove-select-cases, or all of them as all; may repeat
   --tags TAG,...            build tags
-  --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
+  --output FILE             also write a report to FILE: HTML when FILE ends in .html, Markdown when it ends in .md, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
   --shard K/N               run only the K-th of N equal parts of the mutants, for N parallel CI jobs
   --verify N                per package, compile N switched mutants on their own and fail when an
@@ -339,6 +340,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err := f.report(stdout, opts.Dir, pkgs, time.Since(start)); err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
+	if err := f.actions(stderr, opts.Dir, pkgs); err != nil {
+		return ExitFailure
+	}
 	if err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
@@ -580,7 +584,98 @@ func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, e
 	if f.output == "" {
 		return nil
 	}
-	return writeReport(f.output, dir, pkgs, elapsed)
+	return writeReport(f.output, f.markdown(dir), pkgs, elapsed)
+}
+
+// markdown returns what the Markdown report of a run in dir shows beside
+// the mutants. In GitHub Actions its places link to the lines on GitHub,
+// at the commit the workflow checked out: the head of a pull request, not
+// the merge GITHUB_SHA names.
+func (f *runFlags) markdown(dir string) report.Markdown {
+	info, ok := debug.ReadBuildInfo()
+	o := report.Markdown{Root: dir, Version: version(Version, info, ok), MinScore: f.minScore, MinCoverage: f.minCoverage, Diff: f.diff != ""}
+	server, repo := os.Getenv("GITHUB_SERVER_URL"), os.Getenv("GITHUB_REPOSITORY")
+	sha := cmp.Or(headSHA(os.Getenv("GITHUB_EVENT_PATH")), os.Getenv("GITHUB_SHA"))
+	if os.Getenv("GITHUB_ACTIONS") != "true" || server == "" || repo == "" || sha == "" {
+		return o
+	}
+	workspace := resolved(cmp.Or(os.Getenv("GITHUB_WORKSPACE"), dir))
+	root := resolved(dir)
+	o.Link = func(path string, line int) string {
+		r, err := filepath.Rel(workspace, filepath.Join(root, filepath.FromSlash(path)))
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+			return ""
+		}
+		return fmt.Sprintf("%s/%s/blob/%s/%s#L%d", server, repo, sha, filepath.ToSlash(r), line)
+	}
+	return o
+}
+
+// headSHA returns the head commit of the pull request in the GitHub event
+// payload at path, or "" when there is none.
+func headSHA(path string) string {
+	if path == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Clean(path)) // #nosec G304 G703 -- the event payload GitHub Actions names
+	if err != nil {
+		return ""
+	}
+	var event struct {
+		PullRequest struct {
+			Head struct {
+				SHA string `json:"sha"`
+			} `json:"head"`
+		} `json:"pull_request"`
+	}
+	if json.Unmarshal(b, &event) != nil {
+		return ""
+	}
+	return event.PullRequest.Head.SHA
+}
+
+// resolved returns path with its symbolic links resolved, or path itself
+// when they cannot be.
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return path
+}
+
+// actions writes, in GitHub Actions, the Markdown report to the summary of
+// the job and the counts to the outputs of the step, so a later step can
+// post the report or read the score. Neither may fail the run: what cannot
+// be written is noted on stderr. It returns only an error writing that
+// note.
+func (f *runFlags) actions(stderr io.Writer, dir string, pkgs []engine.Package) error {
+	if os.Getenv("GITHUB_ACTIONS") != "true" {
+		return nil
+	}
+	var notes []error
+	if path := os.Getenv("GITHUB_STEP_SUMMARY"); path != "" {
+		if err := appendTo(path, func(w io.Writer) error { return report.WriteMarkdown(w, f.markdown(dir), pkgs) }); err != nil {
+			notes = append(notes, printTo(stderr, "gomagi: could not write the job summary: "+err.Error()+"\n"))
+		}
+	}
+	if path := os.Getenv("GITHUB_OUTPUT"); path != "" {
+		t := report.Count(pkgs)
+		out := fmt.Sprintf("score=%.2f\ncoverage=%.2f\nkilled=%d\nlived=%d\nnot-covered=%d\ntimed-out=%d\nnot-viable=%d\n",
+			t.Score(), t.Coverage(), t.Killed, t.Lived, t.NotCovered, t.TimedOut, t.NotViable)
+		if err := appendTo(path, func(w io.Writer) error { return printTo(w, out) }); err != nil {
+			notes = append(notes, printTo(stderr, "gomagi: could not write the step outputs: "+err.Error()+"\n"))
+		}
+	}
+	return errors.Join(notes...)
+}
+
+// appendTo appends what write writes to the file at path.
+func appendTo(path string, write func(io.Writer) error) error {
+	file, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) // #nosec G304 G703 -- a file GitHub Actions names
+	if err != nil {
+		return err
+	}
+	return errors.Join(write(file), file.Close())
 }
 
 // diagnose writes "gomagi: msg" to w and returns code. When the message
@@ -603,18 +698,20 @@ func exitAfter(err error, code int) int {
 	return code
 }
 
-// writeReport writes the JSON report to path, or the HTML report when path
-// ends in .html.
-func writeReport(path, root string, pkgs []engine.Package, elapsed time.Duration) error {
+// writeReport writes the report to path: HTML when it ends in .html,
+// Markdown when it ends in .md, JSON otherwise.
+func writeReport(path string, md report.Markdown, pkgs []engine.Package, elapsed time.Duration) error {
 	file, err := os.Create(filepath.Clean(path))
 	if err != nil {
 		return fmt.Errorf("create report: %w", err)
 	}
-	if strings.EqualFold(filepath.Ext(path), ".html") {
-		err = report.HTML(file, root, pkgs, elapsed, os.ReadFile)
-	} else {
-		info, ok := debug.ReadBuildInfo()
-		err = report.JSON(file, root, version(Version, info, ok), pkgs, os.ReadFile)
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".html":
+		err = report.HTML(file, md.Root, pkgs, elapsed, os.ReadFile)
+	case ".md":
+		err = report.WriteMarkdown(file, md, pkgs)
+	default:
+		err = report.JSON(file, md.Root, md.Version, pkgs, os.ReadFile)
 	}
 	if err != nil {
 		return errors.Join(err, file.Close())

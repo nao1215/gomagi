@@ -1849,6 +1849,8 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 		return slices.Concat(source[:s.Split], []byte("break; "), source[s.Split:])
 	case ShapeDefault:
 		return slices.Concat(source[:s.OpOffset], blank(source[s.OpOffset:s.End]), source[s.End:])
+	default:
+		// The shapes that change a number or an operator follow.
 	}
 	if s.Shape == ShapeNumber && m.To == token.ILLEGAL {
 		return slices.Concat(source[:s.Start], []byte("0.0"), source[s.End:])

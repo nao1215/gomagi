@@ -26,7 +26,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--exclude-mutators LIST` | leave out the kinds of mutant LIST names, comma separated, each as the report names it in lower case with dashes, such as invert-bitwise; may repeat |
 | `--include-mutators LIST` | also make the kinds of mutant LIST names that runs leave out unless asked: remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise, force-loops, run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases, or all of them as all; may repeat |
 | `--tags TAG,...` | build tags |
-| `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
+| `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, Markdown when it ends in .md, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |
 | `--shard K/N` | run only the K-th of N equal parts of the mutants, for N parallel CI jobs |
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
