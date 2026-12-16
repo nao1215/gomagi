@@ -81,7 +81,8 @@ tests whose coverage reaches it.
                             report names it in lower case with dashes, such as invert-bitwise; may repeat
   --include-mutators LIST   also make the kinds of mutant LIST names that runs leave out unless asked:
                             remove-calls, zero-returns, remove-blocks, remove-assignments,
-                            remove-operands, force-conditions, remove-not; may repeat
+                            remove-operands, force-conditions, remove-not, or all of them as all;
+                            may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
@@ -214,7 +215,7 @@ func parseRun(args []string) (*runFlags, error) {
 		return nil
 	})
 	fs.Func("include-mutators", "", func(list string) error {
-		kinds, err := kindsNamed("--include-mutators", list, mutant.Optional)
+		kinds, err := includedKinds(list)
 		if err != nil {
 			invalid = err
 			return err
@@ -515,6 +516,15 @@ func kindNames(kinds []mutant.KindChange) []mutant.Kind {
 		out[i] = k.Kind
 	}
 	return out
+}
+
+// includedKinds returns the kinds list, the value of --include-mutators,
+// names: every kind of mutant.Optional for all.
+func includedKinds(list string) ([]mutant.Kind, error) {
+	if strings.TrimSpace(list) == "all" {
+		return slices.Clone(mutant.Optional), nil
+	}
+	return kindsNamed("--include-mutators", list, mutant.Optional)
 }
 
 // kindsNamed returns the kinds that list, the comma-separated value of

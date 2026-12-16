@@ -473,6 +473,22 @@ func TestExcludeMutatorsRejectsAnUnknownKind(t *testing.T) {
 	}
 }
 
+// TestIncludeMutatorsAllMakesEveryOptionalKind: all names every kind a run
+// leaves out unless asked, and only for --include-mutators.
+func TestIncludeMutatorsAllMakesEveryOptionalKind(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--include-mutators", "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(f.optional, mutant.Optional) {
+		t.Errorf("optional = %v, want %v", f.optional, mutant.Optional)
+	}
+	if _, err := parseRun([]string{"--exclude-mutators", "all"}); err == nil || !strings.Contains(err.Error(), "--exclude-mutators has an unknown kind all") {
+		t.Errorf("--exclude-mutators all: error = %v, want an unknown kind", err)
+	}
+}
+
 // TestIncludeMutatorsTakesOnlyTheOptionalKinds: the kinds every run makes
 // need no flag, so --include-mutators names only the others.
 func TestIncludeMutatorsTakesOnlyTheOptionalKinds(t *testing.T) {
