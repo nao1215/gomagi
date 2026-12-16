@@ -233,7 +233,7 @@ func reachedEffect(k mutant.Kind) Effect {
 		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
 		// A forced condition or operand and a dropped ! are noted only
 		// where the value they give differs from the original's.
-		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers:
+		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings:
 	}
 	return EffectChanged
 }

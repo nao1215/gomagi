@@ -1264,7 +1264,7 @@ scenarios:
       - fixture: {path: literals/literals.go, from: ../../testdata/literals/literals.go}
       - fixture: {path: literals/literals_test.go, from: ../../testdata/literals/literals_test.go}
       - run:
-          command: ${env:GOMAGI} run --workers 2 --include-mutators change-numbers,invert-booleans --verify 100 .
+          command: ${env:GOMAGI} run --workers 2 --include-mutators change-numbers,invert-booleans,change-strings --verify 100 .
           cwd: literals
           timeout: 120s
       - assert:
@@ -1273,6 +1273,6 @@ scenarios:
             contains:
               - "LIVED CHANGE_NUMBERS literals.go:11:37 8 -> 8 + 1 (covered by TestValid)"
               - "LIVED CHANGE_NUMBERS literals.go:11:37 8 -> 8 - 1 (covered by TestValid)"
-              - "Killed: 13, Lived: 3, Not covered: 1"
+              - "Killed: 14, Lived: 3, Not covered: 1"
           stderr:
-            contains: "example.com/literals: verified 16 mutants against separate builds, 0 disagree"
+            contains: "example.com/literals: verified 17 mutants against separate builds, 0 disagree"

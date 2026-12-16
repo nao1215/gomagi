@@ -28,6 +28,7 @@ Every run makes the first eleven kinds. They have the same names as in gremlins,
 | `REMOVE_NOT` | `!x` becomes `x`; only with `--include-mutators remove-not` |
 | `INVERT_BOOLEANS` | `true` becomes `false` and `false` becomes `true`, outside constant declarations and constant expressions; only with `--include-mutators invert-booleans` |
 | `CHANGE_NUMBERS` | a number literal becomes one more and one less, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers` |
+| `CHANGE_STRINGS` | a string literal on one line becomes `""` and `""` becomes `"gomagi"`, outside constant declarations, constant expressions, imports and struct tags; only with `--include-mutators change-strings` |
 <!-- END GENERATED: mutants -->
 
 gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=` is only removed, since inverting it gives itself. A constant expression whose mutant the compiler would reject, such as a negative array length, is reported as not viable without being built.

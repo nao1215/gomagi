@@ -406,13 +406,21 @@ func _gomagiForce(t, f int, x bool) bool {
 	return x
 }
 
-// _gomagiNum is the literal x, or x+1 with up active and x-1 with down.
-func _gomagiNum[T _gomagiNumber](up, down int, x T) T {
+// _gomagiNum is the literal x, or more with up active and less with down.
+func _gomagiNum[T _gomagiNumber](up, down int, x, more, less T) T {
 	switch _gomagiPick(up, down) {
 	case 1:
-		return x + 1
+		return more
 	case 2:
-		return x - 1
+		return less
+	}
+	return x
+}
+
+// _gomagiStr is the literal x, or to with id active.
+func _gomagiStr[T ~string](id int, x, to T) T {
+	if _gomagiOn(id) {
+		return to
 	}
 	return x
 }

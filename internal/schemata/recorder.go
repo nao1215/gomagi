@@ -243,10 +243,21 @@ func _gomagiForce(t, f int, x bool) bool {
 	return x
 }
 
-// _gomagiNum is the literal x; either of its mutants gives another value.
-func _gomagiNum[T _gomagiNumber](up, down int, x T) T {
-	_gomagiOn(up)
-	_gomagiOn(down)
+// _gomagiNum is the literal x; a mutant gives another value unless its
+// value rounds to x, as a large float plus one does.
+func _gomagiNum[T _gomagiNumber](up, down int, x, more, less T) T {
+	if more != x {
+		_gomagiOn(up)
+	}
+	if less != x {
+		_gomagiOn(down)
+	}
+	return x
+}
+
+// _gomagiStr is the literal x; its mutant always gives another value.
+func _gomagiStr[T ~string](id int, x, _ T) T {
+	_gomagiOn(id)
 	return x
 }
 

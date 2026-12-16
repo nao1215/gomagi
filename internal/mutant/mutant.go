@@ -68,6 +68,9 @@ const (
 	// ChangeNumbers makes a number literal one more and one less. It is
 	// one of the Optional kinds.
 	ChangeNumbers Kind = "CHANGE_NUMBERS"
+	// ChangeStrings makes a string literal empty, and the empty one
+	// "gomagi". It is one of the Optional kinds.
+	ChangeStrings Kind = "CHANGE_STRINGS"
 )
 
 // StatementKinds lists the Optional kinds that remove or replace whole
@@ -79,7 +82,7 @@ var StatementKinds = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssign
 // Optional lists the kinds a run makes only when asked to, at the cost of
 // more mutants: the StatementKinds, and the kinds that change a condition
 // as a whole, such as a check no test makes fail.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers}
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -111,6 +114,7 @@ var Kinds = []KindChange{
 	{RemoveNot, "`!x` becomes `x`; only with `--include-mutators remove-not`"},
 	{InvertBooleans, "`true` becomes `false` and `false` becomes `true`, outside constant declarations and constant expressions; only with `--include-mutators invert-booleans`"},
 	{ChangeNumbers, "a number literal becomes one more and one less, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers`"},
+	{ChangeStrings, "a string literal on one line becomes `\"\"` and `\"\"` becomes `\"gomagi\"`, outside constant declarations, constant expressions, imports and struct tags; only with `--include-mutators change-strings`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -154,6 +158,9 @@ const (
 	// ShapeNumber rewrites a number literal as a call that returns it, or
 	// it plus or minus one with a mutant active.
 	ShapeNumber
+	// ShapeString rewrites a string literal as a call that returns it, or
+	// its replacement with its mutant active.
+	ShapeString
 )
 
 // Mutant is one replacement of one operator.
@@ -252,7 +259,7 @@ func (s *Site) Change(m Mutant) (from, to string) {
 	switch {
 	case s.Shape == ShapeForce && s.Replacement == "":
 		return s.Text, m.Forced
-	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot:
+	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot || s.Shape == ShapeString:
 		return s.Text, s.Replacement
 	case s.Shape == ShapeNumber:
 		return s.Text, s.Text + " " + m.To.String() + " 1"
@@ -1716,6 +1723,9 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	}
 	if s.Shape == ShapeNot {
 		return slices.Concat(source[:s.OpOffset], []byte(" "), source[s.OpOffset+1:])
+	}
+	if s.Shape == ShapeString {
+		return slices.Concat(source[:s.Start], []byte(s.Replacement), source[s.End:])
 	}
 	if s.Shape == ShapeNumber {
 		return slices.Concat(source[:s.Start], []byte("("), source[s.Start:s.End], []byte(" "+m.To.String()+" 1)"), source[s.End:])

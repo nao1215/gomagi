@@ -38,6 +38,17 @@ func TestFindLiteralMutants(t *testing.T) {
 			kinds: []Kind{ChangeNumbers, InvertBooleans},
 		},
 		{
+			name:  "a string becomes empty and the empty string gomagi",
+			src:   "package p\n\nimport \"fmt\"\n\ntype key string\n\ntype row struct {\n\tName string `json:\"name\"`\n}\n\nconst prefix = \"p\"\n\nfunc f(k key) (key, string) {\n\tfmt.Println(\"hi\", prefix+\"x\")\n\treturn k + \"!\", ``\n}\n\nvar doc = `a\nb`\n",
+			kinds: []Kind{ChangeStrings},
+			want:  []string{"CHANGE_STRINGS 14:14 \"hi\" -> \"\"", "CHANGE_STRINGS 15:13 \"!\" -> \"\"", "CHANGE_STRINGS 15:18 `` -> \"gomagi\""},
+		},
+		{
+			name:  "a literal inside a constant len, of a type parameter, converted to one, or an index of a slice literal stays",
+			src:   "package p\n\nvar p *int\n\nvar n = len([2]int{*p, 1})\n\nfunc v[T ~uint8]() T { return 255 }\n\nfunc c[T ~complex128]() T { return T(1) }\n\nvar names = []string{1: \"one\"}\n",
+			kinds: []Kind{ChangeNumbers},
+		},
+		{
 			name:  "a true shadowed by a variable is no literal",
 			src:   "package p\n\nfunc f() bool {\n\ttrue := 1 > 2\n\treturn true\n}\n",
 			kinds: []Kind{InvertBooleans},
@@ -68,6 +79,43 @@ func TestFindChecksANumberWhoseChangeCanClash(t *testing.T) {
 	for k, w := range want {
 		if g, ok := got[k]; !ok || g != w {
 			t.Errorf("%s: CheckEach = %t (found %t), want %t; all %v", k, g, ok, w, got)
+		}
+	}
+}
+
+// TestFindChecksABooleanKeyAndAMakeArgument: a boolean key made equal to
+// another, and a length made larger than a constant capacity, compile in
+// no separate build.
+func TestFindChecksABooleanKeyAndAMakeArgument(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nvar labels = map[bool]string{false: \"off\", true: \"on\"}\n\nfunc buffer() []byte { return make([]byte, 1, 4) }\n"
+	found := 0
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers, InvertBooleans) {
+		if s.Shape != ShapeNumber && s.Shape != ShapeForce {
+			continue
+		}
+		found++
+		if !s.CheckEach {
+			t.Errorf("%s at %d:%d: CheckEach = false, want true", s.Text, s.Line, s.Column)
+		}
+	}
+	if found != 4 {
+		t.Errorf("found %d literal sites, want 4: two keys and two arguments of make", found)
+	}
+}
+
+func TestApplyStringMutant(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(s string) bool {\n\treturn s == \"yes\"\n}\n"
+	want := "package p\n\nfunc f(s string) bool {\n\treturn s == \"\"\n}\n"
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeStrings) {
+		for _, m := range s.Mutants {
+			if m.Kind != ChangeStrings {
+				continue
+			}
+			if got := string(Apply([]byte(src), &s, m)); got != want {
+				t.Errorf("Apply:\n got %q\nwant %q", got, want)
+			}
 		}
 	}
 }

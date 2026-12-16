@@ -6,19 +6,17 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 // literalSite finds the site of the literal n, with parents stack, that
-// InvertBooleans or ChangeNumbers makes. A literal in a constant
+// InvertBooleans, ChangeNumbers or ChangeStrings makes. A literal in a constant
 // declaration, an array length or a larger constant expression is left
 // alone: there no call can stand, and a call inside a constant expression
 // would make the compiler compute the rest of it in a fixed type rather
 // than exactly.
 func (f *finder) literalSite(n ast.Expr, stack []ast.Node) (Site, bool) {
-	if len(stack) == 0 || constantContext(n, stack) {
-		return Site{}, false
-	}
-	if p, ok := stack[len(stack)-1].(ast.Expr); ok && f.info.Types[p].Value != nil {
+	if len(stack) == 0 || constantContext(n, stack) || f.insideConstant(stack) || f.fixedPlace(n, stack) {
 		return Site{}, false
 	}
 	switch n := n.(type) {
@@ -30,8 +28,51 @@ func (f *finder) literalSite(n ast.Expr, stack []ast.Node) (Site, bool) {
 		if (n.Kind == token.INT || n.Kind == token.FLOAT) && slices.Contains(f.optional, ChangeNumbers) {
 			return f.changeNumber(n, stack)
 		}
+		if n.Kind == token.STRING && slices.Contains(f.optional, ChangeStrings) {
+			return f.changeString(n, stack)
+		}
 	}
 	return Site{}, false
+}
+
+// insideConstant reports whether an expression around the literal, up to
+// the statement that holds it, has a constant value. A call there would
+// make the compiler evaluate at run time what it never evaluated, such as
+// the elements of an array whose len is constant.
+func (f *finder) insideConstant(stack []ast.Node) bool {
+	for _, p := range slices.Backward(stack) {
+		e, ok := p.(ast.Expr)
+		if !ok {
+			return false
+		}
+		if f.info.Types[e].Value != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// fixedPlace reports whether the literal n, with parents stack, stands
+// where a call cannot or where a helper cannot keep its type: the index of
+// an element of an array or slice literal, which must be constant, and the
+// operand of a conversion to a type parameter, which converts only an
+// untyped constant to every type the parameter allows.
+func (f *finder) fixedPlace(n ast.Expr, stack []ast.Node) bool {
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.KeyValueExpr:
+		if p.Key != n || len(stack) < 2 {
+			return false
+		}
+		switch f.info.TypeOf(stack[len(stack)-2].(ast.Expr)).Underlying().(type) {
+		case *types.Array, *types.Slice:
+			return true
+		}
+	case *ast.CallExpr:
+		tv := f.info.Types[p.Fun]
+		_, param := types.Unalias(tv.Type).(*types.TypeParam)
+		return tv.IsType() && param
+	}
+	return false
 }
 
 // invertBoolean makes the predeclared true or false n the other.
@@ -44,6 +85,8 @@ func (f *finder) invertBoolean(n *ast.Ident, stack []ast.Node) (Site, bool) {
 	to := n.Name == "false"
 	s.Text, s.Replacement = n.Name, forcedText(to)
 	s.Mutants = []Mutant{{Kind: InvertBooleans, Forced: forcedText(to)}}
+	// Two keys of a map made equal do not compile.
+	s.CheckEach = checkedPlace(n, stack)
 	return s, true
 }
 
@@ -52,7 +95,9 @@ func (f *finder) invertBoolean(n *ast.Ident, stack []ast.Node) (Site, bool) {
 // a capacity, an index or a shift count rejects, and a divisor of 1 made 0.
 func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 	tv := f.info.Types[n]
-	if tv.Value == nil {
+	// A value of a type parameter can overflow in one type of its
+	// constraint and not in another, which a separate build rejects.
+	if _, param := types.Unalias(tv.Type).(*types.TypeParam); tv.Value == nil || param {
 		return Site{}, false
 	}
 	s := f.newSite(ShapeNumber, n.Kind, n.Pos(), n.End(), n.Pos())
@@ -75,6 +120,27 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 	return s, len(s.Mutants) > 0
 }
 
+// changeString makes the string literal n empty, or "gomagi" when it is
+// empty. A raw string over several lines is left alone: the one-at-a-time
+// build would replace it on fewer lines. Import paths and struct tags have
+// no value and are left alone too.
+func (f *finder) changeString(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
+	tv := f.info.Types[n]
+	if tv.Value == nil || strings.Contains(n.Value, "\n") {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeString, n.Kind, n.Pos(), n.End(), n.Pos())
+	s.Text, s.Replacement = shorten(n.Value), `""`
+	if constant.StringVal(tv.Value) == "" {
+		s.Replacement = `"gomagi"`
+	}
+	f.nameResult(&s, n)
+	s.Mutants = []Mutant{{Kind: ChangeStrings}}
+	// Two cases or keys made equal do not compile.
+	s.CheckEach = checkedPlace(n, stack)
+	return s, true
+}
+
 // divisor reports whether n is the right operand of a division or a
 // remainder.
 func divisor(n ast.Expr, stack []ast.Node) bool {
@@ -88,7 +154,7 @@ func divisor(n ast.Expr, stack []ast.Node) bool {
 }
 
 // checkedPlace reports whether n is a case of a switch, a key of a
-// composite literal or an index, where a changed value can clash with
+// composite literal, an index or an argument of make, where a changed value can clash with
 // another or fall out of range at compile time.
 func checkedPlace(n ast.Expr, stack []ast.Node) bool {
 	switch p := stack[len(stack)-1].(type) {
@@ -98,6 +164,10 @@ func checkedPlace(n ast.Expr, stack []ast.Node) bool {
 		return p.Key == n
 	case *ast.IndexExpr, *ast.SliceExpr:
 		return true
+	case *ast.CallExpr:
+		// make rejects a constant length over a constant capacity.
+		fun, ok := ast.Unparen(p.Fun).(*ast.Ident)
+		return ok && fun.Name == "make"
 	}
 	return false
 }

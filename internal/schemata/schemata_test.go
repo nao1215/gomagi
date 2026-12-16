@@ -920,7 +920,7 @@ func received(ch chan int) (v int) {
 	checkEveryRewrite(t, src, mutant.RemoveAssignments)
 }
 
-func TestRewriteConditionSites(t *testing.T) {
+func TestRewriteValueSites(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -945,6 +945,24 @@ func TestRewriteConditionSites(t *testing.T) {
 			src:  "package p\n\nfunc f(ok bool) bool {\n\treturn !ok\n}\n",
 			kind: mutant.RemoveNot,
 			want: "package p\n\nfunc f(ok bool) bool {\n\treturn _gomagiNot(1, ok)\n}\n",
+		},
+		{
+			name: "a number becomes a call in its own type",
+			src:  "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn 15\n}\n",
+			kind: mutant.ChangeNumbers,
+			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 15, 15 + 1, 15 - 1)\n}\n",
+		},
+		{
+			name: "a string becomes a call in its own type",
+			src:  "package p\n\ntype key string\n\nfunc f() key {\n\treturn \"id\"\n}\n",
+			kind: mutant.ChangeStrings,
+			want: "package p\n\ntype key string\n\nfunc f() key {\n\treturn _gomagiStr[key](1, \"id\", \"\")\n}\n",
+		},
+		{
+			name: "a boolean literal is forced to the other",
+			src:  "package p\n\nfunc f() bool {\n\treturn true\n}\n",
+			kind: mutant.InvertBooleans,
+			want: "package p\n\nfunc f() bool {\n\treturn _gomagiForce(0, 1, true)\n}\n",
 		},
 	}
 	for _, c := range cases {
@@ -1006,44 +1024,10 @@ func wanted(a, b bool) bool { return a || b }
 	}
 }
 
-func TestRewriteLiteralSites(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		src  string
-		kind mutant.Kind
-		want string
-	}{
-		{
-			name: "a number becomes a call in its own type",
-			src:  "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn 15\n}\n",
-			kind: mutant.ChangeNumbers,
-			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 15)\n}\n",
-		},
-		{
-			name: "a boolean literal is forced to the other",
-			src:  "package p\n\nfunc f() bool {\n\treturn true\n}\n",
-			kind: mutant.InvertBooleans,
-			want: "package p\n\nfunc f() bool {\n\treturn _gomagiForce(0, 1, true)\n}\n",
-		},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			got := rewrite(t, c.src, c.kind)
-			if got != c.want {
-				t.Errorf("Rewrite:\n got %q\nwant %q", got, c.want)
-			}
-			if err := checkWithRuntime(t, got); err != nil {
-				t.Errorf("rewritten source does not type-check: %v\n%s", err, got)
-			}
-		})
-	}
-}
-
-// TestRewriteLiteralSitesCompile changes numbers and booleans where Go puts
-// them: typed and untyped contexts, a shift, a slice expression, a case, a
-// map key, a float, a package variable, a function literal and a call.
+// TestRewriteLiteralSitesCompile changes numbers, booleans and strings
+// where Go puts them: typed and untyped contexts, a shift, a slice expression, a case, a
+// map key, a float, a package variable, a function literal, a call and a
+// named string type.
 func TestRewriteLiteralSitesCompile(t *testing.T) {
 	t.Parallel()
 	src := `package p
@@ -1074,8 +1058,20 @@ func pick(n int, b []byte, m map[int]string, l level) (string, error) {
 	}
 	return "", nil
 }
+
+func exact() float32 { return 16777217 }
+
+type tag string
+
+func known(t tag) bool {
+	switch t {
+	case "a", "b":
+		return true
+	}
+	return t == "" || t+"x" == tag("yx")
+}
 `
-	for _, kind := range []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans} {
+	for _, kind := range []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans, mutant.ChangeStrings} {
 		checkEveryRewrite(t, src, kind)
 	}
 }

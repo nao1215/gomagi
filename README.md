@@ -119,23 +119,26 @@ Every run makes the first eleven kinds, which have the same names as in gremlins
 | `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes |
 | `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes |
 | `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | no | no |
-| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | no | no |
-| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | opt-in | no | no |
+| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | yes | no |
+| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | opt-in | yes | no |
 | `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | opt-in | yes | yes |
 | `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | opt-in | yes | yes |
 | `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | opt-in | yes | yes |
 | `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes |
-| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | no | no |
+| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | yes | no |
 | A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no |
-| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | no | no |
+| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | yes, one result at a time | no |
 | The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no |
 | An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | no | yes | no |
 | `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes |
-| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's, `false` only | partial: a loop's, `false` only |
-| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | no | no |
-| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | no | no |
+| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's `false`, and an `err` check's | partial: a loop's, `false` only |
+| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | partial: in `if`, `for`, `&&` and `\|\|` | no |
+| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | partial: assigned values and call arguments | no |
 | A number literal changes by one (`CHANGE_NUMBERS`) | opt-in | no | yes | yes |
+| A string literal becomes `""` (`CHANGE_STRINGS`) | opt-in | no | partial: in `==` and `!=` | no |
 | A `break` goes first in a `range` loop | no | no | yes | yes |
+
+go-mutesting also turns `defer f()` and `go f()` into `f()`, drops a field of a composite literal, passes `nil` for a `context.Context`, turns `%w` into `%v` in `Errorf` and makes `recover()` return `nil`.
 
 ## Critical packages
 

@@ -303,7 +303,7 @@ func edits(s *mutant.Site) []edit {
 		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "if !_gomagiOn(" + ids + ") { "}, {offset: s.End, class: closer, span: span + 1, text: " }"}}
 	case mutant.ShapeReturn:
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}
-	case mutant.ShapeForce, mutant.ShapeNot, mutant.ShapeNumber:
+	case mutant.ShapeForce, mutant.ShapeNot, mutant.ShapeNumber, mutant.ShapeString:
 		return valueEdits(s, op, span)
 	}
 	return nil
@@ -327,23 +327,30 @@ func assignEdits(s *mutant.Site, op edit, span int) []edit {
 }
 
 // valueEdits returns the edits of a site s whose mutants replace a value:
-// a ShapeForce, a ShapeNot or a ShapeNumber site, whose operator edit is op
+// a ShapeForce, a ShapeNot, a ShapeNumber or a ShapeString site, whose operator edit is op
 // and whose expression spans span bytes.
 func valueEdits(s *mutant.Site, op edit, span int) []edit {
 	if s.Shape == mutant.ShapeNot {
 		op.text = "_gomagiNot(" + idList(s.Mutants) + ", "
 		return []edit{op, {offset: s.End, class: closer, span: span, text: ")"}}
 	}
+	if s.Shape == mutant.ShapeString {
+		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiStr", s.TypeArg) + "(" + idList(s.Mutants) + ", "}, {offset: s.End, class: closer, span: span, text: ", " + s.Replacement + ")"}}
+	}
 	if s.Shape == mutant.ShapeNumber {
+		// The changed values are constant expressions, as in a separate
+		// build: the compiler computes them exactly before it rounds them to
+		// the literal's type. A value left out is the literal itself.
 		up, down := 0, 0
+		more, less := s.Text, s.Text
 		for _, m := range s.Mutants {
 			if m.To == token.ADD {
-				up = m.ID
+				up, more = m.ID, s.Text+" + 1"
 			} else {
-				down = m.ID
+				down, less = m.ID, s.Text+" - 1"
 			}
 		}
-		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiNum", s.TypeArg) + "(" + strconv.Itoa(up) + ", " + strconv.Itoa(down) + ", "}, {offset: s.End, class: closer, span: span, text: ")"}}
+		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiNum", s.TypeArg) + "(" + strconv.Itoa(up) + ", " + strconv.Itoa(down) + ", "}, {offset: s.End, class: closer, span: span, text: ", " + more + ", " + less + ")"}}
 	}
 	// The site of the operator that makes the value, such as a < b or
 	// a && b, has the same span: one more byte puts the call around it.
