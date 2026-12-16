@@ -113,32 +113,32 @@ Each LIVED line is a change no test noticed, with the tests that ran it. The sco
 
 Every run makes the first eleven kinds, which have the same names as in gremlins. `--include-mutators` adds the others, and `--include-mutators all` adds all of them. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
-| Change | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
-|---|---|---|---|---|
-| `+` and `-`, `*` and `/` swap (`ARITHMETIC_BASE`) | yes | yes | yes | yes |
-| `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes |
-| `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes |
-| `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | no | no |
-| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | yes | no |
-| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | opt-in | yes | no |
-| `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | opt-in | yes | yes |
-| `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | opt-in | yes | yes |
-| `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | opt-in | yes | yes |
-| `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes |
-| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | yes | no |
-| A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no |
-| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | yes, one result at a time | no |
-| The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no |
-| An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | no | yes | no |
-| `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes |
-| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's `false`, and an `err` check's | partial: a loop's, `false` only |
-| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | partial: in `if`, `for`, `&&` and `\|\|` | no |
-| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | partial: assigned values and call arguments | no |
-| A number literal changes by one (`CHANGE_NUMBERS`) | opt-in | no | yes | yes |
-| A string literal becomes `""` (`CHANGE_STRINGS`) | opt-in | no | partial: in `==` and `!=` | no |
-| A `break` goes first in a `range` loop | no | no | yes | yes |
+| Change | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 | gomu 0.3.0 |
+|---|---|---|---|---|---|
+| `+` and `-`, `*` and `/` swap (`ARITHMETIC_BASE`) | yes | yes | yes | yes | yes |
+| `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes | yes |
+| `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes | yes |
+| `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | no | no | yes |
+| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | yes | no | yes |
+| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | opt-in | yes | no | yes |
+| `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | opt-in | yes | yes | yes |
+| `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | opt-in | yes | yes | yes |
+| `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | opt-in | yes | yes | yes |
+| `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes | yes |
+| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | yes | no | no |
+| A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no | yes |
+| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | yes, one result at a time | no | partial: a literal result, and an `err` becomes `nil` |
+| The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no | yes |
+| An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | no | yes | no | yes |
+| `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes | no |
+| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's `false`, and an `err` check's | partial: a loop's, `false` only | partial: an `if`'s and a loop's, no `switch` case |
+| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | partial: in `if`, `for`, `&&` and `\|\|` | no | yes |
+| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | partial: assigned values and call arguments | no | partial: in a `return` |
+| A number literal changes by one (`CHANGE_NUMBERS`) | opt-in | no | yes | yes | partial: integers only |
+| A string literal becomes `""` (`CHANGE_STRINGS`) | opt-in | no | partial: in `==` and `!=` | no | yes |
+| A `break` goes first in a `range` loop | no | no | yes | yes | no |
 
-go-mutesting also turns `defer f()` and `go f()` into `f()`, drops a field of a composite literal, passes `nil` for a `context.Context`, turns `%w` into `%v` in `Errorf` and makes `recover()` return `nil`.
+go-mutesting also turns `defer f()` and `go f()` into `f()`, drops a field of a composite literal, passes `nil` for a `context.Context`, turns `%w` into `%v` in `Errorf` and makes `recover()` return `nil`. gomu also removes `defer`, `go` and channel sends, and swaps arithmetic operators and comparisons in more ways, such as `+` into `*` and `==` into `<`.
 
 ## Critical packages
 
