@@ -283,15 +283,7 @@ func edits(s *mutant.Site) []edit {
 		op.text = "if _gomagiOn(" + ids + ") { " + other + " } else { " + s.Op.String() + " }"
 		return []edit{op}
 	case mutant.ShapeAssign:
-		op.text = "),"
-		switch {
-		case s.Concat:
-			return []edit{ins(s.Start, prefix, "_gomagiStrAddAssign("+ids+", &("), op, ins(s.End, closer, ")")}
-		case s.Op == token.REM_ASSIGN:
-			// %= has only the removal mutant.
-			return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", &("), op, ins(s.End, closer, ")")}
-		}
-		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+pairIDs(s.Mutants, mutant.RemoveSelfAssignments)+", &("), op, ins(s.End, closer, ")")}
+		return assignEdits(s, op, span)
 	case mutant.ShapeEquality:
 		return []edit{ins(s.Start, prefix, "(("), ins(s.End, closer, ") != _gomagiOn("+ids+"))")}
 	case mutant.ShapeIncDec:
@@ -311,8 +303,47 @@ func edits(s *mutant.Site) []edit {
 		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "if !_gomagiOn(" + ids + ") { "}, {offset: s.End, class: closer, span: span + 1, text: " }"}}
 	case mutant.ShapeReturn:
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}
+	case mutant.ShapeForce, mutant.ShapeNot:
+		return conditionEdits(s, op, span)
 	}
 	return nil
+}
+
+// assignEdits returns the edits of a ShapeAssign site s, whose operator
+// edit is op and whose statement spans span bytes.
+func assignEdits(s *mutant.Site, op edit, span int) []edit {
+	op.text = "),"
+	ids := idList(s.Mutants)
+	name := helperNames[s.Op]
+	switch {
+	case s.Concat:
+		name = "_gomagiStrAddAssign"
+	case s.Op == token.REM_ASSIGN:
+		// %= has only the removal mutant.
+	default:
+		ids = pairIDs(s.Mutants, mutant.RemoveSelfAssignments)
+	}
+	return []edit{{offset: s.Start, class: prefix, span: span, text: name + "(" + ids + ", &("}, op, {offset: s.End, class: closer, span: span, text: ")"}}
+}
+
+// conditionEdits returns the edits of a ShapeForce or a ShapeNot site s,
+// whose operator edit is op and whose expression spans span bytes.
+func conditionEdits(s *mutant.Site, op edit, span int) []edit {
+	if s.Shape == mutant.ShapeNot {
+		op.text = "_gomagiNot(" + idList(s.Mutants) + ", "
+		return []edit{op, {offset: s.End, class: closer, span: span, text: ")"}}
+	}
+	// The site of the operator that makes the value, such as a < b or
+	// a && b, has the same span: one more byte puts the call around it.
+	t, f := 0, 0
+	for _, m := range s.Mutants {
+		if m.Forced == "true" {
+			t = m.ID
+		} else {
+			f = m.ID
+		}
+	}
+	return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "_gomagiForce(" + strconv.Itoa(t) + ", " + strconv.Itoa(f) + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
 }
 
 func helper(name, typeArg string) string {

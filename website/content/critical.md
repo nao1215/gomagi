@@ -24,7 +24,7 @@ The calc package is not critical, so its survivor gets no reason and it gets no 
 
 ## What gomagi changes
 
-In a package `--critical` names, gomagi makes the four kinds `--include-mutators` otherwise asks for: it removes calls (`REMOVE_CALLS`) and assignments (`REMOVE_ASSIGNMENTS`), empties the body of each `if`, `else`, loop and `case` (`REMOVE_BLOCKS`), and makes each `return` return the zero values (`ZERO_RETURNS`). An emptied refusal, or an error turned into `nil`, lets the caller a check should stop go on. `--exclude-mutators` leaves a kind out in these packages too. Other packages get the same mutants as without `--critical`.
+In a package `--critical` names, gomagi makes the four kinds of statements `--include-mutators` otherwise asks for: it removes calls (`REMOVE_CALLS`) and assignments (`REMOVE_ASSIGNMENTS`), empties the body of each `if`, `else`, loop and `case` (`REMOVE_BLOCKS`), and makes each `return` return the zero values (`ZERO_RETURNS`). An emptied refusal, or an error turned into `nil`, lets the caller a check should stop go on. `--exclude-mutators` leaves a kind out in these packages too. Other packages get the same mutants as without `--critical`.
 
 A survivor of a critical package gets a reason from one more build and one more run of the package's tests without a mutant. A mutant compiled on its own, such as one of `m[k] += n`, gets none, and `--covering-only` gives none. A pattern that names no package stops the run, so a mistyped one does not pass for a package tested hard.
 

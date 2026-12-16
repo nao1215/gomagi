@@ -579,12 +579,45 @@ func TestRunMakesTheBlockOfAnAssignmentLeftOut(t *testing.T) {
 	}
 }
 
+// TestRunSwitchesTheConditionKindsAsSeparateBuildsDo: forced conditions,
+// dropped operands and dropped negations run in the shared binary, give
+// the outcome of a build of their own, and find the case the tests leave
+// out, which the default kinds miss.
+func TestRunSwitchesTheConditionKindsAsSeparateBuildsDo(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "conditions", Options{Verify: 100, Enable: []mutant.Kind{mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Status{
+		"7:5 FORCE_CONDITIONS true":      Killed,
+		"7:5 FORCE_CONDITIONS false":     Killed,
+		"10:9 REMOVE_OPERANDS !locked":   Killed,
+		"10:15 INVERT_LOGICAL ||":        Killed,
+		"10:18 REMOVE_OPERANDS owner":    Lived,
+		"10:18 REMOVE_NOT locked":        Killed,
+		"16:14 FORCE_CONDITIONS true":    Killed,
+		"16:14 FORCE_CONDITIONS false":   Killed,
+		"16:16 CONDITIONALS_BOUNDARY <=": Killed,
+		"16:16 CONDITIONALS_NEGATION >=": Killed,
+		"16:28 INCREMENT_DECREMENT --":   Killed,
+		"17:6 FORCE_CONDITIONS true":     Killed,
+		"17:6 FORCE_CONDITIONS false":    Killed,
+		"17:12 CONDITIONALS_BOUNDARY >=": Killed,
+		"17:12 CONDITIONALS_NEGATION <=": Killed,
+		"18:5 INCREMENT_DECREMENT --":    Killed,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo: a removed call and a
 // return of zero values run in the shared binary, and every one of them
 // gives the outcome of a build of its own.
 func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 	t.Parallel()
-	got, err := run(t, "statements", Options{Verify: 100, Enable: mutant.Optional})
+	got, err := run(t, "statements", Options{Verify: 100, Enable: mutant.StatementKinds})
 	if err != nil {
 		t.Fatal(err)
 	}

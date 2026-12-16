@@ -112,8 +112,8 @@ type Options struct {
 	Enable []mutant.Kind
 	// Critical lists the patterns, resolved from Dir like Patterns, of the
 	// packages to test hardest, such as those that refuse callers. In their
-	// files every kind of mutant.Optional is made even when Enable leaves
-	// it out, unless Disable lists it, every mutant is marked Critical, and
+	// files every kind of mutant.StatementKinds is made even when Enable
+	// leaves it out, unless Disable lists it, every mutant is marked Critical, and
 	// a survivor gets a reason. A pattern that names no package fails the
 	// run.
 	Critical []string
@@ -229,7 +229,10 @@ func reachedEffect(k mutant.Kind) Effect {
 	case mutant.RemoveCalls, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical:
 		return EffectRan
 	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
-		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments:
+		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
+		// A forced condition or operand and a dropped ! are noted only
+		// where the value they give differs from the original's.
+		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot:
 	}
 	return EffectChanged
 }
@@ -305,7 +308,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	// An optional kind left out is not made at all, so another kind that
 	// would make the same mutant makes it instead.
 	keep.Optional = slices.DeleteFunc(slices.Clone(o.Enable), func(k mutant.Kind) bool { return slices.Contains(o.Disable, k) })
-	keep.CriticalKinds = slices.DeleteFunc(slices.Clone(mutant.Optional), func(k mutant.Kind) bool { return slices.Contains(o.Disable, k) })
+	keep.CriticalKinds = slices.DeleteFunc(slices.Clone(mutant.StatementKinds), func(k mutant.Kind) bool { return slices.Contains(o.Disable, k) })
 	// go list answers while the packages load; a run that ends first stops it.
 	listing, stopListing := context.WithCancel(ctx)
 	defer stopListing()

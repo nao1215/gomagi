@@ -232,6 +232,23 @@ func _gomagiLor(id int, x bool, y func() bool) bool {
 	return x || y()
 }
 
+// _gomagiForce is x. Forcing it to the value it has changes nothing, so
+// only the other mutant is noted.
+func _gomagiForce(t, f int, x bool) bool {
+	if x {
+		_gomagiOn(f)
+	} else {
+		_gomagiOn(t)
+	}
+	return x
+}
+
+// _gomagiNot is !x, whose mutant always gives another value.
+func _gomagiNot(id int, x bool) bool {
+	_gomagiOn(id)
+	return !x
+}
+
 func _gomagiRemAssign[T _gomagiInteger](rem int, p *T, y T) {
 	if _gomagiNoted[rem] {
 		*p %%= y
