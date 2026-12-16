@@ -52,6 +52,8 @@ jobs:
           - gobwas/glob
           - valyala/fastjson
           - urfave/cli
+          - mpyw/collect
+          - mpyw/declscope
         # These take 10 to 40 minutes on Linux, too close to the job's limit
         # on the slower macOS and Windows runners.
         exclude:
@@ -61,6 +63,8 @@ jobs:
           - {os: windows-latest, module: go-chi/chi}
           - {os: windows-latest, module: tidwall/gjson}
           - {os: windows-latest, module: sergi/go-diff}
+          - {os: macos-latest, module: mpyw/declscope}
+          - {os: windows-latest, module: mpyw/declscope}
           # Its TestPatternMatch checks each pattern against filepath.Match,
           # which treats a backslash as a path separator on Windows, so the
           # suite fails there without gomagi.
