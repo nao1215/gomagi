@@ -14,13 +14,13 @@ func TestFindConditionMutants(t *testing.T) {
 		want  []string
 	}{
 		{
-			name:  "the condition of an if, a for and a case of a switch without a tag becomes true and false",
+			name:  "the condition of an if and a case of a switch without a tag becomes true and false, and of a for false",
 			src:   "package p\n\nfunc f(n int, ok bool) int {\n\tif ok {\n\t\tn++\n\t}\n\tfor n > 9 {\n\t\tn--\n\t}\n\tswitch {\n\tcase n < 0, ok:\n\t\treturn 0\n\t}\n\treturn n\n}\n",
 			kinds: []Kind{ForceConditions},
 			want: []string{
 				"FORCE_CONDITIONS 4:5 ok -> true",
 				"FORCE_CONDITIONS 4:5 ok -> false",
-				"FORCE_CONDITIONS 7:6 n > 9 -> true",
+				// A loop whose condition is true would not end.
 				"FORCE_CONDITIONS 7:6 n > 9 -> false",
 				"FORCE_CONDITIONS 11:7 n < 0 -> true",
 				"FORCE_CONDITIONS 11:7 n < 0 -> false",

@@ -596,7 +596,6 @@ func TestRunSwitchesTheConditionKindsAsSeparateBuildsDo(t *testing.T) {
 		"10:15 INVERT_LOGICAL ||":        Killed,
 		"10:18 REMOVE_OPERANDS owner":    Lived,
 		"10:18 REMOVE_NOT locked":        Killed,
-		"16:14 FORCE_CONDITIONS true":    Killed,
 		"16:14 FORCE_CONDITIONS false":   Killed,
 		"16:16 CONDITIONALS_BOUNDARY <=": Killed,
 		"16:16 CONDITIONALS_NEGATION >=": Killed,

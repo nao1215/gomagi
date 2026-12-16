@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- Three kinds of mutant that change a condition as a whole, made only when `--include-mutators` names them: `remove-operands` turns `a && b` into `a` and into `b`, and the same for `||`; `force-conditions` makes the condition of an `if`, a `for` or a case of a `switch` without a tag `true` and `false`; `remove-not` turns `!x` into `x`. They find a check no test makes fail, such as the `!locked` of `owner && !locked` when no test locks the item, which the operator kinds miss. Like the others they switch at run time in the shared test binary; the dropped operand and the forced condition still run, so what they call and declare stays as it was. `--critical` makes the same four kinds as before.
+- Three kinds of mutant that change a condition as a whole, made only when `--include-mutators` names them: `remove-operands` turns `a && b` into `a` and into `b`, and the same for `||`; `force-conditions` makes the condition of an `if` or a case of a `switch` without a tag `true` and `false`, and that of a `for` `false`, as a loop whose condition is true would not end; `remove-not` turns `!x` into `x`. They find a check no test makes fail, such as the `!locked` of `owner && !locked` when no test locks the item, which the operator kinds miss. Like the others they switch at run time in the shared test binary; the dropped operand and the forced condition still run, so what they call and declare stays as it was. `--critical` makes the same four kinds as before.
 - `--include-mutators all` makes every kind a run leaves out unless asked, now and as kinds are added.
 
 ### Fixed

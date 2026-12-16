@@ -24,7 +24,7 @@ Every run makes the first eleven kinds. Their names are those of gremlins, so re
 | `REMOVE_BLOCKS` | the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` or in a package `--critical` names |
 | `REMOVE_ASSIGNMENTS` | an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments` or in a package `--critical` names |
 | `REMOVE_OPERANDS` | `a && b` becomes `a` and `b`, the same for `\|\|`; the dropped operand still runs where it ran; only with `--include-mutators remove-operands` |
-| `FORCE_CONDITIONS` | the condition of an `if`, a `for` or a case of a `switch` without a tag becomes `true` and `false`, after it runs; only with `--include-mutators force-conditions` |
+| `FORCE_CONDITIONS` | the condition of an `if` or a case of a `switch` without a tag becomes `true` and `false`, and that of a `for` `false`, after it runs; only with `--include-mutators force-conditions` |
 | `REMOVE_NOT` | `!x` becomes `x`; only with `--include-mutators remove-not` |
 <!-- END GENERATED: mutants -->
 

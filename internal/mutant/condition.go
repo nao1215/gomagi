@@ -25,7 +25,8 @@ func (f *finder) forced(n ast.Node, stack []ast.Node) (Site, bool) {
 		return Site{}, false
 	}
 	if f.condition(e, stack) && slices.Contains(f.optional, ForceConditions) {
-		return f.forceCondition(e, stack)
+		_, loop := stack[len(stack)-1].(*ast.ForStmt)
+		return f.forceCondition(e, stack, loop)
 	}
 	return Site{}, false
 }
@@ -55,13 +56,15 @@ func (f *finder) taglessCase(c *ast.CaseClause, e ast.Expr, stack []ast.Node) bo
 }
 
 // forceCondition makes the condition e true and false, leaving out the
-// value a constant condition has already.
-func (f *finder) forceCondition(e ast.Expr, stack []ast.Node) (Site, bool) {
+// value a constant condition has already. The condition of a loop only
+// becomes false: a loop whose condition is true would not end, which no
+// mutation testing tool makes for that reason.
+func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, bool) {
 	s := f.forceSite(e, stack)
 	s.Text = shorten(f.source(e))
 	v := f.info.Types[e].Value
 	for _, to := range []bool{true, false} {
-		if v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) == to {
+		if (v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) == to) || (loop && to) {
 			continue
 		}
 		s.Mutants = append(s.Mutants, Mutant{Kind: ForceConditions, Forced: forcedText(to)})

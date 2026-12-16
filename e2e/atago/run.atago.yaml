@@ -1221,9 +1221,9 @@ scenarios:
           stdout:
             contains:
               - "LIVED REMOVE_OPERANDS conditions.go:10:18 owner && !locked -> owner (covered by TestAllowed)"
-              - "Killed: 15, Lived: 1, Not covered: 0"
+              - "Killed: 14, Lived: 1, Not covered: 0"
           stderr:
-            contains: "example.com/conditions: verified 16 mutants against separate builds, 0 disagree"
+            contains: "example.com/conditions: verified 15 mutants against separate builds, 0 disagree"
       # all names every kind a run leaves out unless asked.
       - run:
           command: ${env:GOMAGI} run --workers 2 --include-mutators all .
@@ -1234,4 +1234,4 @@ scenarios:
           stdout:
             contains: "LIVED REMOVE_OPERANDS conditions.go:10:18 owner && !locked -> owner (covered by TestAllowed)"
           stderr:
-            contains: "example.com/conditions: 22 mutants"
+            contains: "example.com/conditions: 21 mutants"
