@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A gomagi built with an older Go than a module's go line asks for, as one installed with Go 1.26 run on a module with `go 1.27.0`, stopped with type errors such as `method must have no type parameters` and `undefined: T` that named neither the cause nor the cure: gomagi type checks code only up to the Go that built it, whatever Go the go command switches to. It now says which module needs which Go and how to install gomagi with it, as in `example.com/m needs go 1.27.0, newer than go1.26.11 that built this gomagi: install gomagi with Go 1.27.0 or newer, as in GOTOOLCHAIN=go1.27.0 go install github.com/nao1215/gomagi/cmd/gomagi@latest`.
+
 ## [0.7.5] - 2026-12-16
 
 ### Fixed

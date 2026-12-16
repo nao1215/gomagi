@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"go/build"
+	"go/version"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -89,6 +91,11 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, k
 		}
 	})
 	if len(errs) > 0 {
+		if hint := newerGo(pkgs, runtime.Version()); hint != "" {
+			// The type errors that come with it only restate it, and name
+			// neither cause nor cure.
+			return nil, fmt.Errorf("load packages: %s", hint)
+		}
 		if hint := otherModule(dir, patterns); hint != "" {
 			errs = slices.Insert(errs, 0, hint)
 		}
@@ -109,6 +116,37 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, k
 		return nil, errNoPackages
 	}
 	return out, nil
+}
+
+// newerGo returns, for the first module among pkgs and their dependencies
+// whose go line asks for a newer Go language than built is (the
+// runtime.Version of the Go that built gomagi), which module that is and how
+// to get a gomagi that reads it, and "" when there is none. go/types in
+// gomagi checks code only up to the Go that built gomagi, whatever Go the go
+// command runs.
+func newerGo(pkgs []*packages.Package, built string) string {
+	have := version.Lang(built)
+	if have == "" {
+		// A development build names no release.
+		return ""
+	}
+	var hint string
+	packages.Visit(pkgs, nil, func(p *packages.Package) {
+		if hint != "" || p.Module == nil || p.Module.GoVersion == "" {
+			return
+		}
+		need := p.Module.GoVersion
+		if version.Compare(version.Lang("go"+need), have) <= 0 {
+			return
+		}
+		toolchain := "go" + need
+		if version.Lang(toolchain) == toolchain {
+			// GOTOOLCHAIN names a release, as go1.27.0, not a language.
+			toolchain += ".0"
+		}
+		hint = fmt.Sprintf("%s needs go %s, newer than %s that built this gomagi: install gomagi with Go %s or newer, as in GOTOOLCHAIN=%s go install github.com/nao1215/gomagi/cmd/gomagi@latest", p.Module.Path, need, built, need, toolchain)
+	})
+	return hint
 }
 
 // otherModule returns, for the first pattern that names a directory in a

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/tools/go/packages"
+
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
@@ -279,6 +281,31 @@ func TestPackagesInANestedModule(t *testing.T) {
 			}
 			if len(pkgs) != 1 || pkgs[0].ImportPath != c.want {
 				t.Errorf("packages %+v, want %s only", pkgs, c.want)
+			}
+		})
+	}
+}
+
+func TestNewerGoNamesTheModuleAndTheGoToInstallWith(t *testing.T) {
+	t.Parallel()
+	pkg := func(goVersion string) []*packages.Package {
+		return []*packages.Package{{Module: &packages.Module{Path: "example.com/m", GoVersion: goVersion}}}
+	}
+	tests := []struct {
+		name, goVersion, built, want string
+	}{
+		{"a newer release", "1.27.0", "go1.26.11", "example.com/m needs go 1.27.0, newer than go1.26.11 that built this gomagi: install gomagi with Go 1.27.0 or newer, as in GOTOOLCHAIN=go1.27.0 go install github.com/nao1215/gomagi/cmd/gomagi@latest"},
+		{"a newer language", "1.27", "go1.26.11", "example.com/m needs go 1.27, newer than go1.26.11 that built this gomagi: install gomagi with Go 1.27 or newer, as in GOTOOLCHAIN=go1.27.0 go install github.com/nao1215/gomagi/cmd/gomagi@latest"},
+		{"a newer patch of the same language", "1.26.12", "go1.26.11", ""},
+		{"an older language", "1.22", "go1.26.11", ""},
+		{"no go line", "", "go1.26.11", ""},
+		{"a development build", "1.27.0", "devel go1.28-abcdef", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := newerGo(pkg(tt.goVersion), tt.built); got != tt.want {
+				t.Errorf("newerGo(%q, %q) = %q, want %q", tt.goVersion, tt.built, got, tt.want)
 			}
 		})
 	}
