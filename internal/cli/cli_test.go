@@ -638,3 +638,22 @@ func TestActionsWritesTheSummaryAndTheOutputs(t *testing.T) {
 		t.Errorf("stderr: %q", stderr.String())
 	}
 }
+
+// TestResolvedThroughALinkAboveAMissingPath: the links above a path that
+// does not exist are resolved, as macOS names its temporary directory by
+// /var, a link to /private/var.
+func TestResolvedThroughALinkAboveAMissingPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real")
+	if err := os.Mkdir(target, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	base := resolved(dir)
+	if got, want := resolved(filepath.Join(dir, "link", "missing", "a.go")), filepath.Join(base, "real", "missing", "a.go"); got != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}

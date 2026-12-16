@@ -634,13 +634,18 @@ func headSHA(path string) string {
 	return event.PullRequest.Head.SHA
 }
 
-// resolved returns path with its symbolic links resolved, or path itself
-// when they cannot be.
+// resolved returns path with its symbolic links resolved, as /var is
+// /private/var on macOS. Where path does not exist, those of the nearest
+// directory above it that does are.
 func resolved(path string) string {
 	if r, err := filepath.EvalSymlinks(path); err == nil {
 		return r
 	}
-	return path
+	dir := filepath.Dir(path)
+	if dir == path {
+		return path
+	}
+	return filepath.Join(resolved(dir), filepath.Base(path))
 }
 
 // actions writes, in GitHub Actions, the Markdown report to the summary of
