@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -392,9 +393,13 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	if r.TestLog != "" {
 		args = append(slices.Clone(args), "-test.testlogfile", r.TestLog)
 	}
+	goroot, err := goRoot(ctx, r.Dir)
+	if err != nil {
+		return Result{}, err
+	}
 	cmd := exec.CommandContext(ctx, r.Bin, args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
-	cmd.Env = append(inherited(), r.Env...)
+	cmd.Env = append(inherited(goroot), r.Env...)
 	if r.Dir != "" {
 		// As under go test, PWD names the directory the test runs in. An
 		// inherited one names another, and a go command the test starts
@@ -501,20 +506,27 @@ func settle(res Result, bin string, cmd *exec.Cmd, err error, exceeded, stopped 
 // keeps a failing run from writing a fail file under testdata, which every
 // later run of the property replays first, those of other mutants
 // included; with the seed fixed, a repeat reproduces the failure without it.
-func inherited() []string {
+//
+// As go test does, it puts goroot's bin first in PATH and sets GOROOT to
+// goroot, the Go that builds the test binary, so that a test that starts
+// the go command, as analysistest does, gets that Go and not an older one
+// the environment names when the module's go line made the go command
+// switch toolchains.
+func inherited(goroot string) []string {
 	var env []string
 	seeded := false
 	for _, kv := range os.Environ() {
 		// Windows reads the names of variables in any case.
 		name, _, _ := strings.Cut(kv, "=")
 		switch name = strings.ToUpper(name); name {
-		case "GOCOVERDIR", "GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "RAPID_SHRINKTIME", "RAPID_NOFAILFILE":
+		case "GOCOVERDIR", "GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "RAPID_SHRINKTIME", "RAPID_NOFAILFILE", "GOROOT", "PATH":
 			continue
 		case "RAPID_SEED":
 			seeded = true
 		}
 		env = append(env, kv)
 	}
+	env = append(env, "GOROOT="+goroot, "PATH="+filepath.Join(goroot, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env = append(env, "RAPID_SHRINKTIME=0s", "RAPID_NOFAILFILE=true")
 	if !seeded {
 		env = append(env, "RAPID_SEED=1")
@@ -827,6 +839,34 @@ func (p listedPackage) buildFiles(target string) []string {
 		}
 	}
 	return files
+}
+
+// goroots holds the GOROOT the go command reports in each directory.
+var goroots = struct {
+	sync.Mutex
+	dir map[string]string
+}{dir: map[string]string{}}
+
+// goRoot returns the GOROOT of the Go that the go command runs in dir,
+// which is a newer toolchain than the one on PATH when the go line of
+// dir's module made the go command switch. It asks the go command once
+// per directory.
+func goRoot(ctx context.Context, dir string) (string, error) {
+	goroots.Lock()
+	root, ok := goroots.dir[dir]
+	goroots.Unlock()
+	if ok {
+		return root, nil
+	}
+	out, err := goCommand(ctx, dir, "env", "GOROOT").Output()
+	if err != nil {
+		return "", fmt.Errorf("go env GOROOT: %w", err)
+	}
+	root = strings.TrimSpace(string(out))
+	goroots.Lock()
+	goroots.dir[dir] = root
+	goroots.Unlock()
+	return root, nil
 }
 
 // buildEnv are the go command's settings that change what a build of dir

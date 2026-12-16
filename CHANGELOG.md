@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-16
+
+### Fixed
+
+- A test that starts the go command, as the analysistest package of golang.org/x/tools does for a go/analysis linter, failed under gomagi when the module's go line was newer than the Go on PATH: the go command switched to the newer toolchain to build the tests, but a test binary got the environment as it was, so the test ran the older go command, `analysistest` reported `go tool not available: 'go env GOROOT' does not match runtime.GOROOT`, and the run stopped with `the tests fail before any mutation` although `go test` passed. As under `go test`, a test binary now gets the bin of the Go that builds it first in `PATH`, and `GOROOT` names that Go.
+
 ## [0.7.4] - 2026-12-15
 
 ### Fixed

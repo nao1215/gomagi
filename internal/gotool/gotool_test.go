@@ -893,6 +893,25 @@ func TestBuildFilesKeepsOnlyLocallyChangeableModules(t *testing.T) {
 	}
 }
 
+// TestInheritedGivesTheGoThatBuilds: as under go test, the bin of the Go
+// that builds the binary leads PATH and GOROOT names that Go, in place of
+// the GOROOT and PATH of gomagi's environment, whatever case names them.
+func TestInheritedGivesTheGoThatBuilds(t *testing.T) {
+	old, goroot := filepath.Join(t.TempDir(), "old"), filepath.Join(t.TempDir(), "new")
+	t.Setenv("GOROOT", old)
+	t.Setenv("PATH", filepath.Join(old, "bin"))
+	want := []string{"GOROOT=" + goroot, "PATH=" + filepath.Join(goroot, "bin") + string(os.PathListSeparator) + filepath.Join(old, "bin")}
+	var got []string
+	for _, kv := range inherited(goroot) {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains([]string{"GOROOT", "PATH"}, strings.ToUpper(k)) {
+			got = append(got, kv)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("inherited(%s) sets %q, want %q", goroot, got, want)
+	}
+}
+
 // TestInheritedDropsGomagisOwnSwitches: a variable gomagi sets for one run,
 // left in its own environment by a run that started it, reaches no test
 // binary. Windows reads a name in any case, so one in another case goes
@@ -902,7 +921,7 @@ func TestInheritedDropsGomagisOwnSwitches(t *testing.T) {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
-	for _, kv := range inherited() {
+	for _, kv := range inherited(t.TempDir()) {
 		if k, _, _ := strings.Cut(kv, "="); slices.Contains([]string{"GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "GOCOVERDIR"}, strings.ToUpper(k)) {
 			t.Errorf("inherited keeps %s", kv)
 		}

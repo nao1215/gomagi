@@ -58,11 +58,15 @@ type Worker struct {
 // a temporary directory of its own in r.TempRoot, its memory watched
 // against r.Memory. serve names the variable that holds the token.
 func StartWorker(ctx context.Context, r Run, serve string) (*Worker, error) {
+	goroot, err := goRoot(ctx, r.Dir)
+	if err != nil {
+		return nil, err
+	}
 	ctx, stop := context.WithCancel(ctx)
 	cmd := exec.CommandContext(ctx, r.Bin, r.Args...) // #nosec G204 -- r.Bin is a test binary gomagi compiled.
 	cmd.Dir = r.Dir
 	token := "gomagi-done-" + strconv.FormatInt(time.Now().UnixNano(), 36)
-	cmd.Env = append(inherited(), r.Env...)
+	cmd.Env = append(inherited(goroot), r.Env...)
 	cmd.Env = append(cmd.Env, serve+"="+token)
 	if r.Dir != "" {
 		cmd.Env = append(cmd.Env, "PWD="+r.Dir)

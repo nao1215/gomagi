@@ -308,3 +308,37 @@ scenarios:
       - assert: *clean
       - run: *strays
       - assert: *none
+
+  # Methods with type parameters, which Go 1.27 brought: the module is
+  # written in them, and a gomagi built with an older Go cannot load it.
+  - name: mpyw/collect (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/mpyw/collect src && git -C src checkout -q 8a9b75f240b29d409f3f2af95e424a699106ae63
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none
+
+  # A go/analysis linter: its tests load packages from testdata through the
+  # go command, as analysistest does, and testdata holds dozens of modules.
+  - name: mpyw/declscope (MIT)
+    steps:
+      - run:
+          shell: true
+          command: mkdir tmp && git clone -q https://github.com/mpyw/declscope src && git -C src checkout -q 16d0776c858a10cf330361f3d87ba0347ca42a2a
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run: *gomagi
+      - assert: *done
+      - run: *status
+      - assert: *clean
+      - run: *strays
+      - assert: *none

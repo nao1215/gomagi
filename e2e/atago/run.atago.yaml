@@ -1149,3 +1149,25 @@ scenarios:
             contains: "Killed: 1, Lived: 0, Not covered: 0"
           stderr:
             contains: "example.com/inner/calc: 1 mutants"
+
+  # go test puts the bin of the Go that builds a test first in PATH, so a
+  # test that starts the go command, as analysistest does, gets that Go.
+  # gomagi passed PATH on as it was, so when the go command switched to
+  # another toolchain, here the one GOTOOLCHAIN names, such a test ran the
+  # Go on PATH and failed before any mutation.
+  - name: a test that starts the go command gets the Go that builds it
+    steps:
+      - fixture: {path: goroot/go.mod, from: ../../testdata/goroot/go.mod}
+      - fixture: {path: goroot/goroot.go, from: ../../testdata/goroot/goroot.go}
+      - fixture: {path: goroot/goroot_test.go, from: ../../testdata/goroot/goroot_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: goroot
+          # Neither the Go of CI nor a newer one: the go command downloads
+          # this toolchain once and switches to it.
+          env: {GOTOOLCHAIN: go1.26.11}
+          timeout: 300s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Lived: 0, Not covered: 0"
