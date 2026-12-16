@@ -6,7 +6,8 @@
 #
 # Every count comes from the tool's own report: the status of each mutant in
 # the JSON of gomagi, and the statistics of gomu's mutation-report.json. A
-# run that failed or hit the time limit shows its exit code.
+# run that hit the 60-minute limit shows so, and one that failed its exit
+# code; the speed-up compares only runs that both ended.
 set -euo pipefail
 
 work=$(realpath "${1:?usage: gomu_summary.sh WORKDIR}")
@@ -35,10 +36,11 @@ mutants() { # target run -> mutants killed
 		;;
 	gomu*)
 		local report="$runs/$name-$run/mutation-report.json"
+		# gomu writes no report when nothing changed since its history.
 		if [ -f "$report" ]; then
 			jq -r '"\(.totalMutants) \(.statistics.killed + .statistics.timedOut)"' "$report"
 		else
-			echo "0 0"
+			echo "- -"
 		fi
 		;;
 	esac
@@ -46,30 +48,50 @@ mutants() { # target run -> mutants killed
 
 cell() { # target run -> "time (N mutants)"
 	local name=$1 run=$2 dir="$runs/$1-$2"
-	if [ ! -f "$dir/time.txt" ]; then
+	if [ ! -d "$dir" ]; then
 		echo "not run"
+		return
+	fi
+	if [ ! -f "$dir/exit.txt" ]; then
+		echo "running"
 		return
 	fi
 	local code
 	code=$(sed 's/exit=//' "$dir/exit.txt")
+	# timeout ended the run at its limit, the 60 minutes of gomu.sh.
+	if [ "$code" = 124 ]; then
+		echo "over 60m (stopped)"
+		return
+	fi
 	local t
 	t=$(duration "$(wall "$dir/time.txt")")
-	read -r total killed < <(mutants "$name" "$run")
 	if [ "$code" != 0 ]; then
 		echo "$t, exit $code"
+		return
+	fi
+	read -r total killed < <(mutants "$name" "$run")
+	if [ "$total" = - ]; then
+		echo "$t (no report)"
 		return
 	fi
 	echo "$t ($total mutants, $killed killed)"
 }
 
-ratio() { # target slower faster -> 12x
-	local a b
+ratio() { # target slower faster -> 12x, or - unless both ran to the end
+	local d a b
+	for d in "$runs/$1-$2" "$runs/$1-$3"; do
+		if [ ! -f "$d/time.txt" ] || [ "$(cat "$d/exit.txt" 2>/dev/null)" != exit=0 ]; then
+			echo -
+			return
+		fi
+	done
 	a=$(wall "$runs/$1-$2/time.txt")
 	b=$(wall "$runs/$1-$3/time.txt")
-	awk -v a="$a" -v b="$b" 'BEGIN { r = a / b; if (r >= 10) printf "%.0fx", r; else printf "%.1fx", r }'
+	awk -v a="$a" -v b="$b" 'BEGIN { if (a <= 0 || b <= 0) { print "-"; exit } r = a / b; if (r >= 10) printf "%.0fx", r; else printf "%.1fx", r }'
 }
 
-for name in $(find "$runs" -maxdepth 1 -name '*-gomagi-full' -printf '%f\n' | sed 's/-gomagi-full$//' | sort); do
+# Every module with a run of either tool, whichever runs COMPARE_TOOLS chose.
+for name in $(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sed -E 's/-(gomagi|gomu-main)-[a-z-]+$//' | sort -u); do
 	echo
 	echo "### $name"
 	echo
