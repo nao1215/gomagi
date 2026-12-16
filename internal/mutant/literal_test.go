@@ -24,7 +24,7 @@ func TestFindLiteralMutants(t *testing.T) {
 			name:  "a number becomes one more and one less",
 			src:   "package p\n\nfunc f(n int, x float64) (int, float64) {\n\treturn n + 15, x * 2.5\n}\n",
 			kinds: []Kind{ChangeNumbers},
-			want:  []string{"CHANGE_NUMBERS 4:13 15 -> 15 + 1", "CHANGE_NUMBERS 4:13 15 -> 15 - 1", "CHANGE_NUMBERS 4:21 2.5 -> 2.5 + 1", "CHANGE_NUMBERS 4:21 2.5 -> 2.5 - 1"},
+			want:  []string{"CHANGE_NUMBERS 4:13 15 -> 15 + 1", "CHANGE_NUMBERS 4:13 15 -> 15 - 1", "CHANGE_NUMBERS 4:21 2.5 -> 2.5 + 1", "CHANGE_NUMBERS 4:21 2.5 -> 2.5 - 1", "CHANGE_NUMBERS 4:21 2.5 -> 0.0"},
 		},
 		{
 			name:  "a zero only grows, a divisor 1 only grows, and a value its type cannot hold is left out",

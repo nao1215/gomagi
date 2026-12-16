@@ -309,6 +309,37 @@ func edits(s *mutant.Site) []edit {
 	case mutant.ShapeForce, mutant.ShapeNot, mutant.ShapeNumber, mutant.ShapeString, mutant.ShapeNilError:
 		return valueEdits(s, op, span)
 	}
+	return flowEdits(s, span)
+}
+
+// flowEdits returns the edits of a site s of a shape that wraps a value or
+// a call or changes where the code goes, spanning span bytes.
+func flowEdits(s *mutant.Site, span int) []edit {
+	ids := idList(s.Mutants)
+	switch s.Shape {
+	case mutant.ShapeZero:
+		// A site of the same span, such as a string, lies inside.
+		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: helper("_gomagiZero", s.TypeArg) + "(" + ids + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
+	case mutant.ShapeRepanic:
+		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "_gomagiRepanic(" + ids + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
+	case mutant.ShapeRunNow:
+		keyword, _, _ := strings.Cut(s.Text, " ")
+		if s.Split == 0 {
+			return []edit{{offset: s.Start, class: prefix, span: span, text: "if _gomagiOn(" + ids + ") { " + s.Zero + " } else { "}, {offset: s.End, class: closer, span: span, text: " }"}}
+		}
+		return []edit{
+			{offset: s.Start, class: replace, span: span, cut: s.OpOffset - s.Start, text: "{ _gomagiF := "},
+			{offset: s.Split, class: replace, span: span, cut: s.End - s.Split, text: "; if _gomagiOn(" + ids + ") { _gomagiF() } else { " + keyword + " _gomagiF() } }"},
+		}
+	case mutant.ShapeBreak:
+		return []edit{{offset: s.Split, class: prefix, span: span, text: "if _gomagiOn(" + ids + ") { break }; "}}
+	case mutant.ShapeDefault:
+		label := "_gomagiS" + ids
+		return []edit{
+			{offset: s.Start, class: prefix, span: span, text: label + ": "},
+			{offset: s.Split, class: prefix, span: span, text: " if _gomagiOn(" + ids + ") { _gomagiYield(); goto " + label + " };"},
+		}
+	}
 	return nil
 }
 
@@ -342,22 +373,31 @@ func valueEdits(s *mutant.Site, op edit, span int) []edit {
 		return []edit{{offset: s.Start, class: prefix, span: span, text: "_gomagiNilErr(" + idList(s.Mutants) + ", "}, {offset: s.End, class: closer, span: span, text: ")"}}
 	}
 	if s.Shape == mutant.ShapeString {
-		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiStr", s.TypeArg) + "(" + idList(s.Mutants) + ", "}, {offset: s.End, class: closer, span: span, text: ", " + s.Replacement + ")"}}
+		// Each mutant wraps the one before it, so the active one decides.
+		var open, shut strings.Builder
+		for i, m := range s.Mutants {
+			open.WriteString(helper("_gomagiStr", s.TypeArg) + "(" + strconv.Itoa(s.Mutants[len(s.Mutants)-1-i].ID) + ", ")
+			shut.WriteString(", " + m.Forced + ")")
+		}
+		return []edit{{offset: s.Start, class: prefix, span: span, text: open.String()}, {offset: s.End, class: closer, span: span, text: shut.String()}}
 	}
 	if s.Shape == mutant.ShapeNumber {
 		// The changed values are constant expressions, as in a separate
 		// build: the compiler computes them exactly before it rounds them to
 		// the literal's type. A value left out is the literal itself.
-		up, down := 0, 0
+		up, down, zero := 0, 0, 0
 		more, less := s.Text, s.Text
 		for _, m := range s.Mutants {
-			if m.To == token.ADD {
+			switch m.To {
+			case token.ADD:
 				up, more = m.ID, s.Text+" + 1"
-			} else {
+			case token.SUB:
 				down, less = m.ID, s.Text+" - 1"
+			default:
+				zero = m.ID
 			}
 		}
-		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiNum", s.TypeArg) + "(" + strconv.Itoa(up) + ", " + strconv.Itoa(down) + ", "}, {offset: s.End, class: closer, span: span, text: ", " + more + ", " + less + ")"}}
+		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiNum", s.TypeArg) + "(" + strconv.Itoa(up) + ", " + strconv.Itoa(down) + ", " + strconv.Itoa(zero) + ", "}, {offset: s.End, class: closer, span: span, text: ", " + more + ", " + less + ")"}}
 	}
 	// The site of the operator that makes the value, such as a < b or
 	// a && b, has the same span: one more byte puts the call around it.

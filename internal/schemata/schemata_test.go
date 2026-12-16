@@ -950,7 +950,7 @@ func TestRewriteValueSites(t *testing.T) {
 			name: "a number becomes a call in its own type",
 			src:  "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn 15\n}\n",
 			kind: mutant.ChangeNumbers,
-			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 15, 15 + 1, 15 - 1)\n}\n",
+			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 0, 15, 15 + 1, 15 - 1)\n}\n",
 		},
 		{
 			name: "an arithmetic operator of an integer becomes each other one",
@@ -969,6 +969,30 @@ func TestRewriteValueSites(t *testing.T) {
 			src:  "package p\n\nfunc f(a, b uint8) uint8 {\n\ta &= b\n\treturn a\n}\n",
 			kind: mutant.ReplaceBitwise,
 			want: "package p\n\nfunc f(a, b uint8) uint8 {\n\t_gomagiBitsAssign(0, [4]int{0, 1, 3, 4}, 2, &(a ), b)\n\treturn a\n}\n",
+		},
+		{
+			name: "a context argument becomes a call that may return nil",
+			src:  "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\tg(ctx)\n}\n\nfunc g(context.Context) {}\n",
+			kind: mutant.NilContexts,
+			want: "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\tg(_gomagiZero(1, ctx))\n}\n\nfunc g(context.Context) {}\n",
+		},
+		{
+			name: "a defer on one line calls at once with its mutant active",
+			src:  "package p\n\nfunc f(done func()) {\n\tdefer done()\n}\n",
+			kind: mutant.RunNow,
+			want: "package p\n\nfunc f(done func()) {\n\tif _gomagiOn(1) { done() } else { defer done() }\n}\n",
+		},
+		{
+			name: "a range loop breaks first with its mutant active",
+			src:  "package p\n\nfunc f(xs []int) {\n\tfor range xs {\n\t}\n}\n",
+			kind: mutant.BreakRanges,
+			want: "package p\n\nfunc f(xs []int) {\n\tfor range xs {if _gomagiOn(1) { break }; \n\t}\n}\n",
+		},
+		{
+			name: "a select goes back from its default with its mutant active",
+			src:  "package p\n\nfunc f(a, b chan int) {\n\tselect {\n\tcase <-a:\n\tdefault:\n\t}\n}\n",
+			kind: mutant.RemoveSelectCases,
+			want: "package p\n\nfunc f(a, b chan int) {\n\t_gomagiS2: select {\n\tcase <-_gomagiZero(1, a):\n\tdefault: if _gomagiOn(2) { _gomagiYield(); goto _gomagiS2 };\n\t}\n}\n",
 		},
 		{
 			name: "a returned error becomes a call that may return nil",
@@ -1062,7 +1086,11 @@ func TestRewriteLiteralSitesCompile(t *testing.T) {
 	t.Parallel()
 	src := `package p
 
-import "fmt"
+import (
+	"context"
+	"errors"
+	"fmt"
+)
 
 type level uint8
 
@@ -1100,6 +1128,40 @@ func ops(a, b int, f float64, u uint8, s string) (int, float64, uint8, bool) {
 	return a%b + a/b, f / 2, u & 7, s < "m" || a == b || f != 1
 }
 
+type options struct {
+	name string
+	ctx  context.Context
+}
+
+func flows(ctx context.Context, xs []int, ch chan int, done func()) (o options, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("flows: %w", errors.New("panic"))
+		}
+	}()
+	go func() {
+		ch <- len(xs)
+	}()
+	defer done()
+	for range xs {
+		break
+	}
+	select {
+	case v := <-ch:
+		xs = append(xs, v)
+	case ch <- 1:
+	default:
+	}
+	for len(xs) > 3 {
+		xs = xs[1:]
+	}
+	o = options{name: "x", ctx: ctx}
+	use(ctx)
+	return o, nil
+}
+
+func use(ctx context.Context) {}
+
 func send(ch chan int, done func()) error {
 	defer done()
 	go done()
@@ -1118,7 +1180,7 @@ func known(t tag) bool {
 	return t == "" || t+"x" == tag("yx")
 }
 `
-	for _, kind := range []mutant.Kind{mutant.ChangeNumbers, mutant.InvertBooleans, mutant.ChangeStrings, mutant.RemoveStatements, mutant.NilErrors, mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise} {
+	for _, kind := range mutant.Optional {
 		checkEveryRewrite(t, src, kind)
 	}
 }

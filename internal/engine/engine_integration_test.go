@@ -692,7 +692,7 @@ func TestRunSwitchesTheOptionalKindsAsSeparateBuildsDo(t *testing.T) {
 // outcome of a build of its own.
 func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 	t.Parallel()
-	for _, fixture := range []string{"calc", "ops", "statements"} {
+	for _, fixture := range []string{"calc", "ops", "statements", "flows"} {
 		got, err := run(t, fixture, Options{Verify: 10000, Enable: mutant.Optional})
 		if err != nil {
 			t.Fatalf("%s: %v", fixture, err)

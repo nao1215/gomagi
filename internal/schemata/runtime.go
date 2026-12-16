@@ -459,13 +459,16 @@ func _gomagiForce(t, f int, x bool) bool {
 	return x
 }
 
-// _gomagiNum is the literal x, or more with up active and less with down.
-func _gomagiNum[T _gomagiNumber](up, down int, x, more, less T) T {
-	switch _gomagiPick(up, down) {
+// _gomagiNum is the literal x, or more with up active, less with down and
+// zero with zero.
+func _gomagiNum[T _gomagiNumber](up, down, zero int, x, more, less T) T {
+	switch _gomagiChoose(0, []int{0, up, down, zero}) {
 	case 1:
 		return more
 	case 2:
 		return less
+	case 3:
+		return 0
 	}
 	return x
 }
@@ -536,6 +539,28 @@ func _gomagiBitsAssign[T _gomagiInteger](orig int, ids [4]int, rem int, p *T, y 
 	}
 	*p = _gomagiBitsOp(_gomagiChoose(orig, ids[:]), *p, y)
 }
+
+// _gomagiZero is x, or the zero value of its type with id active.
+func _gomagiZero[T any](id int, x T) T {
+	if _gomagiOn(id) {
+		var zero T
+		return zero
+	}
+	return x
+}
+
+// _gomagiRepanic is r, what recover returned; with id active a panic goes
+// on as if nothing recovered it.
+func _gomagiRepanic(id int, r any) any {
+	if r != nil && _gomagiOn(id) {
+		panic(r)
+	}
+	return r
+}
+
+// _gomagiYield lets other goroutines run while a select whose default a
+// mutant removed waits for another case.
+func _gomagiYield() { _gomagiRuntime.Gosched() }
 
 // _gomagiNilErr is err, or nil with id active.
 func _gomagiNilErr(id int, err error) error {

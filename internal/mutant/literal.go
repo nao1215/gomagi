@@ -28,7 +28,7 @@ func (f *finder) literalSite(n ast.Expr, stack []ast.Node) (Site, bool) {
 		if (n.Kind == token.INT || n.Kind == token.FLOAT) && slices.Contains(f.optional, ChangeNumbers) {
 			return f.changeNumber(n, stack)
 		}
-		if n.Kind == token.STRING && slices.Contains(f.optional, ChangeStrings) {
+		if n.Kind == token.STRING && (slices.Contains(f.optional, ChangeStrings) || slices.Contains(f.optional, UnwrapErrors)) {
 			return f.changeString(n, stack)
 		}
 	}
@@ -114,6 +114,11 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 			s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: op})
 		}
 	}
+	// A float other than zero also becomes zero, as go-mutesting makes it,
+	// unless it divides: a constant zero divisor does not compile.
+	if n.Kind == token.FLOAT && constant.Sign(tv.Value) != 0 && !divisor(n, stack) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: token.ILLEGAL})
+	}
 	// A value made equal to another case or key, or an index made out of
 	// range, does not compile, though it runs in the switched binary.
 	s.CheckEach = checkedPlace(n, stack)
@@ -135,10 +140,53 @@ func (f *finder) changeString(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 		s.Replacement = `"gomagi"`
 	}
 	f.nameResult(&s, n)
-	s.Mutants = []Mutant{{Kind: ChangeStrings}}
+	if slices.Contains(f.optional, ChangeStrings) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeStrings, Forced: s.Replacement})
+	}
+	if unwrapped := unwrap(n.Value); unwrapped != n.Value && f.errorfFormat(n, stack) && slices.Contains(f.optional, UnwrapErrors) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: UnwrapErrors, Forced: unwrapped})
+	}
 	// Two cases or keys made equal do not compile.
 	s.CheckEach = checkedPlace(n, stack)
-	return s, true
+	return s, len(s.Mutants) > 0
+}
+
+// errorfFormat reports whether n is the format of a call of a function
+// named Errorf: its first argument that is a string literal.
+func (f *finder) errorfFormat(n *ast.BasicLit, stack []ast.Node) bool {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	var name string
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		name = fun.Name
+	case *ast.SelectorExpr:
+		name = fun.Sel.Name
+	}
+	for _, a := range call.Args {
+		if lit, ok := a.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			return name == "Errorf" && lit == n
+		}
+	}
+	return false
+}
+
+// unwrap returns the Go string literal text with every %w verb made %v,
+// leaving %%w alone.
+func unwrap(text string) string {
+	b := []byte(text)
+	for i := 0; i < len(b)-1; i++ {
+		if b[i] != '%' {
+			continue
+		}
+		if b[i+1] == 'w' {
+			b[i+1] = 'v'
+		}
+		i++
+	}
+	return string(b)
 }
 
 // divisor reports whether n is the right operand of a division or a

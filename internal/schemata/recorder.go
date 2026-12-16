@@ -109,6 +109,9 @@ const recorderSwitch = `var (_gomagiRecord = _gomagiOS.Getenv(%[1]q); _gomagiSee
 const familyRecorder = `
 func _gomagiDivides(op int) bool { return op >= 3 }
 
+// _gomagiChoose picks the original operator: no mutant is active.
+func _gomagiChoose(orig int, ids []int) int { return orig }
+
 func _gomagiArith[T _gomagiNumber](orig int, ids [5]int, x, y T) T {
 	for op, id := range ids {
 		if id == 0 || _gomagiNoted[id] {
@@ -336,12 +339,15 @@ func _gomagiForce(t, f int, x bool) bool {
 
 // _gomagiNum is the literal x; a mutant gives another value unless its
 // value rounds to x, as a large float plus one does.
-func _gomagiNum[T _gomagiNumber](up, down int, x, more, less T) T {
+func _gomagiNum[T _gomagiNumber](up, down, zero int, x, more, less T) T {
 	if more != x {
 		_gomagiOn(up)
 	}
 	if less != x {
 		_gomagiOn(down)
+	}
+	if zero != 0 && x != 0 {
+		_gomagiOn(zero)
 	}
 	return x
 }
@@ -351,6 +357,24 @@ func _gomagiStr[T ~string](id int, x, _ T) T {
 	_gomagiOn(id)
 	return x
 }
+
+// _gomagiZero is x; its mutant may give another value.
+func _gomagiZero[T any](id int, x T) T {
+	_gomagiOn(id)
+	return x
+}
+
+// _gomagiRepanic is r; its mutant changes what runs when a panic was
+// recovered.
+func _gomagiRepanic(id int, r any) any {
+	if r != nil {
+		_gomagiOn(id)
+	}
+	return r
+}
+
+// _gomagiYield never runs: no mutant is active.
+func _gomagiYield() {}
 
 // _gomagiNilErr is err; its mutant gives another value unless err is nil.
 func _gomagiNilErr(id int, err error) error {

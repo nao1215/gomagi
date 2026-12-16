@@ -32,6 +32,9 @@ func (f *finder) statement(n ast.Stmt, stack []ast.Node) (Site, bool) {
 // callText shows call as a report line does: the function, and ... for its
 // arguments.
 func callText(call *ast.CallExpr) string {
+	if _, ok := call.Fun.(*ast.FuncLit); ok {
+		return "func(){…}()"
+	}
 	if len(call.Args) > 0 {
 		return shorten(types.ExprString(call.Fun)) + "(...)"
 	}

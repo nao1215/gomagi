@@ -1,6 +1,7 @@
 package mutant
 
 import (
+	"bytes"
 	"go/ast"
 	"go/constant"
 	"go/printer"
@@ -86,6 +87,30 @@ const (
 	// ReplaceBitwise replaces &, |, ^ or &^, or its assignment form, with
 	// each other one. It is one of the Optional kinds.
 	ReplaceBitwise Kind = "REPLACE_BITWISE"
+	// ForceLoops makes the condition of a for loop true. It is one of the
+	// Optional kinds.
+	ForceLoops Kind = "FORCE_LOOPS"
+	// RunNow makes defer f() and go f() call f at once. It is one of the
+	// Optional kinds.
+	RunNow Kind = "RUN_NOW"
+	// BreakRanges makes a range loop stop before its first iteration's
+	// body. It is one of the Optional kinds.
+	BreakRanges Kind = "BREAK_RANGES"
+	// ZeroFields makes the value of a keyed field of a struct or map
+	// literal the zero value. It is one of the Optional kinds.
+	ZeroFields Kind = "ZERO_FIELDS"
+	// NilContexts passes nil for a context.Context argument. It is one of
+	// the Optional kinds.
+	NilContexts Kind = "NIL_CONTEXTS"
+	// UnwrapErrors turns %w into %v in the format of an Errorf call. It is
+	// one of the Optional kinds.
+	UnwrapErrors Kind = "UNWRAP_ERRORS"
+	// IgnoreRecovers makes recover() return nil, so the panic goes on. It
+	// is one of the Optional kinds.
+	IgnoreRecovers Kind = "IGNORE_RECOVERS"
+	// RemoveSelectCases keeps a case of a select from being chosen, and
+	// removes its default. It is one of the Optional kinds.
+	RemoveSelectCases Kind = "REMOVE_SELECT_CASES"
 )
 
 // StatementKinds lists the Optional kinds that remove or replace whole
@@ -97,7 +122,7 @@ var StatementKinds = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssign
 // Optional lists the kinds a run makes only when asked to, at the cost of
 // more mutants: the StatementKinds, and the kinds that change a condition
 // as a whole, such as a check no test makes fail.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings, RemoveStatements, NilErrors, ReplaceArithmetic, ReplaceComparisons, ReplaceBitwise}
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings, RemoveStatements, NilErrors, ReplaceArithmetic, ReplaceComparisons, ReplaceBitwise, ForceLoops, RunNow, BreakRanges, ZeroFields, NilContexts, UnwrapErrors, IgnoreRecovers, RemoveSelectCases}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -128,13 +153,21 @@ var Kinds = []KindChange{
 	{ForceConditions, "the condition of an `if` or a case of a `switch` without a tag becomes `true` and `false`, and that of a `for` `false`, after it runs; only with `--include-mutators force-conditions`"},
 	{RemoveNot, "`!x` becomes `x`; only with `--include-mutators remove-not`"},
 	{InvertBooleans, "`true` becomes `false` and `false` becomes `true`, outside constant declarations and constant expressions; only with `--include-mutators invert-booleans`"},
-	{ChangeNumbers, "a number literal becomes one more and one less, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers`"},
+	{ChangeNumbers, "a number literal becomes one more and one less, and a float other than zero `0.0`, outside constant declarations and constant expressions, unless its type cannot hold the value, `0` becomes `-1` or a divisor `1` becomes `0`; only with `--include-mutators change-numbers`"},
 	{ChangeStrings, "a string literal on one line becomes `\"\"` and `\"\"` becomes `\"gomagi\"`, outside constant declarations, constant expressions, imports and struct tags; only with `--include-mutators change-strings`"},
 	{RemoveStatements, "a `defer`, `go` or channel send statement is removed; only with `--include-mutators remove-statements`"},
 	{NilErrors, "`return x, err` returns `nil` for the variable `err` of type `error`; only with `--include-mutators nil-errors`"},
 	{ReplaceArithmetic, "`+`, `-`, `*`, `/` and `%` each become every other one, `%` only for integers, and the same for `+=` and the other assignments; only with `--include-mutators replace-arithmetic`"},
 	{ReplaceComparisons, "`<`, `<=`, `>`, `>=`, `==` and `!=` each become every other one, for values that `<` compares; only with `--include-mutators replace-comparisons`"},
 	{ReplaceBitwise, "`&`, `\\|`, `^` and `&^` each become every other one, and the same for `&=` and the other assignments; only with `--include-mutators replace-bitwise`"},
+	{ForceLoops, "the condition of a `for` becomes `true`; a loop that then does not end stops as an endless loop; only with `--include-mutators force-loops`"},
+	{RunNow, "`defer f()` and `go f()` call `f` at once, when the statement is on one line or calls a function literal with no arguments; only with `--include-mutators run-now`"},
+	{BreakRanges, "a `range` loop stops before the body of its first iteration; only with `--include-mutators break-ranges`"},
+	{ZeroFields, "the value of a keyed field of a struct or map literal becomes the zero value, unless it is one already; only with `--include-mutators zero-fields`"},
+	{NilContexts, "an argument of type `context.Context` becomes `nil`; only with `--include-mutators nil-contexts`"},
+	{UnwrapErrors, "`%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors`"},
+	{IgnoreRecovers, "`recover()` returns `nil`, so the panic goes on; only with `--include-mutators ignore-recovers`"},
+	{RemoveSelectCases, "a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -184,6 +217,20 @@ const (
 	// ShapeNilError rewrites a returned error variable as a call that
 	// returns it, or nil with its mutant active.
 	ShapeNilError
+	// ShapeZero rewrites a value as a call that returns it, or the zero
+	// value of its type with its mutant active.
+	ShapeZero
+	// ShapeRepanic rewrites recover() as a call that returns its value, or
+	// panics again with it with its mutant active.
+	ShapeRepanic
+	// ShapeRunNow rewrites a defer or go statement so that, with its mutant
+	// active, it calls its function at once.
+	ShapeRunNow
+	// ShapeBreak puts if switch { break } at the start of a range body.
+	ShapeBreak
+	// ShapeDefault labels a select and makes its default start with a jump
+	// back to the select, so the select waits for another case.
+	ShapeDefault
 )
 
 // Mutant is one replacement of one operator.
@@ -242,6 +289,11 @@ type Site struct {
 	// TypeArg is an explicit type argument for the helper when the operands
 	// are untyped constants and inference alone would pick the wrong type.
 	TypeArg string
+	// Split is a second byte offset some shapes rewrite: the parentheses
+	// of the function literal a ShapeRunNow site calls at once, the start
+	// of the body of a ShapeBreak site and of the default clause of a
+	// ShapeDefault site, whose OpOffset is the clause itself.
+	Split int
 	// Fallback reports that the site cannot be switched at run time (for
 	// example it sits in a constant declaration) and each mutant must be
 	// compiled on its own.
@@ -268,8 +320,8 @@ type Site struct {
 	// Text and Replacement show a statement site and its mutant, such as
 	// "Close()" and "removed", where an operator site shows its operators.
 	Text, Replacement string
-	// Zero is the list of the zero values a ShapeReturn site returns, as
-	// Go source.
+	// Zero is the list of the zero values a ShapeReturn site returns, or
+	// the call a ShapeRunNow site on one line makes at once, as Go source.
 	Zero string
 	// Critical reports that the site is in a file Wanted.Critical accepts.
 	Critical bool
@@ -282,8 +334,12 @@ func (s *Site) Change(m Mutant) (from, to string) {
 	switch {
 	case s.Shape == ShapeForce && s.Replacement == "":
 		return s.Text, m.Forced
-	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot || s.Shape == ShapeString || s.Shape == ShapeNilError:
+	case s.Shape == ShapeString:
+		return s.Text, shorten(m.Forced)
+	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot || s.Shape == ShapeNilError || s.Shape >= ShapeZero:
 		return s.Text, s.Replacement
+	case s.Shape == ShapeNumber && m.To == token.ILLEGAL:
+		return s.Text, "0.0"
 	case s.Shape == ShapeNumber:
 		return s.Text, s.Text + " " + m.To.String() + " 1"
 	}
@@ -335,7 +391,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 			// An assignment is a site of its operator and a site of its
 			// removal, which wraps the first; a condition is a site of its
 			// operator and a site that forces it, which wraps the first.
-			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment, f.forced} {
+			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment, f.forced, f.wrapped} {
 				if site, ok := find(n, stack); ok && !skip(site.Line, site.OpOffset) {
 					site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
 					site.Body = f.loopBody(n, stack)
@@ -426,6 +482,18 @@ func ignoredFuncs(fset *token.FileSet, file *ast.File) [][2]int {
 		spans = append(spans, [2]int{fset.Position(fn.Pos()).Offset, fset.Position(fn.End()).Offset})
 	}
 	return spans
+}
+
+// blank returns text with every byte but a line break made a space, so
+// what follows keeps its line and column.
+func blank(text []byte) []byte {
+	out := bytes.Repeat([]byte(" "), len(text))
+	for i, c := range text {
+		if c == '\n' {
+			out[i] = c
+		}
+	}
+	return out
 }
 
 // Count returns the number of mutants across sites.
@@ -1768,8 +1836,22 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	if s.Shape == ShapeNot {
 		return slices.Concat(source[:s.OpOffset], []byte(" "), source[s.OpOffset+1:])
 	}
-	if s.Shape == ShapeString || s.Shape == ShapeNilError {
-		return slices.Concat(source[:s.Start], []byte(s.Replacement), source[s.End:])
+	switch s.Shape {
+	case ShapeString, ShapeNilError, ShapeZero, ShapeRepanic:
+		replacement := s.Replacement
+		if m.Forced != "" {
+			replacement = m.Forced
+		}
+		return slices.Concat(source[:s.Start], []byte(replacement), source[s.End:])
+	case ShapeRunNow:
+		return slices.Concat(source[:s.Start], bytes.Repeat([]byte(" "), s.OpOffset-s.Start), source[s.OpOffset:])
+	case ShapeBreak:
+		return slices.Concat(source[:s.Split], []byte("break; "), source[s.Split:])
+	case ShapeDefault:
+		return slices.Concat(source[:s.OpOffset], blank(source[s.OpOffset:s.End]), source[s.End:])
+	}
+	if s.Shape == ShapeNumber && m.To == token.ILLEGAL {
+		return slices.Concat(source[:s.Start], []byte("0.0"), source[s.End:])
 	}
 	if s.Shape == ShapeNumber {
 		return slices.Concat(source[:s.Start], []byte("("), source[s.Start:s.End], []byte(" "+m.To.String()+" 1)"), source[s.End:])

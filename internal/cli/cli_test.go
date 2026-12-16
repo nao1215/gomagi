@@ -467,7 +467,7 @@ func TestExcludeMutatorsRejectsAnUnknownKind(t *testing.T) {
 	t.Parallel()
 	_, err := parseRun([]string{"--exclude-mutators", "invert-bitwise,statement-removal"})
 	want := "--exclude-mutators has an unknown kind statement-removal; the kinds are arithmetic-base, conditionals-boundary, conditionals-negation, " +
-		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments, remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise" + seeHelp
+		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments, remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise, force-loops, run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases" + seeHelp
 	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}
@@ -501,7 +501,7 @@ func TestIncludeMutatorsTakesOnlyTheOptionalKinds(t *testing.T) {
 		t.Errorf("optional = %v, want %v", f.optional, want)
 	}
 	_, err = parseRun([]string{"--include-mutators", "invert-bitwise"})
-	want := "--include-mutators has an unknown kind invert-bitwise; the kinds are remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise" + seeHelp
+	want := "--include-mutators has an unknown kind invert-bitwise; the kinds are remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise, force-loops, run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases" + seeHelp
 	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}
