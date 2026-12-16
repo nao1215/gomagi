@@ -2572,7 +2572,7 @@ func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
 		again  []int
 		lost   bool
 	}{
-		{"a mutant whose run crashed runs again", "exit 2", 5, []int{5}, false},
+		{"a mutant whose run crashed keeps its outcome, as its own behavior failed it", "exit 2", 5, nil, false},
 		{"a run without a mutant that crashed loses the inputs", "exit 2", 0, nil, true},
 		{"a mutant the run count stopped needs no log", "exit 97", 5, nil, false},
 	}
