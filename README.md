@@ -100,6 +100,7 @@ Each LIVED line is a change no test noticed, with the tests that ran it. The sco
 | Mutate only the lines a pull request changed | `gomagi run --diff origin/main ./...` |
 | Fail CI below a mutation score | `gomagi run --min-score 80 ./...` |
 | Make the kinds runs leave out, such as forced conditions | `gomagi run --include-mutators remove-operands,force-conditions,remove-not ./...` |
+| Make every kind gomagi has | `gomagi run --include-mutators all ./...` |
 | Leave a kind out | `gomagi run --exclude-mutators invert-bitwise ./...` |
 | Test a package that refuses callers hardest | `gomagi run --critical ./internal/auth/... ./...` |
 | Split a run across 4 CI jobs, this job the first | `gomagi run --shard 1/4 ./...` |
@@ -110,7 +111,7 @@ Each LIVED line is a change no test noticed, with the tests that ran it. The sco
 
 ## Kinds of mutant
 
-Every run makes the first eleven kinds, which gremlins names the same way; `--include-mutators` adds the others. "opt-in" means a tool makes the kind only when its flag or configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+Every run makes the first eleven kinds, which gremlins names the same way; `--include-mutators` adds the others, and `--include-mutators all` adds them all. "opt-in" means a tool makes the kind only when its flag or configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
 | Change | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
 |---|---|---|---|---|
