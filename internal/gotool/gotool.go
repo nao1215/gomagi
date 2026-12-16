@@ -622,6 +622,26 @@ func reported(out []byte, prefix string) []string {
 	return names
 }
 
+// TestTime returns how long the top-level test name took, as the test
+// binary reported it under -test.v, and whether it did. A process takes
+// time to start, which on a busy machine can outweigh what the test itself
+// takes, so it orders tests by speed better than the run's elapsed time.
+func TestTime(out []byte, name string) (time.Duration, bool) {
+	for line := range strings.SplitSeq(string(out), "\n") {
+		for _, prefix := range []string{"--- PASS: ", failLine, skipLine} {
+			rest, ok := strings.CutPrefix(line, prefix+name+" (")
+			if !ok {
+				continue
+			}
+			secs, _, ok := strings.Cut(rest, "s)")
+			if d, err := time.ParseDuration(secs + "s"); ok && err == nil {
+				return d, true
+			}
+		}
+	}
+	return 0, false
+}
+
 // hung lists, once each, the top-level tests that the panic of a test
 // binary past its -test.timeout names as running.
 func hung(out []byte) []string {
@@ -858,7 +878,11 @@ func goRoot(ctx context.Context, dir string) (string, error) {
 	if ok {
 		return root, nil
 	}
-	out, err := goCommand(ctx, dir, "env", "GOROOT").Output()
+	// Every run in dir shares the answer, so the context of the run that
+	// asks first, which may give it only a short wait, does not stop it.
+	lookup, cancel := context.WithTimeout(context.WithoutCancel(ctx), goRootTimeout)
+	defer cancel()
+	out, err := goCommand(lookup, dir, "env", "GOROOT").Output()
 	if err != nil {
 		return "", fmt.Errorf("go env GOROOT: %w", err)
 	}
@@ -868,6 +892,10 @@ func goRoot(ctx context.Context, dir string) (string, error) {
 	goroots.Unlock()
 	return root, nil
 }
+
+// goRootTimeout bounds go env GOROOT, which reads the environment and
+// answers at once once the toolchain the module needs is in place.
+const goRootTimeout = 2 * time.Minute
 
 // buildEnv are the go command's settings that change what a build of dir
 // produces: the Go version, the target platform and its instruction set

@@ -927,3 +927,37 @@ func TestInheritedDropsGomagisOwnSwitches(t *testing.T) {
 		}
 	}
 }
+
+// TestGoRootOutlivesTheContextOfTheRunThatAsks: every run in the directory
+// shares the answer, so the deadline of the first run to ask, such as a run
+// whose wait for a worker is short, does not stop the go command.
+func TestGoRootOutlivesTheContextOfTheRunThatAsks(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Nanosecond)
+	defer cancel()
+	<-ctx.Done()
+	root, err := goRoot(ctx, t.TempDir())
+	if err != nil || root == "" {
+		t.Fatalf("goRoot = %q, %v; want the GOROOT", root, err)
+	}
+}
+
+func TestTestTimeReadsWhatTheTestReported(t *testing.T) {
+	t.Parallel()
+	out := []byte("=== RUN   TestSlow\n--- PASS: TestSlow (1.02s)\n=== RUN   TestFast\n--- PASS: TestFast (0.00s)\n=== RUN   TestSub\n    --- PASS: TestSub/a (0.30s)\n--- FAIL: TestSub (0.31s)\nPASS\n")
+	cases := []struct {
+		name string
+		want time.Duration
+		ok   bool
+	}{
+		{"TestSlow", 1020 * time.Millisecond, true},
+		{"TestFast", 0, true},
+		{"TestSub", 310 * time.Millisecond, true},
+		{"TestMissing", 0, false},
+	}
+	for _, c := range cases {
+		if got, ok := TestTime(out, c.name); got != c.want || ok != c.ok {
+			t.Errorf("TestTime(%s) = %v, %t; want %v, %t", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}

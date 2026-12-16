@@ -111,7 +111,7 @@ Each LIVED line is a change no test noticed, with the tests that ran it. The sco
 
 ## Kinds of mutant
 
-Every run makes the first eleven kinds, which gremlins names the same way; `--include-mutators` adds the others, and `--include-mutators all` adds them all. "opt-in" means a tool makes the kind only when its flag or configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+Every run makes the first eleven kinds, which have the same names as in gremlins. `--include-mutators` adds the others, and `--include-mutators all` adds all of them. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
 | Change | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
 |---|---|---|---|---|

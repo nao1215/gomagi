@@ -10,6 +10,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -637,7 +638,10 @@ type unit struct {
 	recordErr  error
 	tests      []string
 	duration   []time.Duration
-	excluded   []bool
+	// took is how long each test took alone as it reported, which orders
+	// the covering tests by speed; duration adds the start of its process.
+	took     []time.Duration
+	excluded []bool
 	// skippedAlone reports that a test skipped something when it ran alone
 	// for its coverage.
 	skippedAlone bool
@@ -850,7 +854,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	res.Build = time.Since(start)
 
 	start = time.Now()
-	if err := r.measure(ctx, u); err != nil {
+	if err := r.measureUnswitched(ctx, u); err != nil {
 		return res, err
 	}
 	res.Coverage = time.Since(start)
@@ -1405,12 +1409,19 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.setStarters()
+	u.orderCovering()
+	return nil
+}
+
+// orderCovering puts the covering tests of each site of u fastest first, by
+// the time each test reported, and by the time of its process where two
+// reported the same, as tests of a few milliseconds do.
+func (u *unit) orderCovering() {
 	for s := range u.covering {
-		sort.Slice(u.covering[s], func(a, b int) bool {
-			return u.duration[u.covering[s][a]] < u.duration[u.covering[s][b]]
+		slices.SortStableFunc(u.covering[s], func(a, b int) int {
+			return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a], u.duration[b]))
 		})
 	}
-	return nil
 }
 
 // startMeasure sizes what measure records of u's tests and sites, and
@@ -1419,6 +1430,7 @@ func (u *unit) startMeasure(tests []string) (string, error) {
 	u.tests = tests
 	u.collides = make([]bool, len(tests))
 	u.duration = make([]time.Duration, len(tests))
+	u.took = make([]time.Duration, len(tests))
 	u.cpu = make([]time.Duration, len(tests))
 	u.excluded = make([]bool, len(tests))
 	u.starter = make([]bool, len(tests))
@@ -1491,6 +1503,10 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 		return false, nil
 	}
 	u.duration[i], u.cpu[i] = res.Elapsed, res.CPU
+	u.took[i] = res.Elapsed
+	if took, ok := gotool.TestTime(res.Output, u.tests[i]); ok {
+		u.took[i] = took
+	}
 	if len(res.Skipped) > 0 {
 		// A test that skips alone may reach in the whole suite what it
 		// did not reach here.
@@ -1737,13 +1753,69 @@ func (r *runner) baseline(ctx context.Context, u *unit, mu *sync.Mutex, copied *
 		case !alone:
 			beside = full.Failed
 		case len(full.Failed) == 0:
-			return full, fmt.Errorf("the tests fail before any mutation (exit code %d)", full.ExitCode)
+			return full, fmt.Errorf("%w (exit code %d)", errFailBefore, full.ExitCode)
 		default:
 			failed = append(failed, full.Failed...)
 		}
 	}
 	slices.Sort(failed)
-	return gotool.Result{}, fmt.Errorf("the tests fail before any mutation (failing: %s)", strings.Join(slices.Compact(failed), ", "))
+	return gotool.Result{}, fmt.Errorf("%w (failing: %s)", errFailBefore, strings.Join(slices.Compact(failed), ", "))
+}
+
+// errFailBefore is the error of a suite that fails with no mutant active.
+var errFailBefore = errors.New("the tests fail before any mutation")
+
+// unswitch moves to the one-at-a-time path the switched sites of u that
+// choose accepts and returns how many mutants it moved.
+func unswitch(u *unit, choose func(*mutant.Site) bool) int {
+	moved := 0
+	for i := range u.sites {
+		if s := &u.sites[i]; !s.Fallback && choose(s) {
+			s.Fallback = true
+			moved += len(s.Mutants)
+		}
+	}
+	return moved
+}
+
+// optionalSite reports whether a mutant of s is of one of the Optional
+// kinds, whose helpers wrap whole statements and conditions.
+func optionalSite(s *mutant.Site) bool {
+	return slices.ContainsFunc(s.Mutants, func(m mutant.Mutant) bool { return slices.Contains(mutant.Optional, m.Kind) })
+}
+
+// measureUnswitched measures u, and when its suite fails with no mutant
+// active, builds and measures it again with fewer sites switched: first
+// without the sites of the Optional kinds, then without any. A helper
+// makes its function larger, so a test that requires the compiler to
+// inline the function, or that counts its allocations, can fail in the
+// shared binary alone; a site compiled one at a time leaves the code
+// around its mutant as it was. A suite that still fails fails on its own.
+func (r *runner) measureUnswitched(ctx context.Context, u *unit) error {
+	err := r.measure(ctx, u)
+	moved := 0
+	for _, choose := range []func(*mutant.Site) bool{optionalSite, func(*mutant.Site) bool { return true }} {
+		if !errors.Is(err, errFailBefore) {
+			return err
+		}
+		more := unswitch(u, choose)
+		if more == 0 {
+			continue
+		}
+		moved += more
+		// The cancelled measurement recorded part of what the tests reach.
+		r.reachMu.Lock()
+		delete(r.reach, u.pkg.ImportPath)
+		r.reachMu.Unlock()
+		if err := r.buildShared(ctx, u); err != nil {
+			return err
+		}
+		failed := err
+		if err = r.measure(ctx, u); err == nil {
+			r.note(u, "%s: %v with the mutants switched at run time, as a test that checks inlining or allocations does; %d of them are rebuilt one at a time", u.pkg.ImportPath, failed, moved)
+		}
+	}
+	return err
 }
 
 // startsFile returns the path of a new note of started processes in u's

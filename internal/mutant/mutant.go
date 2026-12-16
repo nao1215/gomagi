@@ -55,9 +55,9 @@ const (
 	// RemoveOperands drops an operand of && or ||, so that the other one
 	// alone decides. It is gomagi's own and one of the Optional kinds.
 	RemoveOperands Kind = "REMOVE_OPERANDS"
-	// ForceConditions makes the condition of an if, a for or a case of a
-	// switch without a tag true, and false. It is gomagi's own and one of
-	// the Optional kinds.
+	// ForceConditions makes the condition of an if or a case of a switch
+	// without a tag true, and false, and the condition of a for false. It
+	// is gomagi's own and one of the Optional kinds.
 	ForceConditions Kind = "FORCE_CONDITIONS"
 	// RemoveNot drops the ! of a negation. It is gomagi's own and one of the
 	// Optional kinds.
@@ -101,7 +101,7 @@ var Kinds = []KindChange{
 	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` or in a package `--critical` names"},
 	{RemoveAssignments, "an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments` or in a package `--critical` names"},
 	{RemoveOperands, "`a && b` becomes `a` and `b`, the same for `\\|\\|`; the dropped operand still runs where it ran; only with `--include-mutators remove-operands`"},
-	{ForceConditions, "the condition of an `if`, a `for` or a case of a `switch` without a tag becomes `true` and `false`, after it runs; only with `--include-mutators force-conditions`"},
+	{ForceConditions, "the condition of an `if` or a case of a `switch` without a tag becomes `true` and `false`, and that of a `for` `false`, after it runs; only with `--include-mutators force-conditions`"},
 	{RemoveNot, "`!x` becomes `x`; only with `--include-mutators remove-not`"},
 }
 
