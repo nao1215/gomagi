@@ -86,13 +86,15 @@ func verdict(o Markdown, t Totals) string {
 	}
 	ran := t.Killed + t.Lived
 	if ran == 0 {
-		switch {
-		case t.Total == 0:
+		if t.Total == 0 {
 			return "No mutant" + where + "."
-		case t.NotCovered > 0:
-			return fmt.Sprintf("No test ran the %d %s%s.", t.Total, plural(t.Total, "mutant", "mutants"), where)
 		}
-		return fmt.Sprintf("No mutant%s was killed or lived: %d timed out and %d were not viable.", where, t.TimedOut, t.NotViable)
+		// The run fails --min-score, as it has mutants and no score.
+		s := "No mutant" + where + " was killed or lived: " + t.outcomes()
+		if o.MinScore > 0 {
+			s += "; --min-score " + percent(o.MinScore) + " fails"
+		}
+		return s + "." + coverageBelow(o, t)
 	}
 	s := fmt.Sprintf("%d of %d %s%s lived", t.Lived, ran, plural(ran, "mutant", "mutants"), where)
 	if t.Lived == 0 {
@@ -106,10 +108,16 @@ func verdict(o Markdown, t Totals) string {
 		s += ", " + judged + " --min-score " + percent(o.MinScore)
 	}
 	s += " (score " + strconv.FormatFloat(t.Score(), 'f', 1, 64) + "%)."
+	return s + coverageBelow(o, t)
+}
+
+// coverageBelow is the sentence that says the mutant coverage is below
+// --min-coverage, or nothing when it is not.
+func coverageBelow(o Markdown, t Totals) string {
 	if c := t.Coverage(); o.MinCoverage > 0 && c < o.MinCoverage {
-		s += " Mutant coverage " + strconv.FormatFloat(c, 'f', 1, 64) + "% is below --min-coverage " + percent(o.MinCoverage) + "."
+		return " Mutant coverage " + strconv.FormatFloat(c, 'f', 1, 64) + "% is below --min-coverage " + percent(o.MinCoverage) + "."
 	}
-	return s
+	return ""
 }
 
 // livedItems returns a list item for each lived mutant, those of the

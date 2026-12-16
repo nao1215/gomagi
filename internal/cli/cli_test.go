@@ -600,7 +600,8 @@ func TestActionsWritesTheSummaryAndTheOutputs(t *testing.T) {
 	} {
 		t.Setenv(k, v)
 	}
-	module := filepath.Join(dir, "module")
+	// A # in a directory name would end the path of the URL.
+	module := filepath.Join(dir, "module#1")
 	pkgs := []engine.Package{{Mutants: []engine.Mutant{
 		{File: filepath.Join(module, "a.go"), Line: 7, From: "<", To: "<=", Status: engine.Lived},
 		{File: filepath.Join(module, "a.go"), Line: 8, From: "+", To: "-", Status: engine.Killed},
@@ -615,7 +616,7 @@ func TestActionsWritesTheSummaryAndTheOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(got), "1 of 2 mutants lived, below --min-score 90 (score 50.0%).") ||
-		!strings.Contains(string(got), "- [a.go:7](https://github.com/o/r/blob/headsha/module/a.go#L7) `<` to `<=`") {
+		!strings.Contains(string(got), "- [a.go:7](https://github.com/o/r/blob/headsha/module%231/a.go#L7) `<` to `<=`") {
 		t.Errorf("summary:\n%s", got)
 	}
 	out, err := os.ReadFile(outputs) // #nosec G304 -- a file of the test

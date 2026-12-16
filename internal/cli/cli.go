@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -606,7 +607,11 @@ func (f *runFlags) markdown(dir string) report.Markdown {
 		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) {
 			return ""
 		}
-		return fmt.Sprintf("%s/%s/blob/%s/%s#L%d", server, repo, sha, filepath.ToSlash(r), line)
+		parts := strings.Split(filepath.ToSlash(r), "/")
+		for i, p := range parts {
+			parts[i] = url.PathEscape(p)
+		}
+		return fmt.Sprintf("%s/%s/blob/%s/%s#L%d", server, repo, sha, strings.Join(parts, "/"), line)
 	}
 	return o
 }
