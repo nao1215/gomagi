@@ -24,35 +24,56 @@ func rewrite(t *testing.T, src string, optional ...mutant.Kind) string {
 // p, with the optional kinds.
 func sitesOf(t *testing.T, src string, optional ...mutant.Kind) []mutant.Site {
 	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check("p", fset, []*ast.File{file}, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: optional})
+	return newSourceChecker().sites(t, src, optional...)
 }
 
 // checkWithRuntime adds the helpers to the rewritten source got of package
 // p and type-checks it as the package's only file.
 func checkWithRuntime(t testing.TB, got string) error {
 	t.Helper()
+	return newSourceChecker().withRuntime(got)
+}
+
+// sourceChecker type-checks files of package p with one importer, which
+// keeps the standard packages it read from source for the next check: a
+// test that checks many rewrites, under the race detector, otherwise reads
+// them again for each.
+type sourceChecker struct {
+	fset *token.FileSet
+	imp  types.Importer
+}
+
+func newSourceChecker() *sourceChecker {
+	fset := token.NewFileSet()
+	return &sourceChecker{fset: fset, imp: importer.ForCompiler(fset, "source", nil)}
+}
+
+// sites returns the sites Find makes of src, as sitesOf does.
+func (c *sourceChecker) sites(t *testing.T, src string, optional ...mutant.Kind) []mutant.Site {
+	t.Helper()
+	file, err := parser.ParseFile(c.fset, "/p/p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: c.imp}).Check("p", c.fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mutant.Find(c.fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: optional})
+}
+
+// withRuntime type-checks got with the helpers, as checkWithRuntime does.
+func (c *sourceChecker) withRuntime(got string) error {
 	withHelpers, err := WithRuntime([]byte(got))
 	if err != nil {
 		return err
 	}
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "/p/p.go", withHelpers, 0)
+	file, err := parser.ParseFile(c.fset, "/p/p.go", withHelpers, 0)
 	if err != nil {
 		return err
 	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	_, err = conf.Check("p", fset, []*ast.File{file}, nil)
+	_, err = (&types.Config{Importer: c.imp}).Check("p", c.fset, []*ast.File{file}, nil)
 	return err
 }
 
@@ -822,18 +843,24 @@ func closures(fs []func()) {
 	checkEveryRewrite(t, src, mutant.RemoveBlocks)
 }
 
-// checkEveryRewrite fails t when src, rewritten with kind alone or with
-// every optional kind, in place or in switched copies, does not type-check.
-func checkEveryRewrite(t *testing.T, src string, kind mutant.Kind) {
+// checkEveryRewrite fails t when src, rewritten with every optional kind or
+// with each of kinds alone, in place or in switched copies, does not
+// type-check.
+func checkEveryRewrite(t *testing.T, src string, kinds ...mutant.Kind) {
 	t.Helper()
-	for _, kinds := range [][]mutant.Kind{mutant.Optional, {kind}} {
-		sites := sitesOf(t, src, kinds...)
+	c := newSourceChecker()
+	sets := [][]mutant.Kind{mutant.Optional}
+	for _, kind := range kinds {
+		sets = append(sets, []mutant.Kind{kind})
+	}
+	for _, set := range sets {
+		sites := c.sites(t, src, set...)
 		for name, got := range map[string][]byte{
 			"in place":        inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
 			"switched copies": Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
 		} {
-			if err := checkWithRuntime(t, string(got)); err != nil {
-				t.Errorf("%v %s: rewritten source does not type-check: %v\n%s", kinds, name, err, got)
+			if err := c.withRuntime(string(got)); err != nil {
+				t.Errorf("%v %s: rewritten source does not type-check: %v\n%s", set, name, err, got)
 			}
 		}
 	}
@@ -1073,9 +1100,7 @@ func valid(ok bool) bool {
 
 func wanted(a, b bool) bool { return a || b }
 `
-	for _, kind := range []mutant.Kind{mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot} {
-		checkEveryRewrite(t, src, kind)
-	}
+	checkEveryRewrite(t, src, mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot)
 }
 
 // TestRewriteLiteralSitesCompile changes numbers, booleans and strings
@@ -1180,7 +1205,5 @@ func known(t tag) bool {
 	return t == "" || t+"x" == tag("yx")
 }
 `
-	for _, kind := range mutant.Optional {
-		checkEveryRewrite(t, src, kind)
-	}
+	checkEveryRewrite(t, src, mutant.Optional...)
 }
