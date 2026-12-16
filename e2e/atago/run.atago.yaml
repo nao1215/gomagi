@@ -1149,3 +1149,23 @@ scenarios:
             contains: "Killed: 1, Lived: 0, Not covered: 0"
           stderr:
             contains: "example.com/inner/calc: 1 mutants"
+
+  # go test puts the bin of the Go that runs it first in PATH, so a test that
+  # starts the go command, as analysistest does, gets that Go. gomagi passed
+  # PATH on as it was, and when the module's go line had the go command
+  # switch to a newer toolchain, such a test got the older Go and every test
+  # failed before any mutation. Here an empty directory leads PATH.
+  - name: a test that starts the go command gets the Go that builds it
+    steps:
+      - fixture: {path: goroot/go.mod, from: ../../testdata/goroot/go.mod}
+      - fixture: {path: goroot/goroot.go, from: ../../testdata/goroot/goroot.go}
+      - fixture: {path: goroot/goroot_test.go, from: ../../testdata/goroot/goroot_test.go}
+      - run:
+          shell: true
+          cwd: goroot
+          command: mkdir ../shadow && PATH="$PWD/../shadow:$PATH" ${env:GOMAGI} run --workers 2 .
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Lived: 0, Not covered: 0"
