@@ -191,9 +191,9 @@ func TestRunReusesTheMutantsAnEditDoesNotReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached, progress := run(Options{CacheDir: cache, CacheMutants: true})
-	var reused int
-	if _, err := fmt.Sscanf(progress[strings.Index(progress, ": ")+2:], "%d mutants from the cache by what they depend on", &reused); err != nil {
-		t.Fatalf("no mutant came from the cache: %v\n%s", err, progress)
+	reused, ok := reusedMutants(progress)
+	if !ok {
+		t.Fatalf("no mutant came from the cache:\n%s", progress)
 	}
 	// The mutants of Both, which the edit changed, run again, and so does
 	// the one of the constant Read, outside every function.
@@ -226,8 +226,8 @@ func TestRunReusesTheMutantsAnEditDoesNotReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	cached, progress = run(Options{CacheDir: cache, CacheMutants: true})
-	if _, err := fmt.Sscanf(progress[strings.Index(progress, ": ")+2:], "%d mutants from the cache by what they depend on", &reused); err != nil {
-		t.Fatalf("no mutant came from the cache after a test changed: %v\n%s", err, progress)
+	if reused, ok = reusedMutants(progress); !ok {
+		t.Fatalf("no mutant came from the cache after a test changed:\n%s", progress)
 	}
 	again = 0
 	for _, m := range cached.Mutants {
@@ -676,5 +676,30 @@ func TestSurvivorBlockDigestBounds(t *testing.T) {
 				t.Errorf("changed=%t want %t", got, c.changed)
 			}
 		})
+	}
+}
+
+// reusedMutants reads how many mutants progress says came from the cache.
+// It looks for that line alone: on a slow machine a line that names what
+// is still running can come first.
+func reusedMutants(progress string) (int, bool) {
+	for line := range strings.SplitSeq(progress, "\n") {
+		_, rest, found := strings.Cut(line, ": ")
+		var n int
+		if _, err := fmt.Sscanf(rest, "%d mutants from the cache by what they depend on", &n); found && err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func TestReusedMutantsSkipsTheLinesBeforeIt(t *testing.T) {
+	t.Parallel()
+	progress := "no mutant finished in the last 1m0s; still running: example.com/ops: build for 59s\nexample.com/ops: 23 mutants from the cache by what they depend on\n"
+	if n, ok := reusedMutants(progress); !ok || n != 23 {
+		t.Errorf("reusedMutants = %d, %t, want 23, true", n, ok)
+	}
+	if _, ok := reusedMutants("example.com/ops: build for 59s\n"); ok {
+		t.Error("reusedMutants found a count in progress without one")
 	}
 }
