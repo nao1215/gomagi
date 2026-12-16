@@ -93,6 +93,48 @@ Elapsed: 1.096s
 
 Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
 
+## Common options
+
+| Goal | Command |
+|---|---|
+| Mutate only the lines a pull request changed | `gomagi run --diff origin/main ./...` |
+| Fail CI below a mutation score | `gomagi run --min-score 80 ./...` |
+| Make the kinds runs leave out, such as forced conditions | `gomagi run --include-mutators remove-operands,force-conditions,remove-not ./...` |
+| Leave a kind out | `gomagi run --exclude-mutators invert-bitwise ./...` |
+| Test a package that refuses callers hardest | `gomagi run --critical ./internal/auth/... ./...` |
+| Split a run across 4 CI jobs, this job the first | `gomagi run --shard 1/4 ./...` |
+| Skip the packages that did not change since the last run | `gomagi run --cache ./...` |
+| Write an HTML report | `gomagi run --output report.html ./...` |
+
+[Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
+
+## Kinds of mutant
+
+Every run makes the first eleven kinds, which gremlins names the same way; `--include-mutators` adds the others. "opt-in" means a tool makes the kind only when its flag or configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+
+| Change | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
+|---|---|---|---|---|
+| `+` and `-`, `*` and `/` swap (`ARITHMETIC_BASE`) | yes | yes | yes | yes |
+| `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes |
+| `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes |
+| `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | no | no |
+| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | no | no |
+| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | opt-in | no | no |
+| `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | opt-in | yes | yes |
+| `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | opt-in | yes | yes |
+| `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | opt-in | yes | yes |
+| `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes |
+| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | no | no |
+| A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no |
+| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | no | no |
+| The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no |
+| An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | no | yes | no |
+| `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes |
+| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's, `false` only | partial: a loop's, `false` only |
+| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | no | no |
+| A number literal changes by one | no | no | yes | yes |
+| A `break` goes first in a `range` loop | no | no | yes | yes |
+
 ## Critical packages
 
 `--critical` names the packages that must not break, such as an authorization or token check. There gomagi also removes calls, assignments and blocks and returns zero values, lists the mutants no test reaches, and says why a survivor lived:

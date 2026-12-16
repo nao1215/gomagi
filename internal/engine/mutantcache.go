@@ -361,6 +361,10 @@ func (u *unit) mutantKey(common string, s int, m mutant.Mutant) string {
 	h.Write(src[site.Func[0]:site.Func[1]])
 	keyLine(h, "\nsite %d %d %d %d %d\n", site.Shape, site.Op, site.Start-site.Func[0], site.End-site.Func[0], site.OpOffset-site.Func[0])
 	keyLine(h, "mutant %s %s %s\n", m.Kind, m.From, m.To)
+	if m.Forced != "" {
+		// Only a forcing mutant has it, so other keys stay as they were.
+		keyLine(h, "forced %s\n", m.Forced)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

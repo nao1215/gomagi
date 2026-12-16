@@ -1196,3 +1196,31 @@ scenarios:
           stderr:
             contains: "example.com/newgo needs go 1.27.0, newer than go1.26.11 that built this gomagi: install gomagi with Go 1.27.0 or newer"
             not_contains: method must have no type parameters
+
+  # The default kinds kill every mutant of conditions, though no test locks
+  # the item: only a mutant that drops !locked shows the case left out.
+  - name: the condition kinds find a case the tests leave out that the default kinds miss
+    steps:
+      - fixture: {path: conditions/go.mod, from: ../../testdata/conditions/go.mod}
+      - fixture: {path: conditions/conditions.go, from: ../../testdata/conditions/conditions.go}
+      - fixture: {path: conditions/conditions_test.go, from: ../../testdata/conditions/conditions_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 .
+          cwd: conditions
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 7, Lived: 0, Not covered: 0"
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --include-mutators remove-operands,force-conditions,remove-not --verify 100 .
+          cwd: conditions
+          timeout: 120s
+      - assert:
+          exit_code: 0
+          stdout:
+            contains:
+              - "LIVED REMOVE_OPERANDS conditions.go:10:18 owner && !locked -> owner (covered by TestAllowed)"
+              - "Killed: 15, Lived: 1, Not covered: 0"
+          stderr:
+            contains: "example.com/conditions: verified 16 mutants against separate builds, 0 disagree"

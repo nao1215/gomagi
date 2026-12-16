@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Three kinds of mutant that change a condition as a whole, made only when `--include-mutators` names them: `remove-operands` turns `a && b` into `a` and into `b`, and the same for `||`; `force-conditions` makes the condition of an `if`, a `for` or a case of a `switch` without a tag `true` and `false`; `remove-not` turns `!x` into `x`. They find a check no test makes fail, such as the `!locked` of `owner && !locked` when no test locks the item, which the operator kinds miss. Like the others they switch at run time in the shared test binary; the dropped operand and the forced condition still run, so what they call and declare stays as it was. `--critical` makes the same four kinds as before.
+
 ### Fixed
 
 - A gomagi built with an older Go than a module's go line asks for, as one installed with Go 1.26 run on a module with `go 1.27.0`, stopped with type errors such as `method must have no type parameters` and `undefined: T` that named neither the cause nor the cure: gomagi type checks code only up to the Go that built it, whatever Go the go command switches to. It now says which module needs which Go and how to install gomagi with it, as in `example.com/m needs go 1.27.0, newer than go1.26.11 that built this gomagi: install gomagi with Go 1.27.0 or newer, as in GOTOOLCHAIN=go1.27.0 go install github.com/nao1215/gomagi/cmd/gomagi@latest`.

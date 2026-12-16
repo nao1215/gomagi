@@ -553,7 +553,7 @@ func TestRewriteStatementSites(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			got := rewrite(t, c.src, mutant.Optional...)
+			got := rewrite(t, c.src, mutant.StatementKinds...)
 			if got != c.want {
 				t.Errorf("Rewrite:\n got %q\nwant %q", got, c.want)
 			}
@@ -918,4 +918,90 @@ func received(ch chan int) (v int) {
 		t.Errorf("%d assignments removed, want at least 25:\n%s", n, got)
 	}
 	checkEveryRewrite(t, src, mutant.RemoveAssignments)
+}
+
+func TestRewriteConditionSites(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		src  string
+		kind mutant.Kind
+		want string
+	}{
+		{
+			name: "a forced condition goes around the call of its operator",
+			src:  "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+			kind: mutant.ForceConditions,
+			want: "package p\n\nfunc f(n int) int {\n\tif _gomagiForce(1, 2, _gomagiGtr(3, 4, n , 0)) {\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+		},
+		{
+			name: "a dropped operand is forced inside the call of && and keeps its own operator",
+			src:  "package p\n\nfunc f(a, b bool, n int) bool {\n\treturn a && n == 1\n}\n",
+			kind: mutant.RemoveOperands,
+			want: "package p\n\nfunc f(a, b bool, n int) bool {\n\treturn _gomagiLand(2, _gomagiForce(1, 0, a) , func() bool { return ( _gomagiForce(3, 0, ((n == 1) != _gomagiOn(4)))) })\n}\n",
+		},
+		{
+			name: "a removed ! becomes a call around its operand",
+			src:  "package p\n\nfunc f(ok bool) bool {\n\treturn !ok\n}\n",
+			kind: mutant.RemoveNot,
+			want: "package p\n\nfunc f(ok bool) bool {\n\treturn _gomagiNot(1, ok)\n}\n",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			got := rewrite(t, c.src, c.kind)
+			if got != c.want {
+				t.Errorf("Rewrite:\n got %q\nwant %q", got, c.want)
+			}
+			if err := checkWithRuntime(t, got); err != nil {
+				t.Errorf("rewritten source does not type-check: %v\n%s", err, got)
+			}
+		})
+	}
+}
+
+// TestRewriteConditionSitesCompile forces conditions and drops operands and
+// negations where Go puts them: an if with an init, a for, a case of a
+// switch without a tag, a function literal, a package variable, a result
+// and an argument, in place and in switched copies.
+func TestRewriteConditionSitesCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+var ready = !debug && len(names) > 0
+
+const debug = false
+
+var names []string
+
+func pick(n int, ok bool, m map[string]bool) int {
+	if v, found := m["a"]; found && !v {
+		return 1
+	}
+	for i := 0; i < n && ok; i++ {
+		n--
+	}
+	switch {
+	case n < 0 || !ok:
+		return 0
+	case m["b"]:
+		return 2
+	}
+	check := func(s string) bool { return !m[s] || s == "" }
+	if check("c") {
+		return 3
+	}
+	return n
+}
+
+func valid(ok bool) bool {
+	return wanted(!ok, ok && ready)
+}
+
+func wanted(a, b bool) bool { return a || b }
+`
+	for _, kind := range []mutant.Kind{mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot} {
+		checkEveryRewrite(t, src, kind)
+	}
 }

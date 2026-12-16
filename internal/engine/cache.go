@@ -39,6 +39,10 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 		s := &sites[i]
 		for _, m := range s.Mutants {
 			keyLine(h, "mutant %d %s:%d:%d %s %s critical=%t\n", m.ID, relTo(p.ModuleDir, s.File), s.Line, s.Column, m.Kind, m.To, s.Critical)
+			if m.Forced != "" {
+				// Only a forcing mutant has it, so other keys stay as they were.
+				keyLine(h, "forced %s\n", m.Forced)
+			}
 		}
 	}
 	dirs, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})

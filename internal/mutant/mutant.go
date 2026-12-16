@@ -52,12 +52,28 @@ const (
 	// RemoveAssignments removes an assignment, an operator assignment or an
 	// increment or decrement statement. It is one of the Optional kinds.
 	RemoveAssignments Kind = "REMOVE_ASSIGNMENTS"
+	// RemoveOperands drops an operand of && or ||, so that the other one
+	// alone decides. It is gomagi's own and one of the Optional kinds.
+	RemoveOperands Kind = "REMOVE_OPERANDS"
+	// ForceConditions makes the condition of an if, a for or a case of a
+	// switch without a tag true, and false. It is gomagi's own and one of
+	// the Optional kinds.
+	ForceConditions Kind = "FORCE_CONDITIONS"
+	// RemoveNot drops the ! of a negation. It is gomagi's own and one of the
+	// Optional kinds.
+	RemoveNot Kind = "REMOVE_NOT"
 )
 
-// Optional lists the kinds a run makes only when asked to. They reach code
-// the operators miss, such as a call whose effect no test checks or a result
-// or a value no test reads, at the cost of more mutants.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments}
+// StatementKinds lists the Optional kinds that remove or replace whole
+// statements, which a package --critical names gets. They reach code the
+// operators miss, such as a call whose effect no test checks or a result or
+// a value no test reads.
+var StatementKinds = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments}
+
+// Optional lists the kinds a run makes only when asked to, at the cost of
+// more mutants: the StatementKinds, and the kinds that change a condition
+// as a whole, such as a check no test makes fail.
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -84,6 +100,9 @@ var Kinds = []KindChange{
 	{ZeroReturns, "`return x, err` returns the zero values, such as `return 0, nil`, unless it returns them already; only with `--include-mutators zero-returns` or in a package `--critical` names"},
 	{RemoveBlocks, "the body of an `if`, an `else`, a `for` or a case of a `switch` or a `select` is emptied, unless the function needs it to end; only with `--include-mutators remove-blocks` or in a package `--critical` names"},
 	{RemoveAssignments, "an assignment such as `x = y`, `x += y` or `x++` is removed, unless it declares a variable or assigns only to `_`; only with `--include-mutators remove-assignments` or in a package `--critical` names"},
+	{RemoveOperands, "`a && b` becomes `a` and `b`, the same for `\\|\\|`; the dropped operand still runs where it ran; only with `--include-mutators remove-operands`"},
+	{ForceConditions, "the condition of an `if`, a `for` or a case of a `switch` without a tag becomes `true` and `false`, after it runs; only with `--include-mutators force-conditions`"},
+	{RemoveNot, "`!x` becomes `x`; only with `--include-mutators remove-not`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -118,6 +137,12 @@ const (
 	// ShapeReturn puts if switch { return zero values } before a return
 	// statement.
 	ShapeReturn
+	// ShapeForce rewrites a boolean x as a call that returns x, or the
+	// constant of the active mutant.
+	ShapeForce
+	// ShapeNot rewrites !x as a call that returns !x, or x with its mutant
+	// active.
+	ShapeNot
 )
 
 // Mutant is one replacement of one operator.
@@ -130,6 +155,9 @@ type Mutant struct {
 	// NotViable reports that the package does not compile with this mutant,
 	// as found by type-checking it; such a mutant is never run.
 	NotViable bool
+	// Forced is the constant, true or false as Go source, a ShapeForce
+	// mutant gives its site.
+	Forced string
 }
 
 // Site is one operator occurrence and the mutants that replace it.
@@ -210,7 +238,10 @@ type Site struct {
 // Change returns how a report shows m, a mutant of s: what the source has
 // and what the mutant makes of it.
 func (s *Site) Change(m Mutant) (from, to string) {
-	if s.Shape == ShapeRemove || s.Shape == ShapeReturn {
+	switch {
+	case s.Shape == ShapeForce && s.Replacement == "":
+		return s.Text, m.Forced
+	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot:
 		return s.Text, s.Replacement
 	}
 	return m.From.String(), m.To.String()
@@ -259,8 +290,9 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			// An assignment is a site of its operator and a site of its
-			// removal, which wraps the first.
-			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment} {
+			// removal, which wraps the first; a condition is a site of its
+			// operator and a site that forces it, which wraps the first.
+			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment, f.forced} {
 				if site, ok := find(n, stack); ok && !skip(site.Line, site.OpOffset) {
 					site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
 					site.Body = f.loopBody(n, stack)
@@ -377,6 +409,9 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 	case *ast.BinaryExpr:
 		return f.binary(n, stack)
 	case *ast.UnaryExpr:
+		if n.Op == token.NOT && slices.Contains(f.optional, RemoveNot) {
+			return f.removeNot(n, stack)
+		}
 		if n.Op != token.SUB {
 			return Site{}, false
 		}
@@ -1644,13 +1679,26 @@ func shorten(text string) string {
 // not the (a || b) && c that mutating a && b && c means. A removed call,
 // or the statements of a removed block, go inside if false { }, and a
 // return of zero values goes in an if true before the return it replaces.
-// No line moves.
+// A forced boolean x becomes ((x) || true) or ((x) && false), so x still
+// runs, and a removed ! becomes a space. No line moves.
 func Apply(source []byte, s *Site, m Mutant) []byte {
 	if s.Shape == ShapeRemove {
 		return slices.Concat(source[:s.Start], []byte("if false { "), source[s.Start:s.End], []byte(" }"), source[s.End:])
 	}
 	if s.Shape == ShapeReturn {
 		return slices.Concat(source[:s.Start], []byte("if true { return "+s.Zero+" }; "), source[s.Start:])
+	}
+	if s.Shape == ShapeForce {
+		// The condition still runs, as it does in the switched binary, and
+		// what it declares stays used.
+		op := " && false)"
+		if m.Forced == "true" {
+			op = " || true)"
+		}
+		return slices.Concat(source[:s.Start], []byte("(("), source[s.Start:s.End], []byte(")"+op), source[s.End:])
+	}
+	if s.Shape == ShapeNot {
+		return slices.Concat(source[:s.OpOffset], []byte(" "), source[s.OpOffset+1:])
 	}
 	from := s.Op.String()
 	opEnd := s.OpOffset + len(from)

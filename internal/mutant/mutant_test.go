@@ -1123,7 +1123,7 @@ func TestFindMakesEveryOptionalKindOnlyInCriticalFiles(t *testing.T) {
 			sites := findWanted(t, [][2]string{{"guard.go", fmt.Sprintf(body, "Guard")}, {"other.go", fmt.Sprintf(body, "Other")}}, Wanted{
 				Optional:      c.optional,
 				Critical:      func(file string) bool { return filepath.Base(file) == "guard.go" },
-				CriticalKinds: Optional,
+				CriticalKinds: StatementKinds,
 			})
 			got := map[string][]string{}
 			for _, s := range sites {

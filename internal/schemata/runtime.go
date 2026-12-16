@@ -394,6 +394,23 @@ func _gomagiLor(id int, x bool, y func() bool) bool {
 	return y()
 }
 
+// _gomagiForce is x, or true with t active and false with f active: x has
+// run either way, as the condition it replaces did.
+func _gomagiForce(t, f int, x bool) bool {
+	switch _gomagiPick(t, f) {
+	case 1:
+		return true
+	case 2:
+		return false
+	}
+	return x
+}
+
+// _gomagiNot is !x, or x with id active.
+func _gomagiNot(id int, x bool) bool {
+	return x == _gomagiOn(id)
+}
+
 func _gomagiStrAddAssign[T ~string](rem int, p *T, y T) {
 	if _gomagiOn(rem) {
 		*p = y
