@@ -93,14 +93,16 @@ Elapsed: 1.021s
 
 Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
 
+A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes all 34.
+
 ## Common options
 
 | Goal | Command |
 |---|---|
 | Mutate only the lines a pull request changed | `gomagi run --diff origin/main ./...` |
 | Fail CI below a mutation score | `gomagi run --min-score 80 ./...` |
-| Make the kinds runs leave out, such as forced conditions | `gomagi run --include-mutators remove-operands,force-conditions,remove-not ./...` |
-| Make every kind gomagi has | `gomagi run --include-mutators all ./...` |
+| Make more mutants: every kind gomagi has | `gomagi run --include-mutators all ./...` |
+| Make more mutants: only some kinds | `gomagi run --include-mutators remove-operands,force-conditions ./...` |
 | Leave a kind out | `gomagi run --exclude-mutators invert-bitwise ./...` |
 | Test a package that refuses callers hardest | `gomagi run --critical ./internal/auth/... ./...` |
 | Split a run across 4 CI jobs, this job the first | `gomagi run --shard 1/4 ./...` |
