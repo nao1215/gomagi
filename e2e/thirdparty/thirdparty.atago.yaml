@@ -319,7 +319,13 @@ scenarios:
           timeout: 300s
       - assert:
           exit_code: 0
-      - run: *gomagi
+      - run:
+          # A build of this package takes over a minute on the macOS runner,
+          # and 20 separate builds ran past the time limit there.
+          command: ${env:GOMAGI} run --verify 5 --output ../report.json ./...
+          cwd: src
+          env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp"}
+          timeout: 2400s
       - assert: *done
       - run: *status
       - assert: *clean
@@ -336,7 +342,14 @@ scenarios:
           timeout: 300s
       - assert:
           exit_code: 0
-      - run: *gomagi
+      - run:
+          command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
+          cwd: src
+          # TestVetAgreesOnNonGoFiles of cmd/declscope fails under go test
+          # with Go 1.27.5 and passes with go1.27.0, the go line of the
+          # module, at this commit and at its latest.
+          env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp", GOTOOLCHAIN: go1.27.0}
+          timeout: 2400s
       - assert: *done
       - run: *status
       - assert: *clean
