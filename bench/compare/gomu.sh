@@ -5,7 +5,8 @@
 #   full    the first run over the whole module, with no cache
 #   common  the same, gomagi making only the kinds of mutant gomu makes too
 #   cached  a second run with the cache of the first and nothing changed
-#   diff    a run over the last commit of the module, as a pull request
+#   diff    a run over the changes since the parent of the last commit that
+#           changed Go code other than tests, as a pull request
 #
 # Run it on an otherwise idle machine with the CPU in its performance
 # profile; anything else running skews the times.
@@ -15,6 +16,14 @@
 # COMPARE_TARGETS and COMPARE_TOOLS, when set, are extended regular
 # expressions that the names of the targets and of the runs must match.
 # COMPARE_CPUS names the CPUs every run is pinned to, 0-7 unless set.
+# COMPARE_VMEM_KB, 8388608 (8 GiB) unless set, limits the virtual memory of
+# every process of a run, so a test process a mutant makes grow fails on
+# its own: gomagi stops one at 4 GiB anyway, and gomu has no limit, so a
+# runaway test process could make the kernel stop gomu itself.
+# COMPARE_MEMORY, such as 15G, runs each run in a systemd scope with that
+# memory limit, where the kernel stops only the process that passes it:
+# gomu has no memory limit of its own, and one test process a mutant makes
+# grow can otherwise take the machine's memory.
 set -euo pipefail
 
 work=$(realpath "${1:?usage: gomu.sh WORKDIR}")
@@ -35,8 +44,7 @@ GOBIN="$work/tools/gomu-main" go install github.com/sivchari/gomu/cmd/gomu@15c32
 # The kinds gomagi makes that gomu also makes, beyond the default ones.
 common=remove-calls,zero-returns,remove-blocks,remove-assignments,force-conditions,force-loops,remove-not,invert-booleans,change-numbers,change-strings,remove-statements,nil-errors,replace-arithmetic,replace-comparisons,replace-bitwise
 
-# Measured modules: name, repository, commit. The commit's parent is the
-# base of the diff runs.
+# Measured modules: name, repository, commit.
 # The modules of compare.sh.
 targets=(
 	"cobra https://github.com/spf13/cobra adbc8813901bba65827259daa8e22ff94ec1f30e"
@@ -70,8 +78,12 @@ run() { # target run dir keep command...
 	mkdir -p "$out"
 	echo "== $name $tool: $*" >&2
 	set +e
-	(cd "$dir" && XDG_CACHE_HOME="$work/cache/$name" GOCACHE="$gocache" timeout "$limit" \
-		/usr/bin/time -v -o "$out/time.txt" taskset -c "$cpus" "$@" >"$out/log.txt" 2>&1)
+	local wrap=()
+	if [ -n "${COMPARE_MEMORY:-}" ]; then
+		wrap=(systemd-run --user --scope -q -p MemoryMax="$COMPARE_MEMORY" -p OOMPolicy=continue)
+	fi
+	(ulimit -v "${COMPARE_VMEM_KB:-8388608}" && cd "$dir" && XDG_CACHE_HOME="$work/cache/$name" GOCACHE="$gocache" timeout "$limit" \
+		/usr/bin/time -v -o "$out/time.txt" "${wrap[@]}" taskset -c "$cpus" "$@" >"$out/log.txt" 2>&1)
 	echo "exit=$?" >"$out/exit.txt"
 	set -e
 	# gomu writes its report and its history into the module.
@@ -91,7 +103,7 @@ for t in "${targets[@]}"; do
 	fi
 	clone "$name" "$url" "$commit"
 	dir="$work/src/$name"
-	base=$(git -C "$dir" rev-parse HEAD~1)
+	base=$(git -C "$dir" rev-parse "$(git -C "$dir" log -1 --format=%H -- '*.go' ':!*_test.go')~1")
 	# Warm the build cache, so no run pays for the first compilation.
 	(cd "$dir" && go test -count=1 ./... >/dev/null)
 	g="$work/tools/gomagi/gomagi"
