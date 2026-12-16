@@ -1171,3 +1171,28 @@ scenarios:
           exit_code: 0
           stdout:
             contains: "Lived: 0, Not covered: 0"
+
+  # go/types in gomagi checks code only up to the Go that built gomagi. Built
+  # with Go 1.26, gomagi met the generic method of Go 1.27 with type errors
+  # that named neither cause nor cure.
+  - name: a gomagi built with an older Go than the module needs says to rebuild it
+    steps:
+      - fixture: {path: newgo/go.mod, from: ../../testdata/newgo/go.mod}
+      - fixture: {path: newgo/newgo.go, from: ../../testdata/newgo/newgo.go}
+      - fixture: {path: newgo/newgo_test.go, from: ../../testdata/newgo/newgo_test.go}
+      - run:
+          # The go line of gomagi itself: the oldest Go that builds it.
+          command: go build -C ${specdir}/../.. -o ${workdir}/gomagi-go1.26.exe ./cmd/gomagi
+          env: {GOTOOLCHAIN: go1.26.11}
+          timeout: 300s
+      - assert:
+          exit_code: 0
+      - run:
+          command: ${workdir}/gomagi-go1.26.exe run --workers 2 .
+          cwd: newgo
+          timeout: 300s
+      - assert:
+          exit_code: 1
+          stderr:
+            contains: "example.com/newgo needs go 1.27.0, newer than go1.26.11 that built this gomagi: install gomagi with Go 1.27.0 or newer"
+            not_contains: method must have no type parameters
