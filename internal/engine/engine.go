@@ -886,7 +886,7 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	}
 	res, err = r.measureAndMutate(ctx, u, g, res)
 	undone, undoErr := g.undo()
-	r.reportUndone(u, undone)
+	r.reportUndone(u, g, undone)
 	return res, errors.Join(err, undoErr)
 }
 
@@ -939,9 +939,9 @@ func (r *runner) guardDir(work, dir, importPath string) (*guard, error) {
 	return snapshot(dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(importPath)))
 }
 
-// reportUndone notes what the mutants of a package wrote into its directory
-// and what gomagi did about it.
-func (r *runner) reportUndone(u *unit, d undone) {
+// reportUndone notes what the tests of a package wrote into its directory,
+// which g guarded, and what gomagi did about it.
+func (r *runner) reportUndone(u *unit, g *guard, d undone) {
 	if n := len(d.Removed) + len(d.Restored); n > 0 {
 		r.note(u, "%s: the tests wrote into the package directory; removed %s, restored %s",
 			u.pkg.ImportPath, listOrNone(d.Removed), listOrNone(d.Restored))
@@ -951,7 +951,7 @@ func (r *runner) reportUndone(u *unit, d undone) {
 	}
 	if len(d.Moved) > 0 {
 		r.note(u, "%s: the mutants wrote Go files into the package directory; moved %s to %s",
-			u.pkg.ImportPath, listOrNone(d.Moved), u.guard.moveTo)
+			u.pkg.ImportPath, listOrNone(d.Moved), g.moveTo)
 	}
 }
 

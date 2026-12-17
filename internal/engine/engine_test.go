@@ -705,9 +705,9 @@ func TestReportUndone(t *testing.T) {
 	var progress notes
 	r := newRunner(Options{Observer: &progress}, "", 1)
 	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}}
-	r.reportUndone(u, undone{})
-	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
-	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Restored: []string{"in.txt"}})
+	r.reportUndone(u, &guard{}, undone{})
+	r.reportUndone(u, &guard{}, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
+	r.reportUndone(u, &guard{}, undone{Removed: []string{"out.txt"}, Restored: []string{"in.txt"}})
 	want := "example.com/p: the tests wrote into the package directory; removed out.txt, restored nothing\n" +
 		"example.com/p: the mutants changed p.go; gomagi left them as they are\n" +
 		"example.com/p: the tests wrote into the package directory; removed out.txt, restored in.txt"
@@ -3568,5 +3568,24 @@ func TestReachedEffect(t *testing.T) {
 		if got := reachedEffect(k); got != want {
 			t.Errorf("reachedEffect(%s) = %v, want %v", k, got, want)
 		}
+	}
+}
+
+// TestRunMovesAGoFileWrittenWhenTheTestsFailBeforeAnyMutant: the test
+// binary writes a Go file and fails before gomagi learns its tests. The
+// run fails with that, the file moves out of the package directory, and
+// the note names where it went.
+func TestRunMovesAGoFileWrittenWhenTheTestsFailBeforeAnyMutant(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "listwrite")
+	var progress notes
+	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress}); err == nil {
+		t.Fatalf("the run passed:\n%s", progress.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "written.go")); !os.IsNotExist(err) {
+		t.Errorf("the Go file the tests wrote is still in the package directory: %v\n%s", err, progress.String())
+	}
+	if !strings.Contains(progress.String(), "moved written.go to") {
+		t.Errorf("no note names the moved file:\n%s", progress.String())
 	}
 }
