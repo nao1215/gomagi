@@ -196,7 +196,10 @@ scenarios:
           command: ${env:GOMAGI} run --workers 2 --cache --output first.json ./...
           cwd: shop
           env: &elsewherecache {XDG_CACHE_HOME: "${workdir}/cache", HOME: "${workdir}", LocalAppData: "${workdir}/cache"}
-          timeout: 120s
+          # On the Windows runner beside three other scenarios, this run once
+          # spent almost two minutes before its first build; gomagi's note
+          # on a stall now names the step it waits on.
+          timeout: 300s
       - assert:
           exit_code: 0
           # A failure here shows the notes, which say why a survivor was
@@ -218,7 +221,7 @@ scenarios:
           command: ${env:GOMAGI} run --workers 2 --cache --output second.json ./...
           cwd: shop
           env: *elsewherecache
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:

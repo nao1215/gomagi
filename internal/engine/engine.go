@@ -767,7 +767,9 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		r.started(u, Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
 	}
+	keyed := u.track("computing the cache key")
 	key, cached, ok := r.fromCache(ctx, u)
+	keyed()
 	r.keepKey(p.ImportPath, key, ok, cached.InputsHash)
 	if ok && len(cached.Again) == 0 {
 		r.restoreReach(ctx, u, cached.Reach)
@@ -1043,7 +1045,10 @@ func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) 
 	go func() {
 		// The packages the tests link are instrumented too, so the same
 		// runs tell which of these tests reach the sites of each.
-		if u.linked = r.linkedTo(ctx, u.pkg); len(u.linked) > 0 {
+		listed := u.track("waiting for go list on the test binaries")
+		u.linked = r.linkedTo(ctx, u.pkg)
+		listed()
+		if len(u.linked) > 0 {
 			o.CoverPkg = strings.Join(append([]string{u.pkg.ImportPath}, u.linked...), ",")
 			r.reachMu.Lock()
 			r.reachOf(u.pkg.ImportPath)
