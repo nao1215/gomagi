@@ -196,7 +196,7 @@ var Kinds = []KindChange{
 	{RemoveSelectCases, "a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases`"},
 	{NegateConditions, "the condition of an `if` or a case of a `switch` without a tag, and that of a `for`, becomes its negation, `c` becoming `!(c)`; only with `--include-mutators negate-conditions`"},
 	{TrueReturns, "`return x` of a function that returns one `bool` becomes `return true`, after `x` runs, unless `x` is `true` already; only with `--include-mutators true-returns`"},
-	{DetachContexts, "an argument of type `context.Context` becomes `context.Background()`, so canceling the caller's context no longer reaches the call, unless the argument is `context.Background()` or `context.TODO()` already; only with `--include-mutators detach-contexts`"},
+	{DetachContexts, "an argument of type `context.Context` becomes `context.Background()`, so canceling the caller's context no longer reaches the call, unless the argument is `context.Background()` already; only with `--include-mutators detach-contexts`"},
 	{RemoveLoopCtrl, "a `break` or a `continue` of a loop, without a label, is removed, unless nothing runs after the `continue` before the next iteration; only with `--include-mutators remove-loopctrl`"},
 	{SwapMinMax, "`min` and `max` swap, the builtins with two arguments and `math.Min` and `math.Max`; only with `--include-mutators swap-min-max`"},
 	{SwapCalls, "a call of the standard library calls another of the same signature. `strings.HasPrefix` and `strings.HasSuffix` become `strings.Contains`. In `strings` and `bytes`, each `Prefix` function swaps with its `Suffix` one (`TrimPrefix`, `CutPrefix`), and each `Index` function with its `LastIndex` one (`Index`, `IndexByte`, `IndexAny`). `strings.ToUpper` swaps with `strings.ToLower`, and `math.Floor` with `math.Ceil`; only with `--include-mutators swap-calls`"},
@@ -1962,6 +1962,11 @@ func applyReplaced(source []byte, s *Site, m Mutant) ([]byte, bool) {
 		if m.Forced != "" {
 			replacement = strings.Replace(m.Forced, Operand, string(source[s.Start:s.End]), 1)
 		}
+		// return(x) keeps a space between return and the func that
+		// replaces (x).
+		if s.Start > 0 && identByte(source[s.Start-1]) && replacement != "" && identByte(replacement[0]) {
+			replacement = " " + replacement
+		}
 		return slices.Concat(source[:s.Start], []byte(replacement), source[s.End:]), true
 	case ShapeRunNow:
 		return slices.Concat(source[:s.Start], bytes.Repeat([]byte(" "), s.OpOffset-s.Start), source[s.OpOffset:]), true
@@ -1988,4 +1993,10 @@ func binary(shape Shape) bool {
 // isComparison reports whether op compares its operands.
 func isComparison(op token.Token) bool {
 	return slices.Contains([]token.Token{token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ}, op)
+}
+
+// identByte reports whether b can be part of an identifier or a keyword,
+// so two such bytes side by side join into one token.
+func identByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }

@@ -367,7 +367,9 @@ func callEdits(s *mutant.Site, span int) []edit {
 	case mutant.ShapeCall:
 		return wrap("_gomagiCall("+ids+", ", ", "+s.Mutants[0].Forced+")")
 	case mutant.ShapeEmpty:
-		return wrap("_gomagiEmpty("+ids+", ", ", func() "+s.TypeArg+" { return "+s.TypeArg+"{} })")
+		// The type argument is the result's, which a value of another type
+		// with the same underlying type is assigned to.
+		return wrap(helper("_gomagiEmpty", s.TypeArg)+"("+ids+", ", ", func() "+s.TypeArg+" { return "+s.TypeArg+"{} })")
 	case mutant.ShapeBuffer:
 		return []edit{{offset: s.Split, class: prefix, span: span, text: ", _gomagiBuf(" + ids + ")"}}
 	case mutant.ShapeMinMax:

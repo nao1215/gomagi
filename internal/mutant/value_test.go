@@ -165,10 +165,10 @@ func TestFindContextAndEmptyMutants(t *testing.T) {
 			want:  []string{"EMPTY_RETURNS 4:47 make([]int, 0, n) -> []int{}", "EMPTY_RETURNS 4:66 make([]int, n) -> []int{}"},
 		},
 		{
-			name:  "no detached context for context.Background() itself, and no context mutant of the type new takes",
-			src:   "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) *context.Context {\n\tg(context.Background())\n\tg(ctx)\n\treturn new(context.Context)\n}\n\nfunc g(context.Context) {}\n",
+			name:  "no detached context for context.Background() itself, and no context mutant of the type new takes, but one of a value append takes",
+			src:   "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) (*context.Context, []context.Context) {\n\tg(context.Background())\n\tg(context.TODO())\n\treturn new(context.Context), append([]context.Context{}, ctx)\n}\n\nfunc g(context.Context) {}\n",
 			kinds: []Kind{DetachContexts},
-			want:  []string{"DETACH_CONTEXTS 7:4 ctx -> context.Background()"},
+			want:  []string{"DETACH_CONTEXTS 7:4 context.TODO() -> context.Background()", "DETACH_CONTEXTS 8:59 ctx -> context.Background()"},
 		},
 	}
 	for _, c := range cases {
@@ -185,10 +185,10 @@ func TestFindContextAndEmptyMutants(t *testing.T) {
 // the result it replaces once, as the switched binary does.
 func TestApplyContextAndEmptyMutants(t *testing.T) {
 	t.Parallel()
-	src := "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) []int {\n\tg(ctx)\n\treturn nil\n}\n\nfunc g(context.Context) {}\n"
+	src := "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) []int {\n\tg(ctx)\n\treturn(nil)\n}\n\nfunc g(context.Context) {}\n"
 	want := []string{
-		"package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) []int {\n\tg(func(context.Context) context.Context { return context.Background() }(ctx))\n\treturn nil\n}\n\nfunc g(context.Context) {}\n",
-		"package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) []int {\n\tg(ctx)\n\treturn func([]int) []int { return []int{} }(nil)\n}\n\nfunc g(context.Context) {}\n",
+		"package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) []int {\n\tg(func(context.Context) context.Context { return context.Background() }(ctx))\n\treturn(nil)\n}\n\nfunc g(context.Context) {}\n",
+		"package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) []int {\n\tg(ctx)\n\treturn func([]int) []int { return []int{} }((nil))\n}\n\nfunc g(context.Context) {}\n",
 	}
 	kinds := []Kind{DetachContexts, EmptyReturns}
 	checkApplied(t, src, want, kinds...)

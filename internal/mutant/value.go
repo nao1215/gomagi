@@ -169,8 +169,8 @@ func elided(e ast.Expr) bool {
 // context.CancelCauseFunc receives, which NilErrors makes nil.
 func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
 	// A builtin such as new or unsafe.Offsetof takes a type or a selector
-	// where a value cannot stand.
-	if !slices.Contains(call.Args, n) || f.info.Types[n].IsNil() || f.info.Types[call.Fun].IsBuiltin() {
+	// where a value cannot stand; append takes values.
+	if !slices.Contains(call.Args, n) || f.info.Types[n].IsNil() || (f.info.Types[call.Fun].IsBuiltin() && !f.builtin(call, "append")) {
 		return Site{}, false
 	}
 	if named(f.info.TypeOf(n), "context", "Context") && (slices.Contains(f.optional, NilContexts) || slices.Contains(f.optional, DetachContexts)) {
@@ -207,7 +207,7 @@ func (f *finder) contextSite(n ast.Expr) (Site, bool) {
 	if slices.Contains(f.optional, NilContexts) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: NilContexts, Forced: nilOf(name)})
 	}
-	if pkg, ok := strings.CutSuffix(name, ".Context"); ok && slices.Contains(f.optional, DetachContexts) && !f.callsPackage(n, "context", "Background", "TODO") {
+	if pkg, ok := strings.CutSuffix(name, ".Context"); ok && slices.Contains(f.optional, DetachContexts) && !f.callsPackage(n, "context", "Background") {
 		s.Mutants = append(s.Mutants, Mutant{Kind: DetachContexts, Forced: "func(" + name + ") " + name + " { return " + pkg + ".Background() }(" + Operand + ")"})
 	}
 	return s, len(s.Mutants) > 0
@@ -266,15 +266,15 @@ func (f *finder) empty(n ast.Expr) bool {
 	return false
 }
 
-// callsPackage reports whether n calls one of the functions names of the
-// package path, such as context.Background().
-func (f *finder) callsPackage(n ast.Expr, path string, names ...string) bool {
+// callsPackage reports whether n calls the function name of the package
+// path, such as context.Background().
+func (f *finder) callsPackage(n ast.Expr, path, name string) bool {
 	call, ok := ast.Unparen(n).(*ast.CallExpr)
 	if !ok {
 		return false
 	}
 	sel, _, p := f.packageFunc(call.Fun)
-	return p == path && slices.Contains(names, sel.Sel.Name)
+	return p == path && sel.Sel.Name == name
 }
 
 // nilOf returns the text of a separate build's nil of the type name for

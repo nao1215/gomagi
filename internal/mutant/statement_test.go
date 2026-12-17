@@ -88,7 +88,7 @@ func TestFindRemovedLoopCtrl(t *testing.T) {
 	}
 	// A continue that ends an if, an else or a case that ends the body
 	// goes where removing it would go.
-	last := "package p\n\nfunc f(xs []int) (n int) {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tn++\n\t\t\tcontinue\n\t\t} else {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\t}\n\t}\n\treturn n\n}\n"
+	last := "package p\n\nfunc f(xs []int) (n int) {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tn++\n\t\t\tcontinue\n\t\t} else {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\tdefault:\n\t\t\t\tn--\n\t\t\t}\n\t\t}\n\t}\n\treturn n\n}\n"
 	if got := optionalMutants(t, last, RemoveLoopCtrl); len(got) != 0 {
 		t.Errorf("got %q, want none", got)
 	}

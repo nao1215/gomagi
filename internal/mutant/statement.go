@@ -68,7 +68,8 @@ func endsBody(n ast.Stmt, stack []ast.Node) bool {
 	for _, p := range slices.Backward(stack) {
 		switch p := p.(type) {
 		case *ast.BlockStmt:
-			if len(p.List) == 0 || p.List[len(p.List)-1] != last {
+			// A case ends its switch wherever it stands among the cases.
+			if _, isCase := last.(*ast.CaseClause); !isCase && (len(p.List) == 0 || p.List[len(p.List)-1] != last) {
 				return false
 			}
 			last = p

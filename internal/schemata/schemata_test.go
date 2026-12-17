@@ -1082,10 +1082,10 @@ func TestRewriteValueSites(t *testing.T) {
 			want: "package p\n\nfunc f() chan int {\n\treturn make(chan int, _gomagiBuf(1),\n\t)\n}\n",
 		},
 		{
-			name: "a returned slice and map become calls that may return empty ones",
-			src:  "package p\n\ntype ids []int\n\nfunc f(xs ids) ids {\n\treturn xs\n}\n\nfunc g() map[string]int {\n\treturn nil\n}\n",
+			name: "a returned slice and map become calls that may return empty ones, of the result's type even where the value has another",
+			src:  "package p\n\ntype ids []int\n\nfunc f(xs ids) []int {\n\treturn xs\n}\n\nfunc g() map[string]int {\n\treturn nil\n}\n",
 			kind: mutant.EmptyReturns,
-			want: "package p\n\ntype ids []int\n\nfunc f(xs ids) ids {\n\treturn _gomagiEmpty(1, xs, func() ids { return ids{} })\n}\n\nfunc g() map[string]int {\n\treturn _gomagiEmpty(2, nil, func() map[string]int { return map[string]int{} })\n}\n",
+			want: "package p\n\ntype ids []int\n\nfunc f(xs ids) []int {\n\treturn _gomagiEmpty[[]int](1, xs, func() []int { return []int{} })\n}\n\nfunc g() map[string]int {\n\treturn _gomagiEmpty[map[string]int](2, nil, func() map[string]int { return map[string]int{} })\n}\n",
 		},
 		{
 			name: "a break of a loop is removed as a block around its switch",
