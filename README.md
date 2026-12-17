@@ -68,7 +68,7 @@ A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes 
 
 ## Speed
 
-Wall time of each tool over the same modules, each making every kind of mutant it has. gomagi ran twice: with the 11 kinds gremlins makes too, and with all 34, more mutants than any other tool makes.
+Wall time of each tool over the same modules, each making every kind of mutant it has. gomagi ran twice: with the 11 kinds gremlins makes too, and with all 34, more mutants than gomu, gremlins or go-mutesting makes.
 
 ![Wall time of each tool on a first run over each module](doc/images/speed-first.png)
 
@@ -128,7 +128,7 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 
 ## Kinds of mutant
 
-gomagi makes 34 kinds of mutant, every kind the other Go tools make. Every run makes the first 11, with the same names as in gremlins; `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+gomagi makes 34 kinds of mutant, every kind that gomu, gremlins, go-mutesting and ooze make. Every run makes the first 11, with the same names as in gremlins; `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
 <!-- BEGIN GENERATED: kinds-brief -->
 | Tool | Kinds it makes in full | Kinds it makes in part |
