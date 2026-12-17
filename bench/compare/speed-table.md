@@ -3,10 +3,11 @@ First run over the module: wall time (mutants).
 | Module | gomagi, 11 kinds | gomagi, 34 kinds | gomu main, 22 kinds | gremlins 0.9.2, 11 kinds | go-mutesting 2.10.48, 21 kinds |
 |---|---:|---:|---:|---:|---:|
 | cobra | 7.5s (607) | 36.2s (4846) | 14m22s (4185) | 4m52s (609) | 8m04s (2885) |
-| pflag | 3.0s (415) | 12.7s (4527) | 26m51s (3764) | 16.1s (415) | 5m32s (2394) |
+| pflag | 3.0s (415) | 12.7s (4527) | did not finish | 16.1s (415) | 5m32s (2394) |
 | logrus | 8.1s (194) | 34.0s (1857) | 15m23s (1684) | 26.6s (193) | 3m23s (1099) |
 | mux | 3.4s (246) | 7.6s (1751) | 7m35s (1465) | 34.3s (246) | 1m53s (1013) |
 | toml | 15.8s (842) | 1m24s (6917) | 24m13s (5838) | 1m37s (844) | 4m01s (1988) |
+| uuid | 10.3s (205) | 2m11s (1970) | 10m41s (1821) | 24.5s (205) | 1m28s (800) |
 
 Second run, nothing changed: wall time (mutants).
 
@@ -17,6 +18,7 @@ Second run, nothing changed: wall time (mutants).
 | logrus | 0.1s (194) | 0.2s (1857) | 0.8s (no outcomes reported) | 19.4s (193) | no cache: repeats the first run |
 | mux | 0.1s (246) | 0.1s (1751) | 0.3s (no outcomes reported) | 19.0s (246) | no cache: repeats the first run |
 | toml | 0.1s (842) | 0.3s (6917) | 1.0s (no outcomes reported) | 42.8s (844) | no cache: repeats the first run |
+| uuid | 0.1s (205) | 0.1s (1970) | 0.5s (no outcomes reported) | 20.2s (205) | no cache: repeats the first run |
 
 Conditions:
 

@@ -99,10 +99,7 @@
   },
   "gomu main, 22 kinds": {
    "first": {
-    "state": "ok",
-    "seconds": 1610.55,
-    "mutants": 3764,
-    "killed": 2258
+    "state": "did not finish"
    },
    "cached": {
     "state": "no report",
@@ -351,7 +348,10 @@
     "killed": 163
    },
    "cached": {
-    "state": "not run"
+    "state": "ok",
+    "seconds": 0.08,
+    "mutants": 205,
+    "killed": 162
    }
   },
   "gomagi, 34 kinds": {
@@ -384,15 +384,24 @@
   },
   "gremlins 0.9.2, 11 kinds": {
    "first": {
-    "state": "not run"
+    "state": "ok",
+    "seconds": 24.53,
+    "mutants": 205,
+    "killed": 161
    },
    "cached": {
-    "state": "not run"
+    "state": "ok",
+    "seconds": 20.25,
+    "mutants": 205,
+    "killed": 162
    }
   },
   "go-mutesting 2.10.48, 21 kinds": {
    "first": {
-    "state": "not run"
+    "state": "ok",
+    "seconds": 88.23,
+    "mutants": 800,
+    "killed": 598
    },
    "cached": {
     "state": "no cache"
