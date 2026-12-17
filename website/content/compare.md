@@ -253,10 +253,10 @@ The rows from "Reads its settings from a config file" down are what other tools 
 | Checks its mutant switching against separate builds | yes | no | no | no | no | no | no | no |
 | Undoes files the mutants wrote into the project | yes [^guard] | no [^overlay] | no | partial [^copy] | partial [^copy] | no | partial [^copy] | partial [^copy] |
 | Reuses the results of a previous run | yes [^cache] | no | no | no | yes | yes | yes | yes |
+| Mutates string or number literals | yes [^changes] | no | yes | partial [^literals] | partial [^literals] | partial [^literals] | no | yes |
 | Reads its settings from a config file | no, by design [^noconfig] | yes | yes | partial [^code] | yes | yes | yes | yes |
 | Lists the mutants without testing them | no, by design [^nolist] | yes | partial [^dry] | no | no | yes | yes | no |
 | Runs one chosen mutant on its own | no, by design [^noone] | yes | yes | no | partial [^range] | no | yes | yes |
-| Mutates string or number literals | no, by design [^noliterals] | no | yes | partial [^literals] | partial [^literals] | partial [^literals] | no | yes |
 | Removes statements, blocks or function bodies | yes [^calls] | no | yes | no | yes | yes | yes | partial [^match] |
 | Takes mutators the user writes | no, by design [^nocustom] | no | partial [^custom] | yes | no | yes | no | no |
 | Runs a test command the user gives | no, by design [^nocommand] | no | yes | yes | yes | no | no | no |
@@ -279,6 +279,7 @@ The rows from "Reads its settings from a config file" down are what other tools 
 [^code]: ooze takes its options in Go code, in the test file that runs it.
 [^dry]: go-mutesting --dry-run counts the mutants per file and mutator without listing them.
 [^range]: StrykerJS narrows `mutate` to a range of lines and columns; it has no mutant id.
+[^changes]: With `--include-mutators`, gomagi changes numbers (`change-numbers`) and strings (`change-strings`); they are off by default, as no test can kill many of them.
 [^literals]: ooze changes numbers only, PIT numbers only with INLINE_CONSTS (off by default), and StrykerJS strings only.
 [^calls]: With `--include-mutators`, gomagi removes a call statement (`remove-calls`) or an assignment or an increment (`remove-assignments`), and empties the body of an `if`, an `else`, a loop or a case of a `switch` or a `select` (`remove-blocks`); `defer`, `go` and send statements and function bodies stay.
 [^match]: mutmut drops a case of a match statement or an argument of a call, not a statement or a block.
@@ -286,7 +287,6 @@ The rows from "Reads its settings from a config file" down are what other tools 
 [^noconfig]: Flags in the CI workflow are enough.
 [^nolist]: Each package line counts its mutants, and a run takes seconds.
 [^noone]: Running the package again takes seconds, and `--cache-mutants` keeps the unchanged outcomes.
-[^noliterals]: Most of them no test can kill, and they slow every run.
 [^nocustom]: Each kind must keep line numbers and evaluation order, which gomagi tests kind by kind.
 [^nocommand]: Choosing tests by coverage needs gomagi's own test binary.
 [^nobaseline]: `--diff` with `--min-score` already fails a pull request only on its own lines.
