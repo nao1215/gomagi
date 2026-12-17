@@ -41,7 +41,7 @@ func (f *finder) wrapped(n ast.Node, stack []ast.Node) (Site, bool) {
 // wrappedValue finds the site of the expression n that a ShapeZero or a
 // ShapeRepanic site wraps.
 func (f *finder) wrappedValue(n ast.Expr, stack []ast.Node) (Site, bool) {
-	if call, ok := n.(*ast.CallExpr); ok && f.builtin(call, "recover") && slices.Contains(f.optional, IgnoreRecovers) {
+	if call, ok := n.(*ast.CallExpr); ok && f.builtin(call, "recover") && f.predeclared("panic", n.Pos()) && slices.Contains(f.optional, IgnoreRecovers) {
 		s := f.newSite(ShapeRepanic, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 		// The switched binary has to call recover to tell whether there
 		// is a panic, so it panics again with what recover returned; the
@@ -72,6 +72,17 @@ func (f *finder) builtin(call *ast.CallExpr, name string) bool {
 	}
 	b, ok := f.info.Uses[id].(*types.Builtin)
 	return ok && b.Name() == name
+}
+
+// predeclared reports whether name means the predeclared object at pos,
+// which no local name, such as a parameter called panic, hides.
+func (f *finder) predeclared(name string, pos token.Pos) bool {
+	scope := f.pkg.Scope().Innermost(pos)
+	if scope == nil {
+		return true
+	}
+	_, obj := scope.LookupParent(name, pos)
+	return obj == types.Universe.Lookup(name)
 }
 
 // zeroSite returns the ShapeZero site of n, whose mutant of kind k makes
@@ -116,7 +127,7 @@ func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) 
 	}
 	// The value goes to a parameter of the field's type, so an untyped
 	// constant keeps that type, as 1<<63 for a uint64 does.
-	forced := "func(" + name + ") (z " + name + ") { return }(" + f.source(kv.Value) + ")"
+	forced := "func(" + name + ") (z " + name + ") { return }(" + Operand + ")"
 	s := f.zeroSite(kv.Value, ZeroFields, name, zeroText(t, name), forced)
 	s.Text = shorten(f.source(kv))
 	s.Replacement = shorten(f.source(kv.Key)) + ": " + zeroText(t, name)
@@ -151,7 +162,7 @@ func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
 		if !ok {
 			return Site{}, false
 		}
-		return f.zeroSite(n, NilContexts, "", "nil", f.nilOf(name, n)), true
+		return f.zeroSite(n, NilContexts, "", "nil", nilOf(name)), true
 	}
 	if named(f.info.TypeOf(call.Fun), "context", "CancelCauseFunc") && slices.Contains(f.optional, NilErrors) {
 		// The cause goes through the helper of a returned error, which
@@ -164,16 +175,17 @@ func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
 		}
 		s := f.newSite(ShapeNilError, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 		s.Text, s.Replacement = shorten(f.source(n)), "nil"
-		s.Mutants = []Mutant{{Kind: NilErrors, Forced: f.nilOf(name, n)}}
+		s.Mutants = []Mutant{{Kind: NilErrors, Forced: nilOf(name)}}
 		return s, true
 	}
 	return Site{}, false
 }
 
 // nilOf returns the text of a separate build's nil of the type name for
-// the expression n, which still runs once, as in the switched binary.
-func (f *finder) nilOf(name string, n ast.Expr) string {
-	return "func(" + name + ") " + name + " { return nil }(" + f.source(n) + ")"
+// an expression, which still runs once, as in the switched binary. The
+// zero result is bare, so a parameter called nil cannot stand for it.
+func nilOf(name string) string {
+	return "func(" + name + ") (z " + name + ") { return }(" + Operand + ")"
 }
 
 // named reports whether t is the type name of the package path.

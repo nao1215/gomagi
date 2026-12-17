@@ -91,36 +91,33 @@ func (f *finder) removeCase(n ast.Expr, stack []ast.Node) (Site, bool) {
 	if !ok {
 		return Site{}, false
 	}
-	s := f.zeroSite(n, RemoveSelectCases, "", "never chosen", f.nilOf(name, n))
+	s := f.zeroSite(n, RemoveSelectCases, "", "never chosen", nilOf(name))
 	s.Text = "case " + shorten(f.source(clause.Comm)) + ":"
 	return s, true
 }
 
 // plainComm reports whether the send or receive comm, nil for a default,
-// reads only variables, fields and constants.
+// reads only variables, fields and constants. The receive of a receive
+// case is the case itself; a receive in the value a case sends is not.
 func plainComm(comm ast.Stmt) bool {
-	var exprs []ast.Expr
 	switch c := comm.(type) {
 	case nil:
 		return true
 	case *ast.SendStmt:
-		exprs = []ast.Expr{c.Chan, c.Value}
+		return plain(c.Chan) && plain(c.Value)
 	case *ast.ExprStmt:
-		exprs = []ast.Expr{c.X}
+		return plainReceive(c.X)
 	case *ast.AssignStmt:
-		exprs = c.Rhs
-	default:
-		return false
+		return len(c.Rhs) == 1 && plainReceive(c.Rhs[0])
 	}
-	for _, e := range exprs {
-		if u, ok := e.(*ast.UnaryExpr); ok && u.Op == token.ARROW {
-			e = u.X
-		}
-		if !plain(e) {
-			return false
-		}
-	}
-	return true
+	return false
+}
+
+// plainReceive reports whether e receives from a variable, a field or a
+// constant.
+func plainReceive(e ast.Expr) bool {
+	u, ok := ast.Unparen(e).(*ast.UnaryExpr)
+	return ok && u.Op == token.ARROW && plain(u.X)
 }
 
 // plain reports whether e is a name, a field of one or a literal.

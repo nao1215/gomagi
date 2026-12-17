@@ -45,12 +45,30 @@ func use(ctx context.Context, other context.Context) {}
 	}
 }
 
+// TestFindNoRepanicUnderALocalPanic: a separate build of IGNORE_RECOVERS
+// panics again with the builtin, so a site where a local name hides panic
+// makes no mutant.
+func TestFindNoRepanicUnderALocalPanic(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(panic func(any)) {
+	defer func() { _ = recover() }()
+}
+`
+	if got := optionalMutants(t, src, IgnoreRecovers); len(got) != 0 {
+		t.Errorf("got %q, want none", got)
+	}
+}
+
 // TestApplyWrappedValues: a separate build of a mutant that gives a zero
 // or nil still runs the expression it replaces once, as the switched
 // binary does, and passes it through a parameter of the right type: an
 // untyped constant keeps the field's type, and the cause of a
 // CancelCauseFunc is an error, not the argument's type, whose nil would be
-// an error that is not nil.
+// an error that is not nil. The expression keeps its line breaks and raw
+// strings, and the zero is a bare result, which a parameter called nil
+// cannot hide.
 func TestApplyWrappedValues(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -67,11 +85,19 @@ func TestApplyWrappedValues(t *testing.T) {
 		},
 		{
 			"a context", "package p\n\nimport \"context\"\n\nfunc next() context.Context { return context.TODO() }\n\nfunc use(context.Context) {}\n\nfunc f() { use(next()) }\n",
-			"package p\n\nimport \"context\"\n\nfunc next() context.Context { return context.TODO() }\n\nfunc use(context.Context) {}\n\nfunc f() { use(func(context.Context) context.Context { return nil }(next())) }\n", NilContexts,
+			"package p\n\nimport \"context\"\n\nfunc next() context.Context { return context.TODO() }\n\nfunc use(context.Context) {}\n\nfunc f() { use(func(context.Context) (z context.Context) { return }(next())) }\n", NilContexts,
 		},
 		{
 			"a cause", "package p\n\nimport \"context\"\n\ntype E struct{}\n\nfunc (*E) Error() string { return \"e\" }\n\nfunc f(cancel context.CancelCauseFunc, e *E) { cancel(e) }\n",
-			"package p\n\nimport \"context\"\n\ntype E struct{}\n\nfunc (*E) Error() string { return \"e\" }\n\nfunc f(cancel context.CancelCauseFunc, e *E) { cancel(func(error) error { return nil }(e)) }\n", NilErrors,
+			"package p\n\nimport \"context\"\n\ntype E struct{}\n\nfunc (*E) Error() string { return \"e\" }\n\nfunc f(cancel context.CancelCauseFunc, e *E) { cancel(func(error) (z error) { return }(e)) }\n", NilErrors,
+		},
+		{
+			"an expression over lines", "package p\n\nimport \"context\"\n\nfunc use(context.Context) {}\n\nfunc f(ctx context.Context) {\n\tuse(func() context.Context {\n\t\tprintln(`a\n b`)\n\t\treturn ctx\n\t}())\n}\n",
+			"package p\n\nimport \"context\"\n\nfunc use(context.Context) {}\n\nfunc f(ctx context.Context) {\n\tuse(func(context.Context) (z context.Context) { return }(func() context.Context {\n\t\tprintln(`a\n b`)\n\t\treturn ctx\n\t}()))\n}\n", NilContexts,
+		},
+		{
+			"a parameter called nil", "package p\n\nimport \"context\"\n\nfunc use(context.Context) {}\n\nfunc f(ctx, nil context.Context) { use(ctx) }\n",
+			"package p\n\nimport \"context\"\n\nfunc use(context.Context) {}\n\nfunc f(ctx, nil context.Context) { use(func(context.Context) (z context.Context) { return }(ctx)) }\n", NilContexts,
 		},
 	}
 	for _, c := range cases {

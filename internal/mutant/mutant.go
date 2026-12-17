@@ -245,7 +245,9 @@ type Mutant struct {
 	// as found by type-checking it; such a mutant is never run.
 	NotViable bool
 	// Forced is the constant, true or false as Go source, a ShapeForce
-	// mutant gives its site.
+	// mutant gives its site, or the Go source a separate build writes in
+	// place of the site's expression, where Operand stands for that
+	// expression as the file spells it.
 	Forced string
 }
 
@@ -1817,6 +1819,11 @@ func shorten(text string) string {
 	return text
 }
 
+// Operand stands in Mutant.Forced for the site's expression, which Apply
+// copies from the source byte for byte, line breaks and raw strings
+// included.
+const Operand = "\x00"
+
 // Apply returns source with m applied at s, as one-at-a-time builds and
 // type checks compile it: the operator token replaced by the mutant's. A
 // binary expression is written as ((x) op (y)), since the new operator may
@@ -1849,7 +1856,7 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	case ShapeString, ShapeNilError, ShapeZero, ShapeRepanic:
 		replacement := s.Replacement
 		if m.Forced != "" {
-			replacement = m.Forced
+			replacement = strings.Replace(m.Forced, Operand, string(source[s.Start:s.End]), 1)
 		}
 		return slices.Concat(source[:s.Start], []byte(replacement), source[s.End:])
 	case ShapeRunNow:

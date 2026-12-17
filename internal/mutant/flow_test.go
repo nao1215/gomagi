@@ -35,6 +35,11 @@ func run(xs []int, ch chan int, done func()) int {
 	case <-next():
 	default:
 	}
+	// A value that receives would receive again: its default stays.
+	select {
+	case ch <- <-ch:
+	default:
+	}
 	// The literal starts on the line after the keyword: no mutant, as the
 	// rewrite would take the line break out.
 	defer
@@ -53,6 +58,7 @@ func run(xs []int, ch chan int, done func()) int {
 		"REMOVE_SELECT_CASES 18:2 select default -> removed",
 		"FORCE_LOOPS 20:6 len(xs) > 0 -> true",
 		"REMOVE_SELECT_CASES 26:9 case <-next(): -> never chosen",
+		"REMOVE_SELECT_CASES 31:7 case ch <- <-ch: -> never chosen",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
@@ -65,7 +71,7 @@ func TestApplyFlowMutants(t *testing.T) {
 	want := []string{
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\t      done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {break; \n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
-		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-func(chan int) chan int { return nil }(ch):\n\tdefault:\n\t}\n}\n",
+		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-func(chan int) (z chan int) { return }(ch):\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\t        \n\t}\n}\n",
 	}
 	var got []string
