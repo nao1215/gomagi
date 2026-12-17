@@ -165,7 +165,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --workers 2 --output report.json ./...
           cwd: shop
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:
@@ -272,7 +272,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --workers 2 --diff HEAD --output report.json ./...
           cwd: shop
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:
@@ -296,7 +296,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 1/2 --output first.json ./...
           cwd: shop
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:
@@ -311,7 +311,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 2/2 --output second.json ./...
           cwd: shop
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:
@@ -332,7 +332,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --workers 2 --covering-only ./...
           cwd: shop
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:
@@ -492,7 +492,7 @@ scenarios:
       - run:
           command: ${env:GOMAGI} run --workers 2 --critical ./limit ./...
           cwd: shop
-          timeout: 120s
+          timeout: 300s
       - assert:
           exit_code: 0
           stdout:

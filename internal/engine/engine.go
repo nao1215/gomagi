@@ -318,7 +318,18 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	listing, stopListing := context.WithCancel(ctx)
 	defer stopListing()
 	testers := listTesters(listing, o)
+	// No package has started yet, so the note on a stall cannot name this
+	// wait; a load that takes a minute says so on its own.
+	loaded := make(chan struct{})
+	go func() {
+		select {
+		case <-loaded:
+		case <-time.After(stallAfter):
+			o.Observer.Note("loading the packages with go list has taken a minute and goes on")
+		}
+	}()
 	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
+	close(loaded)
 	if err != nil {
 		return nil, err
 	}
