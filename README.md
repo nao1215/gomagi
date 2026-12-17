@@ -196,20 +196,26 @@ In this fixture no test fails when the issuer check lets every issuer through, a
 
 ## GitHub Actions
 
-[setup-gomagi](https://github.com/nao1215/setup-gomagi) installs a release. On a pull request, mutate only the changed lines and fail below a score:
+[setup-gomagi](https://github.com/nao1215/setup-gomagi) installs a release, and its comment action posts the report on the pull request. On a pull request, mutate only the changed lines, fail below a score and comment with the survivors:
 
 ```yaml
-- uses: actions/checkout@v7
-  with:
-    fetch-depth: 0
-- uses: actions/setup-go@v7
-  with:
-    go-version-file: go.mod
-- uses: nao1215/setup-gomagi@v0
-- run: gomagi run --diff "origin/${{ github.base_ref }}" --min-score 80 ./...
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  - uses: actions/checkout@v7
+    with:
+      fetch-depth: 0
+  - uses: actions/setup-go@v7
+    with:
+      go-version-file: go.mod
+  - uses: nao1215/setup-gomagi@v0
+  - run: gomagi run --diff "origin/${{ github.base_ref }}" --min-score 80 --output report.md ./...
+  - uses: nao1215/setup-gomagi/comment@v0
+    if: always()
 ```
 
-Each lived mutant then shows as a warning on its line of the pull request, and the summary of the job lists them under the score. `--output report.md` writes that list to a file to post as a comment, `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
+Each lived mutant then shows as a warning on its line of the pull request, and the summary of the job lists them under the score. `--output report.md` writes the same list for the comment, which later runs rewrite instead of adding another. `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
 
 What each tool gives a CI job, checked against each tool's source at the versions measured above:
 
@@ -222,7 +228,7 @@ What each tool gives a CI job, checked against each tool's source at the version
 | Warns on the line of each survivor | yes | no | no | yes, with --logger-github |
 | Writes the job summary | yes | no | no | no |
 | Writes step outputs | yes | no | yes, with --ci-output | no |
-| Comments on the pull request | writes the Markdown to post | yes | no | no |
+| Comments on the pull request | yes, with setup-gomagi/comment | yes | no | no |
 
 ## How it works and how it is tested
 

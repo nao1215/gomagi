@@ -43,6 +43,29 @@ Set the floor a little below the score of a full run of your module. Equivalent 
 
 How long the job takes depends on your tests more than on the number of mutants. Each mutant runs the tests that reach its line, and in a package whose tests start processes that run it, a mutant those tests let live runs the whole suite unless it never changes a value there. gomagi's own pull request #85 changed lines that held 188 mutants. Split across four jobs on ubuntu-latest with `--workers 4`, each job took 5 to 7 minutes, of which measuring the coverage of each test took 2 to 4: the 139 tests of internal/engine each build and run a fixture module. If one package has a suite that slow, leave it out of the pull request's patterns and mutate it in a scheduled full run.
 
+## Comment on the pull request
+
+`nao1215/setup-gomagi/comment` posts the report of `--output report.md` on the pull request and rewrites that comment on later runs. Give the job `pull-requests: write`, and run it with `if: always()` so the comment also comes when the score is below `--min-score`:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+steps:
+  - uses: actions/checkout@v7
+    with:
+      fetch-depth: 0
+  - uses: actions/setup-go@v7
+    with:
+      go-version-file: go.mod
+  - uses: nao1215/setup-gomagi@v0
+  - run: gomagi run --diff "origin/${{ github.base_ref }}" --min-score 80 --output report.md ./...
+  - uses: nao1215/setup-gomagi/comment@v0
+    if: always()
+```
+
+The comment action never fails the job. It posts nothing on a pull request from a fork, whose token cannot write, or for a commit that is no longer the head of the pull request.
+
 ## A full run split across jobs
 
 `--shard K/N` gives each job of a matrix its share of the mutants; the shares together hold every mutant once.
