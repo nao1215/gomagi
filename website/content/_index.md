@@ -2,7 +2,7 @@
 title: gomagi
 ---
 
-gomagi changes one operator of your Go code at a time, `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. Each such change, a lived mutant, points at a line whose behavior your tests do not pin down.
+gomagi makes small changes to your Go code, such as `<` to `<=` or `+` to `-`, runs your tests against each change, and reports the changes no test noticed. Each such change, a lived mutant, points at a line whose behavior your tests do not pin down.
 
 ![gomagi on nao1215/jose](doc/images/demo.gif)
 
