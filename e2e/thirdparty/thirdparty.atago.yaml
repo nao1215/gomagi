@@ -3,6 +3,11 @@
 # modules are cloned when a scenario runs; none of their code is kept in this
 # repository. Every one is MIT, BSD or Apache-2.0 licensed.
 #
+# Every scenario but declscope's makes every kind (--include-mutators all),
+# so a rewrite of any kind that does not compile on real code shows here: its
+# mutants would go to separate builds, still right but slow, which no test of
+# the outcomes sees.
+#
 # A scenario passes when gomagi finishes the whole module (exit 0), every
 # switched mutant --verify compiles on its own agrees with the shared binary,
 # the clone is left as it was checked out, and no test process outlives the
@@ -27,7 +32,7 @@ scenarios:
       - assert:
           exit_code: 0
       - run: &gomagi
-          command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
+          command: ${env:GOMAGI} run --include-mutators all --verify 20 --output ../report.json ./...
           cwd: src
           # gomagi's work directory, where every test binary it runs lives,
           # goes under this scenario's, so the check below sees this run only.
@@ -176,7 +181,7 @@ scenarios:
       - assert:
           exit_code: 0
       - run:
-          command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
+          command: ${env:GOMAGI} run --include-mutators all --verify 20 --output ../report.json ./...
           cwd: src
           env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp"}
           # About 240 mutants live, and each runs the whole suite, which its
@@ -322,7 +327,7 @@ scenarios:
       - run:
           # A build of this package takes over a minute on the macOS runner,
           # and 20 separate builds ran past the time limit there.
-          command: ${env:GOMAGI} run --verify 5 --output ../report.json ./...
+          command: ${env:GOMAGI} run --include-mutators all --verify 5 --output ../report.json ./...
           cwd: src
           env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp"}
           timeout: 2400s
@@ -343,6 +348,9 @@ scenarios:
       - assert:
           exit_code: 0
       - run:
+          # The default kinds only: with every kind the run passed the
+          # 50-minute limit, as each of its thousands of mutants loads the
+          # testdata modules through the go command.
           command: ${env:GOMAGI} run --verify 20 --output ../report.json ./...
           cwd: src
           # TestVetAgreesOnNonGoFiles of cmd/declscope fails under go test

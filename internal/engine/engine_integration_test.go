@@ -58,11 +58,36 @@ func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	if err != nil {
 		return nil, err
 	}
+	return byPlace(mutants), nil
+}
+
+// byPlace returns the status of each of mutants by its place and change.
+func byPlace(mutants []Mutant) map[string]Status {
 	got := map[string]Status{}
 	for _, m := range mutants {
 		got[place(m)+" "+m.To] = m.Status
 	}
-	return got, nil
+	return got
+}
+
+// rebuiltOnPurpose names, by fixture, place and change, the mutants the
+// switched binary cannot hold by design, and why.
+var rebuiltOnPurpose = map[string]string{
+	"calc 9:17 ARITHMETIC_BASE /": "a mutant of a constant expression, where no call can stand",
+}
+
+// checkSwitched fails t for each of mutants of fixture that a run rebuilt
+// alone though the switched binary could hold it: the run is right but
+// slow, which no relation on the outcomes shows, as when a rewrite stopped
+// compiling and its mutants went to separate builds.
+func checkSwitched(t *testing.T, fixture string, mutants []Mutant) {
+	t.Helper()
+	for _, m := range mutants {
+		key := fixture + " " + place(m) + " " + m.To
+		if _, ok := rebuiltOnPurpose[key]; m.Rebuilt && !ok {
+			t.Errorf("%s was rebuilt alone, not switched", key)
+		}
+	}
 }
 
 // runMutants runs gomagi on a copy of fixture with o and returns the
@@ -114,20 +139,27 @@ func metamorphic(t *testing.T, fixture string, alone bool) {
 	}
 	// The first run serves whatever the start costs on the machine, so the
 	// last, which starts a process for every run, compares the two.
-	opts := []Options{{serveAlways: true}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}, {WholeSuite: true}, {noServe: true}}
-	got := make([]map[string]Status, len(opts))
+	// The last run compiles every mutant on its own as well, the slow way
+	// the switched binary must agree with, and fails on any that does not.
+	opts := []Options{{serveAlways: true}, {}, {Workers: 1}, {Workers: 4}, {SkipSuite: true}, {Include: func(_ string, line int) bool { return line%2 == 1 }}, {WholeSuite: true}, {noServe: true}, {Verify: 10000}}
+	mutants := make([][]Mutant, len(opts))
 	errs := make([]error, len(opts))
 	var wg sync.WaitGroup
 	for i, o := range opts {
 		if alone {
-			got[i], errs[i] = run(t, fixture, o)
+			mutants[i], errs[i] = runMutants(t, fixture, o)
 			continue
 		}
-		wg.Go(func() { got[i], errs[i] = run(t, fixture, o) })
+		wg.Go(func() { mutants[i], errs[i] = runMutants(t, fixture, o) })
 	}
 	wg.Wait()
 	if err := errors.Join(errs...); err != nil {
 		t.Fatal(err)
+	}
+	checkSwitched(t, fixture, mutants[1])
+	got := make([]map[string]Status, len(opts))
+	for i, ms := range mutants {
+		got[i] = byPlace(ms)
 	}
 	first, second, one, four, covering, odd, whole, fresh := got[0], got[1], got[2], got[3], got[4], got[5], got[6], got[7]
 	if !maps.Equal(first, second) {
@@ -713,8 +745,6 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 			always = append(always, k.Kind)
 		}
 	}
-	// A mutant rebuilt alone has a rewrite that did not compile, which
-	// --verify cannot see, as it compares the outcomes only.
 	seen := map[mutant.Kind]bool{}
 	for _, fixture := range []string{"ops", "statements", "flows", "calls"} {
 		mutants, err := runMutants(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
@@ -723,10 +753,10 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 		}
 		for _, m := range mutants {
 			seen[m.Kind] = true
-			if m.Rebuilt {
-				t.Errorf("%s: %s %s was rebuilt alone, not switched", fixture, place(m), m.To)
-			}
 		}
+		// --verify compares the outcomes only, so it cannot see a rewrite
+		// that did not compile and sent its mutants to separate builds.
+		checkSwitched(t, fixture, mutants)
 	}
 	for _, k := range mutant.Optional {
 		if !seen[k] {
@@ -757,11 +787,12 @@ func TestRunKillsEveryMutantOfTheCallsFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkSwitched(t, "calls", mutants)
 	seen := map[mutant.Kind]int{}
 	for _, m := range mutants {
 		seen[m.Kind]++
-		if m.Status != Killed || m.Rebuilt {
-			t.Errorf("%s %s: %s, rebuilt alone %v, want KILLED and switched", place(m), m.To, m.Status, m.Rebuilt)
+		if m.Status != Killed {
+			t.Errorf("%s %s: %s, want KILLED", place(m), m.To, m.Status)
 		}
 	}
 	for _, k := range kinds {
