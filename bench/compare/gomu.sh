@@ -24,6 +24,10 @@
 # memory limit, where the kernel stops only the process that passes it:
 # gomu has no memory limit of its own, and one test process a mutant makes
 # grow can otherwise take the machine's memory.
+# COMPARE_TMP, WORKDIR/tmp unless set, holds the TMPDIR of each run. A
+# Unix socket path has at most 107 bytes on Linux, and gomagi adds two
+# directories to TMPDIR, so a test that makes a socket there, such as
+# TestUnixSocket of gin, needs a short one.
 set -euo pipefail
 
 work=$(realpath "${1:?usage: gomu.sh WORKDIR}")
@@ -31,6 +35,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 workers=4
 limit=3600 # seconds per run
 cpus=${COMPARE_CPUS:-0-7}
+tmproot=${COMPARE_TMP:-$work/tmp}
 gocache=$(go env GOCACHE)
 empty=4b825dc642cb6eb9a060e54bf8d69288fbee4904 # the empty tree
 
@@ -77,7 +82,7 @@ leftovers() {
 		cwd=$(readlink "$p/cwd" 2>/dev/null) || continue
 		exe=$(readlink "$p/exe" 2>/dev/null) || exe=
 		case "$cwd/ $exe" in
-		"$work/src/"* | *" $work/tmp/"*) echo "${p#/proc/}" ;;
+		"$work/src/"* | *" $tmproot/"*) echo "${p#/proc/}" ;;
 		esac
 	done
 }
@@ -107,7 +112,7 @@ run() { # target run dir keep command...
 	if [ -n "${COMPARE_TOOLS:-}" ] && ! grep -qE "$COMPARE_TOOLS" <<<"$tool"; then
 		return
 	fi
-	local out="$work/runs/$name-$tool" tmp="$work/tmp/$name-$tool"
+	local out="$work/runs/$name-$tool" tmp="$tmproot/$name-$tool"
 	rm -rf "$out" "$tmp"
 	mkdir -p "$out" "$tmp"
 	settle "$out/settle.txt"
