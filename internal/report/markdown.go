@@ -112,8 +112,12 @@ func verdict(o Markdown, t Totals) string {
 }
 
 // coverageBelow is the sentence that says the mutant coverage is below
-// --min-coverage, or nothing when it is not.
+// --min-coverage, or nothing when it is not. A run whose mutants are all
+// not viable has no coverage to judge, as the CLI decides too.
 func coverageBelow(o Markdown, t Totals) string {
+	if t.Killed+t.Lived+t.TimedOut+t.NotCovered == 0 {
+		return ""
+	}
 	if c := t.Coverage(); o.MinCoverage > 0 && c < o.MinCoverage {
 		return " Mutant coverage " + strconv.FormatFloat(c, 'f', 1, 64) + "% is below --min-coverage " + percent(o.MinCoverage) + "."
 	}
