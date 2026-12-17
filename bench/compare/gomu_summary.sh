@@ -5,7 +5,8 @@
 # Usage: bench/compare/gomu_summary.sh WORKDIR > bench/compare/gomu.md
 #
 # Every count comes from the tool's own report: the status of each mutant in
-# the JSON of gomagi, and the statistics of gomu's mutation-report.json. A
+# the JSON of gomagi and of gremlins, the statistics of gomu's
+# mutation-report.json and the summary JSON of go-mutesting. A
 # run that hit the 60-minute limit shows so, and one that failed its exit
 # code; the speed-up compares only runs that both ended.
 set -euo pipefail
@@ -33,6 +34,12 @@ mutants() { # target run -> mutants killed
 	case "$run" in
 	gomagi*)
 		jq -r '[.files[].mutants[].status] as $s | "\($s | length) \($s | map(select(. == "Killed" or . == "Timeout")) | length)"' "$runs/$name-$run.json"
+		;;
+	gremlins*)
+		jq -r '[.files[].mutations[].status] as $s | "\($s | length) \($s | map(select(. == "KILLED" or . == "TIMED OUT" or . == "RUN TIMED OUT")) | length)"' "$runs/$name-$run.json"
+		;;
+	mutesting*)
+		jq -r '"\(.totalMutantsCount) \(.killedCount)"' "$runs/$name-$run/go-mutesting-summary.json"
 		;;
 	gomu*)
 		local report="$runs/$name-$run/mutation-report.json"
@@ -92,8 +99,8 @@ ratio() { # target slower faster -> 12x, or - unless both ran to the end
 	awk -v a="$a" -v b="$b" 'BEGIN { if (a <= 0 || b <= 0) { print "-"; exit } r = a / b; if (r >= 10) printf "%.0fx", r; else printf "%.1fx", r }'
 }
 
-# Every module with a run of either tool, whichever runs COMPARE_TOOLS chose.
-for name in $(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sed -E 's/-(gomagi|gomu-main)-[a-z-]+$//' | sort -u); do
+# Every module with a run of any tool, whichever runs COMPARE_TOOLS chose.
+for name in $(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sed -E 's/-(gomagi|gomu-main|gremlins|mutesting)-[a-z0-9-]+$//' | sort -u); do
 	echo
 	echo "### $name"
 	echo
@@ -103,4 +110,14 @@ for name in $(find "$runs" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sed 
 		IFS=: read -r label g u <<<"$s"
 		echo "| $label | $(cell "$name" "gomagi-$g") | $(cell "$name" "gomu-main-$u") | $(ratio "$name" "gomu-main-$u" "gomagi-$g") |"
 	done
+	# go-mutesting stops before any mutant when the suite outlasts its
+	# ten-second limit; gomu.sh then runs it with a limit ten times the
+	# suite's time.
+	m=mutesting-full
+	[ -d "$runs/$name-mutesting-timeout-10" ] && m=mutesting-timeout-10
+	echo
+	echo "| Situation | gomagi, default kinds | gremlins 0.9.2 | go-mutesting 2.10.48 | gomagi is faster by |"
+	echo "|---|---|---|---|---|"
+	echo "| first run over the module | $(cell "$name" gomagi-default-full) | $(cell "$name" gremlins-full) | $(cell "$name" "$m") | $(ratio "$name" gremlins-full gomagi-default-full) / $(ratio "$name" "$m" gomagi-default-full) |"
+	echo "| second run, nothing changed | $(cell "$name" gomagi-default-cached) | $(cell "$name" gremlins-cached) | no cache | $(ratio "$name" gremlins-cached gomagi-default-cached) / - |"
 done

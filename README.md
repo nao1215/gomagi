@@ -68,66 +68,109 @@ A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes 
 
 ## Speed
 
-![Wall time of gomagi and gomu on nine modules, on a first run and on a second run with nothing changed](doc/images/speed-gomu.png)
+gomagi, gomu, gremlins and go-mutesting ran over the same modules, one run at a time on the same machine with four workers each. Each tool makes every kind of mutant it has. gomagi runs twice: with the 11 kinds gremlins makes too, and with all 34, more mutants than any other tool makes. [Compare](https://nao1215.github.io/gomagi/compare/#speed) has the conditions.
 
-Against gomu on nine modules, with every kind of mutant of both tools, gomagi was 4.9x to 127x faster on a first run and 2.7x to 5.0x faster on a second run with nothing changed, where gomu wrote a report. On chi gomu stopped at the one-hour limit, and on gin it did not finish. [Compare](https://nao1215.github.io/gomagi/compare/#speed-against-gomu) has the conditions and the counts of each run.
+![Wall time of each tool on a first run over each module](doc/images/speed-first.png)
 
-Against gremlins and go-mutesting, wall time of every tool with its defaults and four workers, one run at a time on the same machine; the last column is how many times as long the other tools took, in column order. [Compare](https://nao1215.github.io/gomagi/compare/) has the counts and scores of each run and other settings of each tool.
+![Wall time of each tool on a second run with the cache of the first](doc/images/speed-cached.png)
 
-<!-- BEGIN GENERATED: speed-brief -->
-| Package | gomagi v0.6.1 | gremlins 0.8.0 | go-mutesting 2.10.46 | gomagi is faster by |
-|---|---:|---:|---:|---|
-| [spf13/cobra/...](https://github.com/spf13/cobra/tree/adbc8813901bba65827259daa8e22ff94ec1f30e) | 5.5s | 5m23s | 4m37s | 59x / 50x |
-| [spf13/pflag/...](https://github.com/spf13/pflag/tree/45c23e5380f6004325d018c001c548012bec00aa) | 2.8s | 1m05s | 1m33s | 23x / 33x |
-| [sirupsen/logrus/...](https://github.com/sirupsen/logrus/tree/954b418844d9dd2b6321f3fa09f8aad97e3015de) | 7.7s | 20.4s | 1m34s | 2.6x / 12x |
-| [go-chi/chi/...](https://github.com/go-chi/chi/tree/c64ed7d6635f33a8b2feaff7dcfa55677023ac7d) | 1m39s | 16m52s | >1h † | 10x / >36x |
-| [gorilla/mux/...](https://github.com/gorilla/mux/tree/db9d1d0073d27a0a2d9a8c1bc52aa0af4374d265) | 3.2s | 31.6s | 1m07s | 9.9x / 21x |
-| [BurntSushi/toml/...](https://github.com/BurntSushi/toml/tree/d733fc535e4a9f3c454e421a87b90ade5d49bf31) | 15.2s | 1m43s | 1m39s | 6.8x / 6.5x |
-| [google/uuid/...](https://github.com/google/uuid/tree/2d3c2a9cc518326daf99a383f07c4d3c44317e4d) | 10.8s | 24.5s | 40.3s | 2.3x / 3.7x |
-| [uber-go/zap/...](https://github.com/uber-go/zap/tree/4892335e05f14bce8a98a69a577fcf3844a42623) | 19.8s | 5m22s | 9m59s | 16x / 30x |
-| [gin-gonic/gin/...](https://github.com/gin-gonic/gin/tree/eb4d4b52e5a0cf794e915ac2a62f0b0e3c631fa8) | 38.0s | 16m28s | 13m31s | 26x / 21x |
+<!-- BEGIN GENERATED: speed-table -->
+First run over the module: wall time (mutants).
 
-† The tool stops before any mutant with its defaults, as the suite takes longer than its ten-second limit; with its --timeout-coefficient 10 it ran until the one-hour limit of the measurement stopped it.
-<!-- END GENERATED: speed-brief -->
+| Module | gomagi, 11 kinds (as gremlins) | gomagi, all 34 kinds (the most) | gomu main | gremlins 0.9.2 | go-mutesting 2.10.48 |
+|---|---:|---:|---:|---:|---:|
+| cobra | 7.5s (607) | 36.2s (4846) | 14m22s (4784) | 4m52s (609) | 8m04s (2885) |
+| pflag | 3.0s (415) | 12.7s (4527) | 26m51s (4574) | 16.1s (415) | 5m32s (2394) |
+| logrus | 8.1s (194) | 34.0s (1857) | 15m23s (1989) | 26.6s (193) | 3m23s (1099) |
+| mux | 3.4s (246) | 7.6s (1751) | 7m35s (1682) | 34.3s (246) | 1m53s (1013) |
+| toml | 15.8s (842) | 1m24s (6917) | 24m13s (6600) | 1m37s (844) | not run |
+
+Second run, nothing changed: wall time (mutants).
+
+| Module | gomagi, 11 kinds (as gremlins) | gomagi, all 34 kinds (the most) | gomu main | gremlins 0.9.2 | go-mutesting 2.10.48 |
+|---|---:|---:|---:|---:|---:|
+| cobra | 0.1s (607) | 0.3s (4846) | 0.8s (0) | 2m41s (609) | no cache |
+| pflag | 0.1s (415) | 0.3s (4527) | no report | 16.2s (415) | no cache |
+| logrus | 0.1s (194) | 0.2s (1857) | 0.8s (0) | 19.4s (193) | no cache |
+| mux | 0.1s (246) | 0.1s (1751) | 0.3s (0) | 19.0s (246) | no cache |
+| toml | 0.1s (842) | 0.3s (6917) | 1.0s (0) | not run | no cache |
+
+gomu's second run tests no mutant and reports none of the outcomes of the first, so it counts 0 mutants. go-mutesting has no cache, so its second run repeats the first.
+<!-- END GENERATED: speed-table -->
 
 ## Compared with the other Go tools
 
 The first rows are what only gomagi does in full, the last rows what another Go tool does and gomagi does not, most by design. [Compare](https://nao1215.github.io/gomagi/compare/#features) has every row, the tools for other languages and a note on each partial or by-design cell.
 
 <!-- BEGIN GENERATED: features-brief -->
-| Feature | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
+| Feature | gomagi | gomu 0.3.0 | gremlins 0.9.2 | go-mutesting 2.10.48 |
 |---|---|---|---|---|
 | Builds once for all mutants instead of once per mutant | yes | no | no | no |
 | Runs the tests that reach the mutant fastest first | yes | no | no | no |
 | Checks a survivor against the whole suite | yes | no | no | no |
+| Runs a survivor with the tests of the packages that import it | yes | no | partial | partial |
 | Stops an endless loop by counting, not by a timeout | yes | no | no | no |
 | Splits a run across CI jobs | yes | no | no | no |
-| Names the tests that killed each mutant | yes | no | no | no |
 | Names the tests that make the run slow, flaky or one at a time | yes | no | no | no |
 | Checks its mutant switching against separate builds | yes | no | no | no |
-| Undoes files the mutants wrote into the project | yes | no | no | partial |
-| Reuses the results of a previous run | yes | no | no | no |
-| Reads its settings from a config file | no, by design | yes | yes | partial |
-| Lists the mutants without testing them | no, by design | yes | partial | no |
-| Runs one chosen mutant on its own | no, by design | yes | yes | no |
-| Takes mutators the user writes | no, by design | no | partial | yes |
-| Runs a test command the user gives | no, by design | no | yes | yes |
-| Fails only on survivors missing from a baseline file | no, by design | no | yes | no |
+| Undoes files the mutants wrote into the project | yes | no | no | no |
+| Reuses the results of a previous run | yes | partial | partial | no |
+| Reads its settings from a config file | no, by design | no | yes | yes |
+| Lists the mutants without testing them | no, by design | yes | yes | partial |
+| Runs one chosen mutant on its own | no, by design | no | yes | yes |
+| Runs a test command the user gives | no, by design | no | no | yes |
+| Fails only on survivors missing from a baseline file | no, by design | no | no | yes |
 <!-- END GENERATED: features-brief -->
 
 ## Kinds of mutant
 
-Every run makes 11 kinds, with the same names as in gremlins. `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names to the 11. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+gomagi makes 34 kinds of mutant, every kind the other Go tools make. Every run makes the first 11, with the same names as in gremlins; `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
+<!-- BEGIN GENERATED: kinds-brief -->
 | Tool | Kinds it makes in full | Kinds it makes in part |
 |---|---:|---:|
 | gomagi | 34 | 0 |
 | gomu 0.3.0 | 22 | 4 |
+| gremlins 0.9.2 | 11 | 0 |
 | go-mutesting 2.10.48 | 21 | 7 |
-| gremlins 0.9.1 | 11 | 0 |
-| ooze 0.2.0 | 9 | 2 |
 
-Every kind the other tools make is among the 34. [Compare](https://nao1215.github.io/gomagi/compare/#kinds-of-mutant) lists each kind for each tool.
+| Change | gomagi | gomu 0.3.0 | gremlins 0.9.2 | go-mutesting 2.10.48 |
+|---|---|---|---|---|
+| `+` and `-`, `*` and `/` swap (`ARITHMETIC_BASE`) | yes | yes | yes | yes |
+| `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes |
+| `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes |
+| `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | yes | no |
+| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | yes | yes |
+| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | yes | yes | yes |
+| `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | yes | opt-in | yes |
+| `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | yes | yes | yes |
+| `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | yes | yes | yes |
+| `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | yes | opt-in | yes |
+| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | yes | yes | yes |
+| A call statement is removed (`REMOVE_CALLS`) | opt-in | yes | no | yes |
+| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | partial: a literal result | no | partial: one result at a time |
+| The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | yes | no | partial: no loop |
+| An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | yes | no | yes |
+| `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | no | yes |
+| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | partial: no `switch` case | no | partial: a loop's `false`, an `err` check's |
+| A loop condition becomes `true` (`FORCE_LOOPS`) | opt-in | yes | no | no |
+| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | yes | no | partial: in `if`, `for`, `&&` and `\|\|` |
+| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | partial: in a `return` | no | partial: assigned values and call arguments |
+| A number literal changes by one, a float becomes `0.0` (`CHANGE_NUMBERS`) | opt-in | partial: integers by one | no | yes |
+| A string literal becomes `""` and back (`CHANGE_STRINGS`) | opt-in | yes | no | partial: `""` in `==` and `!=` |
+| `+` becomes `*`, `/` and the others, and `+=` the same (`REPLACE_ARITHMETIC`) | opt-in | yes | no | no |
+| `<` becomes `>`, `==` and the others (`REPLACE_COMPARISONS`) | opt-in | yes | no | no |
+| `&` becomes `^`, `&^` and the others, and `&=` the same (`REPLACE_BITWISE`) | opt-in | yes | no | no |
+| A `defer`, `go` or channel send is removed (`REMOVE_STATEMENTS`) | opt-in | yes | no | no |
+| `defer f()` and `go f()` call `f` at once (`RUN_NOW`) | opt-in | no | no | yes |
+| A returned `err` becomes `nil` (`NIL_ERRORS`) | opt-in | yes | no | partial: as a zeroed result |
+| A field of a struct or map literal becomes zero (`ZERO_FIELDS`) | opt-in | no | no | yes |
+| A `context.Context` argument becomes `nil` (`NIL_CONTEXTS`) | opt-in | no | no | yes |
+| `%w` becomes `%v` in `Errorf` (`UNWRAP_ERRORS`) | opt-in | no | no | yes |
+| `recover()` panics again (`IGNORE_RECOVERS`) | opt-in | no | no | yes |
+| A `select` case or default is removed (`REMOVE_SELECT_CASES`) | opt-in | no | no | yes |
+| A `range` loop breaks first (`BREAK_RANGES`) | opt-in | no | no | yes |
+<!-- END GENERATED: kinds-brief -->
 
 ## Critical packages
 

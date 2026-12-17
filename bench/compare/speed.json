@@ -1,0 +1,543 @@
+{
+ "cobra": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "ok",
+    "seconds": 7.48,
+    "mutants": 607,
+    "killed": 443
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.13,
+    "mutants": 607,
+    "killed": 443
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 36.21,
+    "mutants": 4846,
+    "killed": 3039
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.3,
+    "mutants": 4846,
+    "killed": 3039
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 861.52,
+    "mutants": 4784,
+    "killed": 2789
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.76,
+    "mutants": 0,
+    "killed": 0
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "ok",
+    "seconds": 292.1,
+    "mutants": 609,
+    "killed": 442
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 161.22,
+    "mutants": 609,
+    "killed": 442
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "ok",
+    "seconds": 483.87,
+    "mutants": 2885,
+    "killed": 1964
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "pflag": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "ok",
+    "seconds": 2.95,
+    "mutants": 415,
+    "killed": 340
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.13,
+    "mutants": 415,
+    "killed": 340
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 12.68,
+    "mutants": 4527,
+    "killed": 2757
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.27,
+    "mutants": 4527,
+    "killed": 2757
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 1610.55,
+    "mutants": 4574,
+    "killed": 2258
+   },
+   "cached": {
+    "state": "no report",
+    "seconds": 0.23
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "ok",
+    "seconds": 16.11,
+    "mutants": 415,
+    "killed": 340
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 16.23,
+    "mutants": 415,
+    "killed": 340
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "ok",
+    "seconds": 331.7,
+    "mutants": 2394,
+    "killed": 1441
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "logrus": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "ok",
+    "seconds": 8.11,
+    "mutants": 194,
+    "killed": 149
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.15,
+    "mutants": 194,
+    "killed": 149
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 33.95,
+    "mutants": 1857,
+    "killed": 1196
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.18,
+    "mutants": 1857,
+    "killed": 1195
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 923.26,
+    "mutants": 1989,
+    "killed": 947
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.84,
+    "mutants": 0,
+    "killed": 0
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "ok",
+    "seconds": 26.58,
+    "mutants": 193,
+    "killed": 148
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 19.43,
+    "mutants": 193,
+    "killed": 148
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "ok",
+    "seconds": 202.9,
+    "mutants": 1099,
+    "killed": 690
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "mux": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "ok",
+    "seconds": 3.44,
+    "mutants": 246,
+    "killed": 216
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.12,
+    "mutants": 246,
+    "killed": 216
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 7.64,
+    "mutants": 1751,
+    "killed": 1314
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.14,
+    "mutants": 1751,
+    "killed": 1314
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 454.59000000000003,
+    "mutants": 1682,
+    "killed": 1102
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.31,
+    "mutants": 0,
+    "killed": 0
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "ok",
+    "seconds": 34.33,
+    "mutants": 246,
+    "killed": 216
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 19.02,
+    "mutants": 246,
+    "killed": 216
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "ok",
+    "seconds": 113.4,
+    "mutants": 1013,
+    "killed": 754
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "toml": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "ok",
+    "seconds": 15.76,
+    "mutants": 842,
+    "killed": 673
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.14,
+    "mutants": 842,
+    "killed": 673
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 84.45,
+    "mutants": 6917,
+    "killed": 4757
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.27,
+    "mutants": 6917,
+    "killed": 4757
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 1453.36,
+    "mutants": 6600,
+    "killed": 3500
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.99,
+    "mutants": 0,
+    "killed": 0
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "ok",
+    "seconds": 96.78999999999999,
+    "mutants": 844,
+    "killed": 618
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "uuid": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 131.41,
+    "mutants": 1970,
+    "killed": 1232
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.14,
+    "mutants": 1970,
+    "killed": 1231
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 641.0,
+    "mutants": 2213,
+    "killed": 1135
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.49,
+    "mutants": 0,
+    "killed": 0
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "zap": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 75.18,
+    "mutants": 4176,
+    "killed": 3342
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.3,
+    "mutants": 4176,
+    "killed": 3341
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "ok",
+    "seconds": 1789.31,
+    "mutants": 4301,
+    "killed": 2752
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.82,
+    "mutants": 0,
+    "killed": 0
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "gin": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 320.26,
+    "mutants": 6748,
+    "killed": 5273
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.4,
+    "mutants": 6748,
+    "killed": 5273
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "did not finish"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ },
+ "chi": {
+  "gomagi, 11 kinds (as gremlins)": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "gomagi, all 34 kinds (the most)": {
+   "first": {
+    "state": "ok",
+    "seconds": 2982.57,
+    "mutants": 3945,
+    "killed": 2585
+   },
+   "cached": {
+    "state": "ok",
+    "seconds": 0.2,
+    "mutants": 3945,
+    "killed": 2585
+   }
+  },
+  "gomu main": {
+   "first": {
+    "state": "over 60m"
+   },
+   "cached": {
+    "state": "over 60m"
+   }
+  },
+  "gremlins 0.9.2": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "not run"
+   }
+  },
+  "go-mutesting 2.10.48": {
+   "first": {
+    "state": "not run"
+   },
+   "cached": {
+    "state": "no cache"
+   }
+  }
+ }
+}

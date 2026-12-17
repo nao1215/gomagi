@@ -8,6 +8,12 @@
 #   diff    a run over the changes since the parent of the last commit that
 #           changed Go code other than tests, as a pull request
 #
+# Under the same conditions it measures gremlins and go-mutesting on a first
+# run, and gremlins, which keeps its verdicts in --cache-dir from 0.9.0, on
+# a second run too; gomagi runs then with its default kinds, the eleven
+# gremlins makes. go-mutesting has no cache, so its second run would repeat
+# the first.
+#
 # Run it on an otherwise idle machine with the CPU in its performance
 # profile; anything else running skews the times.
 #
@@ -47,10 +53,18 @@ mkdir -p "$work/tools" "$work/src" "$work/runs"
 # gomu at the last commit of its main branch, 19 commits after its last
 # release, 0.3.0, with the same kinds of mutant.
 GOBIN="$work/tools/gomu-main" go install github.com/sivchari/gomu/cmd/gomu@15c32f98ab6fe873e34471a5e2165d3343106eed
+# gremlins and go-mutesting at their latest releases. go-mutesting is the
+# jonbaldie fork, which continues avito-tech/go-mutesting.
+GOBIN="$work/tools/gremlins" go install github.com/go-gremlins/gremlins/cmd/gremlins@v0.9.2
+GOBIN="$work/tools/mutesting" go install github.com/jonbaldie/go-mutesting/v2/cmd/go-mutesting@v2.10.48
 (cd "$root" && go build -ldflags "-X github.com/nao1215/gomagi/internal/cli.Version=${GOMAGI_VERSION:-$(git describe --tags --always)}" -o "$work/tools/gomagi/gomagi" ./cmd/gomagi)
 
 # The kinds gomagi makes that gomu also makes, beyond the default ones.
 common=remove-calls,zero-returns,remove-blocks,remove-assignments,force-conditions,force-loops,remove-not,invert-booleans,change-numbers,change-strings,remove-statements,nil-errors,replace-arithmetic,replace-comparisons,replace-bitwise
+
+# All eleven kinds of gremlins, five of which it leaves out unless asked.
+gremlins_all=(--arithmetic-base --conditionals-boundary --conditionals-negation --increment-decrement --invert-negatives
+	--invert-assignments --invert-bitwise --invert-bwassign --invert-logical --invert-loopctrl --remove-self-assignments)
 
 # Measured modules: name, repository, commit.
 # The modules of compare.sh.
@@ -146,7 +160,7 @@ run() { # target run dir keep command...
 	settle "$out/after.txt"
 	rm -rf "$tmp"
 	# gomu writes its report and its history into the module.
-	find "$dir" -maxdepth 1 -name 'mutation-report.json' -exec mv {} "$out/" \;
+	find "$dir" -maxdepth 1 \( -name 'mutation-report.json' -o -name 'go-mutesting*' \) -exec mv {} "$out/" \;
 	if [ "$keep" = keep ]; then
 		find "$dir" -maxdepth 1 -name '.gomu_history.json' -exec cp {} "$out/" \;
 	else
@@ -194,5 +208,27 @@ for t in "${targets[@]}"; do
 	run "$name" gomagi-cache-first "$dir" - "$g" run --workers "$workers" --include-mutators all --cache --output "$work/runs/$name-gomagi-cache-first.json" ./...
 	run "$name" gomagi-cached "$dir" - "$g" run --workers "$workers" --include-mutators all --cache --output "$work/runs/$name-gomagi-cached.json" ./...
 	run "$name" gomagi-diff "$dir" - "$g" run --workers "$workers" --include-mutators all --diff "$base" --output "$work/runs/$name-gomagi-diff.json" ./...
+
+	# gomagi with its default kinds, beside gremlins with the same eleven.
+	run "$name" gomagi-default-full "$dir" - "$g" run --workers "$workers" --output "$work/runs/$name-gomagi-default-full.json" ./...
+	rm -rf "$work/cache/$name"
+	run "$name" gomagi-default-cache-first "$dir" - "$g" run --workers "$workers" --cache --output "$work/runs/$name-gomagi-default-cache-first.json" ./...
+	run "$name" gomagi-default-cached "$dir" - "$g" run --workers "$workers" --cache --output "$work/runs/$name-gomagi-default-cached.json" ./...
+	gr="$work/tools/gremlins/gremlins"
+	run "$name" gremlins-full "$dir" - "$gr" unleash --workers "$workers" "${gremlins_all[@]}" --output "$work/runs/$name-gremlins-full.json" .
+	rm -rf "$work/cache/$name-gremlins"
+	run "$name" gremlins-cache-first "$dir" - "$gr" unleash --workers "$workers" "${gremlins_all[@]}" --cache-dir "$work/cache/$name-gremlins" --output "$work/runs/$name-gremlins-cache-first.json" .
+	run "$name" gremlins-cached "$dir" - "$gr" unleash --workers "$workers" "${gremlins_all[@]}" --cache-dir "$work/cache/$name-gremlins" --output "$work/runs/$name-gremlins-cached.json" .
+	# go-mutesting takes the module's packages one by one: given ./..., it
+	# refuses a repository that holds other modules, as uber-go/zap does.
+	mapfile -t packages < <(cd "$dir" && go list -f '{{.Dir}}' ./... | while read -r d; do r=$(realpath --relative-to=. "$d"); [ "$r" = . ] && echo . || echo "./$r"; done)
+	m="$work/tools/mutesting/go-mutesting"
+	run "$name" mutesting-full "$dir" - "$m" --workers="$workers" --no-diffs --quiet --logger-summary-json "${packages[@]}"
+	# It stops before any mutant when the suite takes longer than its
+	# ten-second limit; with a limit from the suite's own time, as the
+	# other tools have, it runs.
+	if grep -qs "Baseline test failed" "$work/runs/$name-mutesting-full/log.txt"; then
+		run "$name" mutesting-timeout-10 "$dir" - "$m" --workers="$workers" --no-diffs --quiet --timeout-coefficient 10 --logger-summary-json "${packages[@]}"
+	fi
 done
 echo "finished" >&2

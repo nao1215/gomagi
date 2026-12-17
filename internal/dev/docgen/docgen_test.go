@@ -124,10 +124,10 @@ func TestOutputOfAFailingRun(t *testing.T) {
 
 func TestBrieflyKeepsWhatSetsTheGoToolsApart(t *testing.T) {
 	t.Parallel()
-	features := "| Feature | gomagi | gremlins 1 | ooze 2 | PIT 3 |\n|---|---|---|---|---|\n" +
+	features := "| Feature | gomagi | gremlins 1 | gomu 2 | PIT 3 |\n|---|---|---|---|---|\n" +
 		"| theirs | partial | no | yes [^how] | no |\n| alone | yes [^why] | no | partial | yes |\n| shared | yes | yes | no | no |\n" +
 		"| missing | no | no | no | yes |\n\n[^why]: Because.\n[^how]: So.\n"
-	brief := "| Feature | gomagi | gremlins 1 | ooze 2 |\n|---|---|---|---|\n| alone | yes | no | partial |\n| theirs | partial | no | yes |\n"
+	brief := "| Feature | gomagi | gremlins 1 | gomu 2 |\n|---|---|---|---|\n| alone | yes | no | partial |\n| theirs | partial | no | yes |\n"
 	if got := briefly("features", features); got != brief {
 		t.Errorf("briefly(features) = %q, want %q", got, brief)
 	}
@@ -197,5 +197,20 @@ func TestSpeedRowsIgnoresTextAndIncompleteTables(t *testing.T) {
 	tools, rows := speedRows(text)
 	if !slices.Equal(tools, []string{"gomagi v1"}) || len(rows) != 1 || len(rows[0].times) != 1 || rows[0].times["gomagi v1"] != "2s" {
 		t.Errorf("tools=%v rows=%+v", tools, rows)
+	}
+}
+
+// TestKindsBriefCountsAndKeepsTheGoTools: opt-in counts as made in full,
+// a partial cell as made in part, a tool for another language goes, and an
+// escaped bar stays inside its cell.
+func TestKindsBriefCountsAndKeepsTheGoTools(t *testing.T) {
+	t.Parallel()
+	kinds := "| Change | gomagi | gomu 1 | ooze 2 |\n|---|---|---|---|\n" +
+		"| `a \\|\\| b` swaps | yes | partial: some | yes |\n| `x` goes | opt-in | no | no |\n"
+	want := "| Tool | Kinds it makes in full | Kinds it makes in part |\n|---|---:|---:|\n" +
+		"| gomagi | 2 | 0 |\n| gomu 1 | 0 | 1 |\n\n" +
+		"| Change | gomagi | gomu 1 |\n|---|---|---|\n| `a \\|\\| b` swaps | yes | partial: some |\n| `x` goes | opt-in | no |\n"
+	if got := briefly("kinds", kinds); got != want {
+		t.Errorf("briefly(kinds) =\n%s\nwant\n%s", got, want)
 	}
 }

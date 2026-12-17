@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Writes the speed comparison of gomagi, gomu, gremlins and go-mutesting.
+
+From the runs of bench/compare/gomu.sh in WORKDIR it writes
+bench/compare/speed.json, the times and counts of each run, then from that
+file bench/compare/speed-table.md, doc/images/speed-first.png and
+doc/images/speed-cached.png. Given no
+WORKDIR it redraws the table and the chart from speed.json alone.
+
+Each tool runs with every kind it makes. gomagi runs twice: with all its
+kinds beside gomu, which makes as many, and with its default eleven beside
+gremlins, which makes the same eleven, and go-mutesting.
+
+Usage: python3 bench/compare/speed_report.py [WORKDIR]  (needs matplotlib)
+"""
+
+import json
+import pathlib
+import re
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+DATA = ROOT / "bench/compare/speed.json"
+TABLE = ROOT / "bench/compare/speed-table.md"
+
+MODULES = ["cobra", "pflag", "logrus", "mux", "toml", "uuid", "zap", "gin", "chi"]
+# Column, the run of each situation, and whether the tool keeps a cache.
+TOOLS = [
+    ("gomagi, 11 kinds (as gremlins)", "gomagi-default-full", "gomagi-default-cached"),
+    ("gomagi, all 34 kinds (the most)", "gomagi-full", "gomagi-cached"),
+    ("gomu main", "gomu-main-full", "gomu-main-cached"),
+    ("gremlins 0.9.2", "gremlins-full", "gremlins-cached"),
+    ("go-mutesting 2.10.48", "mutesting-full", None),
+]
+GOMAGI = {"gomagi, all 34 kinds (the most)", "gomagi, 11 kinds (as gremlins)"}
+
+
+def wall(path):
+    for line in path.read_text().splitlines():
+        if "Elapsed (wall clock)" in line:
+            seconds = 0.0
+            for part in line.split(": ", 1)[1].split(":"):
+                seconds = seconds * 60 + float(part)
+            return seconds
+    return None
+
+
+def counts(runs, name, run):
+    """Returns the mutants of a run and how many its tests killed, or None."""
+    if run.startswith("gomagi"):
+        statuses = [m["status"] for f in json.loads((runs / f"{name}-{run}.json").read_text())["files"].values() for m in f["mutants"]]
+        return len(statuses), sum(s in ("Killed", "Timeout") for s in statuses)
+    if run.startswith("gremlins"):
+        statuses = [m["status"] for f in json.loads((runs / f"{name}-{run}.json").read_text())["files"] for m in f["mutations"]]
+        return len(statuses), sum(s in ("KILLED", "TIMED OUT", "RUN TIMED OUT") for s in statuses)
+    if run.startswith("mutesting"):
+        summary = runs / f"{name}-{run}" / "go-mutesting-summary.json"
+        if not summary.exists():
+            return None
+        s = json.loads(summary.read_text())
+        return s["totalMutantsCount"], s["killedCount"]
+    report = runs / f"{name}-{run}" / "mutation-report.json"
+    if not report.exists():
+        return None
+    r = json.loads(report.read_text())
+    return r["totalMutants"], r["statistics"]["killed"] + r["statistics"]["timedOut"]
+
+
+def measure(runs, name, run):
+    d = runs / f"{name}-{run}"
+    if not d.exists():
+        return {"state": "not run"}
+    exit_file = d / "exit.txt"
+    if not exit_file.exists():
+        # gomu.sh writes the exit status when the run ends; a run stopped
+        # without one, as gomu was on gin when /tmp filled, did not finish.
+        return {"state": "did not finish"}
+    text = exit_file.read_text().strip().removeprefix("exit=")
+    if not text:
+        # Written empty at the start and filled at the end: gomu on gin
+        # stopped in between when /tmp filled.
+        return {"state": "did not finish"}
+    code = int(text)
+    if code == 124:
+        return {"state": "over 60m"}
+    if code != 0:
+        return {"state": f"exit {code}"}
+    got = counts(runs, name, run)
+    out = {"state": "ok", "seconds": wall(d / "time.txt")}
+    if got is None:
+        out["state"] = "no report"
+    else:
+        out["mutants"], out["killed"] = got
+    return out
+
+
+def collect(work):
+    runs = pathlib.Path(work) / "runs"
+    data = {}
+    for name in MODULES:
+        row = {}
+        for label, first, cached in TOOLS:
+            if label.startswith("go-mutesting") and (runs / f"{name}-mutesting-timeout-10").exists():
+                # go-mutesting stops before any mutant when the suite takes
+                # longer than its ten-second limit; gomu.sh then runs it
+                # with a limit ten times the suite's time.
+                first = "mutesting-timeout-10"
+            row[label] = {"first": measure(runs, name, first), "cached": measure(runs, name, cached) if cached else {"state": "no cache"}}
+        if any(v["first"]["state"] != "not run" for v in row.values()):
+            data[name] = row
+    return data
+
+
+def duration(s):
+    if s < 60:
+        return f"{s:.1f}s"
+    return f"{int(s // 60)}m{int(round(s % 60)):02d}s"
+
+
+def cell(m):
+    if m["state"] != "ok":
+        return {"over 60m": "over 60m (stopped)"}.get(m["state"], m["state"])
+    return f"{duration(m['seconds'])} ({m['mutants']})"
+
+
+def table(data):
+    lines = []
+    for situation, title in (("first", "First run over the module"), ("cached", "Second run, nothing changed")):
+        lines += [f"{title}: wall time (mutants).", ""]
+        lines.append("| Module | " + " | ".join(t[0] for t in TOOLS) + " |")
+        lines.append("|---|" + "---:|" * len(TOOLS))
+        for name, row in data.items():
+            if row["gremlins 0.9.2"]["first"]["state"] == "not run":
+                continue
+            lines.append(f"| {name} | " + " | ".join(cell(row[t[0]][situation]) for t in TOOLS) + " |")
+        lines.append("")
+    lines.append("gomu's second run tests no mutant and reports none of the outcomes of the first, so it counts 0 mutants. go-mutesting has no cache, so its second run repeats the first.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+REPOS = {
+    "cobra": "spf13/cobra", "pflag": "spf13/pflag", "logrus": "sirupsen/logrus", "mux": "gorilla/mux",
+    "toml": "BurntSushi/toml", "uuid": "google/uuid", "zap": "uber-go/zap", "gin": "gin-gonic/gin", "chi": "go-chi/chi",
+}
+CHARTS = {"first": ROOT / "doc/images/speed-first.png", "cached": ROOT / "doc/images/speed-cached.png"}
+
+
+def shown(data, name, tool, situation):
+    """Returns the run to draw, a tool without a cache repeating its first."""
+    m = data[name][tool][situation]
+    if m["state"] == "no cache":
+        m = dict(data[name][tool]["first"], again=True)
+    return m
+
+
+def chart(data, situation, title):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    # gomagi in a strong blue, the other tools in a quiet gray.
+    blue, gray = "#1f6feb", "#b4b4b4"
+    order = [t[0] for t in TOOLS]
+    # A module whose runs of gremlins have not happened yet waits for them.
+    names = [n for n, row in data.items() if row["gremlins 0.9.2"]["first"]["state"] != "not run"]
+    cols = 1
+    rows = (len(names) + cols - 1) // cols
+    fig, axes = plt.subplots(rows, cols, figsize=(10, 0.9 + 2.3 * rows), dpi=150, squeeze=False)
+    for ax in axes.flat[len(names):]:
+        ax.axis("off")
+    for ax, name in zip(axes.flat, names):
+        runs = [shown(data, name, t, situation) for t in order]
+        top = max((m.get("seconds") or 0) for m in runs) or 1
+        unit, scale = ("seconds", 1) if top < 120 else ("minutes", 60)
+        for y, (tool, m) in enumerate(zip(order, runs)):
+            strong = tool in GOMAGI
+            if m["state"] == "ok":
+                ax.barh(y, m["seconds"] / scale, 0.7, color=blue if strong else gray)
+                text = f"{duration(m['seconds'])}, {m['mutants']} mutants" + (" (no cache)" if m.get("again") else "")
+            else:
+                text = {"over 60m": "over 60m (stopped)"}.get(m["state"], m["state"])
+            ax.text((m.get("seconds") or 0) / scale + top / scale * 0.02, y, text, va="center", fontsize=8.5,
+                    color=blue if strong else "#444444", fontweight="bold" if strong else "normal")
+        ax.set_yticks(range(len(order)), order, fontsize=9)
+        for label, tool in zip(ax.get_yticklabels(), order):
+            if tool in GOMAGI:
+                label.set_color(blue)
+                label.set_fontweight("bold")
+        ax.set_ylim(len(order) - 0.5, -0.5)
+        ax.set_xlim(0, top / scale * 2.2)
+        ax.set_title(REPOS.get(name, name), loc="left", fontsize=12, fontweight="bold")
+        ax.set_xlabel(unit, color="#666666", fontsize=8)
+        ax.grid(axis="x", color="#e6e6e6", linewidth=0.8)
+        ax.set_axisbelow(True)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(axis="y", length=0)
+        ax.tick_params(axis="x", colors="#666666", labelsize=8)
+    fig.suptitle(title, x=0.01, ha="left", fontsize=14, fontweight="bold")
+    fig.text(0.01, 0.005, "Wall time with four workers on CPUs 0-7, one run at a time; bench/compare/gomu.md has the conditions. A shorter bar is faster.", fontsize=8, color="#666666")
+    fig.tight_layout(rect=(0, 0.01, 1, 0.985), h_pad=2.2)
+    fig.savefig(CHARTS[situation], facecolor="white")
+
+
+def main():
+    if len(sys.argv) > 1:
+        DATA.write_text(json.dumps(collect(sys.argv[1]), indent=1) + "\n")
+    data = json.loads(DATA.read_text())
+    TABLE.write_text(table(data))
+    chart(data, "first", "First run over the module, no cache")
+    chart(data, "cached", "Second run with the cache of the first, nothing changed")
+    print(TABLE, *CHARTS.values())
+
+
+if __name__ == "__main__":
+    main()
