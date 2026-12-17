@@ -52,12 +52,14 @@ cell() { # target run -> "time (N mutants)"
 		echo "not run"
 		return
 	fi
-	if [ ! -f "$dir/exit.txt" ]; then
-		echo "running"
+	# A run still going and one stopped before it wrote its exit status,
+	# by a signal or a full disk, look the same here.
+	local code=""
+	[ -f "$dir/exit.txt" ] && code=$(sed 's/exit=//' "$dir/exit.txt")
+	if [ -z "$code" ]; then
+		echo "running or stopped"
 		return
 	fi
-	local code
-	code=$(sed 's/exit=//' "$dir/exit.txt")
 	# timeout ended the run at its limit, the 60 minutes of gomu.sh.
 	if [ "$code" = 124 ]; then
 		echo "over 60m (stopped)"
