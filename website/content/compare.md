@@ -6,7 +6,7 @@ toc: true
 
 ## Speed
 
-Wall time of each tool over the same modules, each making every kind of mutant it has. gomagi ran twice: with the 11 kinds gremlins makes too, and with all 34, more mutants than gomu, gremlins or go-mutesting makes. [bench/compare/speed_report.py](https://github.com/nao1215/gomagi/blob/main/bench/compare/speed_report.py) draws the charts and writes the table.
+Wall time of each tool over the same modules, each making every kind of mutant it has. gomagi ran twice: with the 11 kinds gremlins makes too, and with all 42, more mutants than gomu, gremlins or go-mutesting makes. [bench/compare/speed_report.py](https://github.com/nao1215/gomagi/blob/main/bench/compare/speed_report.py) draws the charts and writes the table.
 
 ![Wall time of each tool on a first run over each module](doc/images/speed-first.png)
 

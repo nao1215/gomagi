@@ -196,12 +196,12 @@ var Kinds = []KindChange{
 	{RemoveSelectCases, "a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases`"},
 	{NegateConditions, "the condition of an `if` or a case of a `switch` without a tag, and that of a `for`, becomes its negation, `c` becoming `!(c)`; only with `--include-mutators negate-conditions`"},
 	{TrueReturns, "`return x` of a function that returns one `bool` becomes `return true`, after `x` runs, unless `x` is `true` already; only with `--include-mutators true-returns`"},
-	{DetachContexts, "an argument of type `context.Context` becomes `context.Background()`, so it is no longer canceled with its parent; only with `--include-mutators detach-contexts`"},
-	{RemoveLoopCtrl, "a `break` or a `continue` of a loop, without a label, is removed, unless the `continue` ends the body of its loop; only with `--include-mutators remove-loopctrl`"},
+	{DetachContexts, "an argument of type `context.Context` becomes `context.Background()`, so canceling the caller's context no longer reaches the call, unless the argument is `context.Background()` or `context.TODO()` already; only with `--include-mutators detach-contexts`"},
+	{RemoveLoopCtrl, "a `break` or a `continue` of a loop, without a label, is removed, unless nothing runs after the `continue` before the next iteration; only with `--include-mutators remove-loopctrl`"},
 	{SwapMinMax, "`min` and `max` swap, the builtins with two arguments and `math.Min` and `math.Max`; only with `--include-mutators swap-min-max`"},
-	{SwapCalls, "a call of the standard library calls another of the same signature: `strings.HasPrefix` and `strings.HasSuffix` become `strings.Contains`, `TrimPrefix` and `TrimSuffix`, `CutPrefix` and `CutSuffix`, `Index` and `LastIndex`, `IndexByte` and `LastIndexByte`, `IndexAny` and `LastIndexAny` swap, the same in `bytes`, `strings.ToUpper` and `strings.ToLower` swap, and `math.Floor` and `math.Ceil` swap; only with `--include-mutators swap-calls`"},
+	{SwapCalls, "a call of the standard library calls another of the same signature. `strings.HasPrefix` and `strings.HasSuffix` become `strings.Contains`. In `strings` and `bytes`, each `Prefix` function swaps with its `Suffix` one (`TrimPrefix`, `CutPrefix`), and each `Index` function with its `LastIndex` one (`Index`, `IndexByte`, `IndexAny`). `strings.ToUpper` swaps with `strings.ToLower`, and `math.Floor` with `math.Ceil`; only with `--include-mutators swap-calls`"},
 	{BufferChannels, "`make(chan T)` becomes `make(chan T, 1)`, so a send no longer waits for its receiver; only with `--include-mutators buffer-channels`"},
-	{EmptyReturns, "a returned slice or map becomes an empty one that is not `nil`, unless it is an empty literal already; only with `--include-mutators empty-returns`"},
+	{EmptyReturns, "a returned slice or map becomes an empty one that is not `nil`, unless it is empty and not `nil` already: an empty literal, a `make` of a map, or a `make` of a slice of length 0 without a capacity; only with `--include-mutators empty-returns`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch

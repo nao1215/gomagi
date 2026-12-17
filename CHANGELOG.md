@@ -6,7 +6,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- Eight kinds of mutant, made only when `--include-mutators` names them, so gomagi makes 42. `negate-conditions` makes the condition of an `if`, a `for` or a case of a `switch` without a tag its negation. `true-returns` makes a returned `bool` `true`. `detach-contexts` passes `context.Background()` for a `context.Context` argument, so a canceled parent no longer reaches the call. `remove-loopctrl` removes a `break` or a `continue` of a loop. `swap-min-max` swaps `min` and `max`, the builtins with two arguments and those of package math. `swap-calls` calls another function of the standard library with the same signature, such as `strings.Contains` in place of `strings.HasPrefix` or `math.Ceil` in place of `math.Floor`. `buffer-channels` gives `make(chan T)` a capacity of one, so a send no longer waits for its receiver. `empty-returns` returns an empty slice or map that is not `nil`. Each switches at run time in the shared test binary.
+- Eight kinds of mutant that only `--include-mutators` turns on, which bring gomagi to 42. Like the others, each switches at run time in the shared test binary.
+  - `negate-conditions` negates the condition of an `if`, a `for` or a case of a `switch` without a tag.
+  - `true-returns` returns `true` in place of a returned `bool`.
+  - `detach-contexts` passes `context.Background()` for a `context.Context` argument, so canceling the caller's context no longer reaches the call.
+  - `remove-loopctrl` removes the `break` or `continue` of a loop.
+  - `swap-min-max` swaps `min` and `max`, both the builtins of two arguments and `math.Min` and `math.Max`.
+  - `swap-calls` calls another function of the standard library with the same signature, such as `strings.Contains` for `strings.HasPrefix` or `math.Ceil` for `math.Floor`.
+  - `buffer-channels` gives `make(chan T)` a capacity of one, so a send no longer waits for a receiver.
+  - `empty-returns` returns an empty slice or map where the function returned `nil` or a filled one.
 
 ## [0.8.0] - 2026-12-16
 

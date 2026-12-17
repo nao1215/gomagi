@@ -8,7 +8,7 @@ doc/images/speed-cached.png. Given no
 WORKDIR it redraws the table and the chart from speed.json alone.
 
 Each tool runs with every kind it makes. gomagi runs twice: with all its
-kinds beside gomu, which makes as many, and with its default eleven beside
+kinds beside gomu, which makes the most of the other tools, and with its default eleven beside
 gremlins, which makes the same eleven, and go-mutesting.
 
 Usage: python3 bench/compare/speed_report.py [WORKDIR]  (needs matplotlib)
@@ -24,15 +24,17 @@ DATA = ROOT / "bench/compare/speed.json"
 TABLE = ROOT / "bench/compare/speed-table.md"
 
 MODULES = ["cobra", "pflag", "logrus", "mux", "toml", "uuid", "zap", "gin", "chi"]
+# The column of every kind gomagi has, which --include-mutators all makes.
+ALL = "gomagi, 42 kinds"
 # Column, the run of each situation, and whether the tool keeps a cache.
 TOOLS = [
     ("gomagi, 11 kinds", "gomagi-default-full", "gomagi-default-cached"),
-    ("gomagi, 34 kinds", "gomagi-full", "gomagi-cached"),
+    (ALL, "gomagi-full", "gomagi-cached"),
     ("gomu main, 22 kinds", "gomu-main-full", "gomu-main-cached"),
     ("gremlins 0.9.2, 11 kinds", "gremlins-full", "gremlins-cached"),
     ("go-mutesting 2.10.48, 21 kinds", "mutesting-full", None),
 ]
-GOMAGI = {"gomagi, 34 kinds", "gomagi, 11 kinds"}
+GOMAGI = {ALL, "gomagi, 11 kinds"}
 
 
 def wall(path):
@@ -138,7 +140,7 @@ CONDITIONS = [
     "- Kinds: the kinds of mutant a tool makes in full, as Kinds of mutant counts them; gomu also makes 4 kinds and go-mutesting 7 kinds only in some places. gomu's mutants leave out those the compiler rejects, as the other tools do.",
     "- Machine: AMD Ryzen AI MAX+ 395 with 64 GB of memory, Ubuntu 26.04.1 LTS, Linux 7.0, go1.26.11.",
     "- Every run: pinned to CPUs 0-7 with taskset, four workers, one run at a time once the load average fell below 1.5, at most 60 minutes, 8 GiB of virtual memory per process and 15 GiB per run.",
-    "- gomagi with 11 kinds: d16e994, the code of v0.8.0 (cobra with 56bfa6b, which differs only in progress notes). gomagi with all 34 kinds (`--include-mutators all`): fb6293b, and 61a3cb5 for gin.",
+    "- gomagi with 11 kinds: d16e994, the code of v0.8.0 (cobra with 56bfa6b, which differs only in progress notes). gomagi with all 42 kinds (`--include-mutators all`): f1f681e.",
     "- gomu: 15c32f9 of its main branch, every kind, --incremental=false on the first run. gremlins: 0.9.2 with all 11 kinds and --cache-dir for the second run. go-mutesting: 2.10.48 with its defaults, and --timeout-coefficient 10 where the suite outlasts its ten-second limit.",
     "- Modules: the commits named in bench/compare/gomu.sh. gin ran with `COMPARE_TMP=/tmp/gb`, as its TestUnixSocket needs a short temporary directory.",
     "",
@@ -182,7 +184,7 @@ def span(rs):
 def summary(data):
     """States what the charts show, in numbers the tables hold."""
     shown = {n: r for n, r in data.items() if r["gremlins 0.9.2, 11 kinds"]["first"]["state"] != "not run"}
-    g11, g34 = "gomagi, 11 kinds", "gomagi, 34 kinds"
+    g11, gall = "gomagi, 11 kinds", ALL
     fastest = all(
         min((r[t]["first"].get("seconds") or float("inf")) for t in r if t != g11) > r[g11]["first"]["seconds"]
         for r in shown.values()
@@ -197,8 +199,8 @@ def summary(data):
 
     lines.append(
         f"With the same 11 kinds it was {span(ratios(shown, 'gremlins 0.9.2, 11 kinds', g11, 'first'))} faster than gremlins on a first run, "
-        f"and with all 34 kinds {span(ratios(shown, 'gomu main, 22 kinds', g34, 'first'))} faster than gomu. "
-        f"On a second run gomagi took {times(g11, 'cached')} with 11 kinds and {times(g34, 'cached')} with 34. "
+        f"and with all 42 kinds {span(ratios(shown, 'gomu main, 22 kinds', gall, 'first'))} faster than gomu. "
+        f"On a second run gomagi took {times(g11, 'cached')} with 11 kinds and {times(gall, 'cached')} with 42. "
         f"gremlins took {times('gremlins 0.9.2, 11 kinds', 'cached')}, since it tests every killed mutant again, "
         f"and go-mutesting, which has no cache, took as long as its first run."
     )
