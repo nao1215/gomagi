@@ -1,6 +1,6 @@
 ---
 title: Install
-description: Install gomagi with go install, from a release archive, or in GitHub Actions with setup-gomagi.
+description: Install gomagi with go install, Homebrew, Scoop or aqua, from a release archive, or in GitHub Actions with setup-gomagi.
 ---
 
 gomagi needs Go 1.26.11 or later, the version that builds it, and the `go` command of the module it tests on `PATH`.
@@ -28,6 +28,20 @@ scoop bucket add nao1215 https://github.com/nao1215/scoop-bucket
 ```sh
 scoop install gomagi
 ```
+
+## With aqua
+
+Add gomagi to `aqua.yaml`, then install it:
+
+```sh
+aqua g -i nao1215/gomagi
+```
+
+```sh
+aqua i
+```
+
+aqua checks the archive against the signed `checksums.txt` and the SLSA provenance of the release.
 
 ## From a release
 
