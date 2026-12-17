@@ -68,7 +68,7 @@ A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes 
 
 ## Speed
 
-gomagi, gomu, gremlins and go-mutesting ran over the same modules, one run at a time on the same machine with four workers each. Each tool makes every kind of mutant it has. gomagi runs twice: with the 11 kinds gremlins makes too, and with all 34, more mutants than any other tool makes. [Compare](https://nao1215.github.io/gomagi/compare/#speed) has the conditions.
+Wall time of each tool over the same modules, each making every kind of mutant it has. gomagi ran twice: with the 11 kinds gremlins makes too, and with all 34, more mutants than any other tool makes.
 
 ![Wall time of each tool on a first run over each module](doc/images/speed-first.png)
 
@@ -83,19 +83,25 @@ First run over the module: wall time (mutants).
 | pflag | 3.0s (415) | 12.7s (4527) | 26m51s (4574) | 16.1s (415) | 5m32s (2394) |
 | logrus | 8.1s (194) | 34.0s (1857) | 15m23s (1989) | 26.6s (193) | 3m23s (1099) |
 | mux | 3.4s (246) | 7.6s (1751) | 7m35s (1682) | 34.3s (246) | 1m53s (1013) |
-| toml | 15.8s (842) | 1m24s (6917) | 24m13s (6600) | 1m37s (844) | not run |
+| toml | 15.8s (842) | 1m24s (6917) | 24m13s (6600) | 1m37s (844) | did not finish |
 
 Second run, nothing changed: wall time (mutants).
 
 | Module | gomagi, 11 kinds (as gremlins) | gomagi, all 34 kinds (the most) | gomu main | gremlins 0.9.2 | go-mutesting 2.10.48 |
 |---|---:|---:|---:|---:|---:|
-| cobra | 0.1s (607) | 0.3s (4846) | 0.8s (0) | 2m41s (609) | no cache |
-| pflag | 0.1s (415) | 0.3s (4527) | no report | 16.2s (415) | no cache |
-| logrus | 0.1s (194) | 0.2s (1857) | 0.8s (0) | 19.4s (193) | no cache |
-| mux | 0.1s (246) | 0.1s (1751) | 0.3s (0) | 19.0s (246) | no cache |
-| toml | 0.1s (842) | 0.3s (6917) | 1.0s (0) | not run | no cache |
+| cobra | 0.1s (607) | 0.3s (4846) | 0.8s (no outcomes reported) | 2m41s (609) | no cache: repeats the first run |
+| pflag | 0.1s (415) | 0.3s (4527) | 0.2s (wrote no report) | 16.2s (415) | no cache: repeats the first run |
+| logrus | 0.1s (194) | 0.2s (1857) | 0.8s (no outcomes reported) | 19.4s (193) | no cache: repeats the first run |
+| mux | 0.1s (246) | 0.1s (1751) | 0.3s (no outcomes reported) | 19.0s (246) | no cache: repeats the first run |
+| toml | 0.1s (842) | 0.3s (6917) | 1.0s (no outcomes reported) | 42.8s (844) | no cache: repeats the first run |
 
-gomu's second run tests no mutant and reports none of the outcomes of the first, so it counts 0 mutants. go-mutesting has no cache, so its second run repeats the first.
+Conditions:
+
+- Machine: AMD Ryzen AI MAX+ 395 with 64 GB of memory, Ubuntu 26.04.1 LTS, Linux 7.0, go1.26.11.
+- Every run: pinned to CPUs 0-7 with taskset, four workers, one run at a time once the load average fell below 1.5, at most 60 minutes, 8 GiB of virtual memory per process and 15 GiB per run.
+- gomagi with 11 kinds: d16e994, the code of v0.8.0 (cobra with 56bfa6b, which differs only in progress notes). gomagi with all 34 kinds (`--include-mutators all`): fb6293b, and 61a3cb5 for gin.
+- gomu: 15c32f9 of its main branch, every kind, --incremental=false on the first run. gremlins: 0.9.2 with all 11 kinds and --cache-dir for the second run. go-mutesting: 2.10.48 with its defaults, and --timeout-coefficient 10 where the suite outlasts its ten-second limit.
+- Modules: the commits named in bench/compare/gomu.sh. gin ran with `COMPARE_TMP=/tmp/gb`, as its TestUnixSocket needs a short temporary directory.
 <!-- END GENERATED: speed-table -->
 
 ## Compared with the other Go tools

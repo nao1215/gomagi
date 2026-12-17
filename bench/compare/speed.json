@@ -324,12 +324,15 @@
     "killed": 618
    },
    "cached": {
-    "state": "not run"
+    "state": "ok",
+    "seconds": 42.76,
+    "mutants": 844,
+    "killed": 618
    }
   },
   "go-mutesting 2.10.48": {
    "first": {
-    "state": "not run"
+    "state": "did not finish"
    },
    "cached": {
     "state": "no cache"

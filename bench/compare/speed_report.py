@@ -118,9 +118,28 @@ def duration(s):
 
 
 def cell(m):
+    if m["state"] == "no cache":
+        return "no cache: repeats the first run"
+    if m["state"] == "no report":
+        return f"{duration(m['seconds'])} (wrote no report)"
     if m["state"] != "ok":
         return {"over 60m": "over 60m (stopped)"}.get(m["state"], m["state"])
+    if m["mutants"] == 0:
+        # gomu's second run tests no mutant and reports none of the first.
+        return f"{duration(m['seconds'])} (no outcomes reported)"
     return f"{duration(m['seconds'])} ({m['mutants']})"
+
+
+CONDITIONS = [
+    "Conditions:",
+    "",
+    "- Machine: AMD Ryzen AI MAX+ 395 with 64 GB of memory, Ubuntu 26.04.1 LTS, Linux 7.0, go1.26.11.",
+    "- Every run: pinned to CPUs 0-7 with taskset, four workers, one run at a time once the load average fell below 1.5, at most 60 minutes, 8 GiB of virtual memory per process and 15 GiB per run.",
+    "- gomagi with 11 kinds: d16e994, the code of v0.8.0 (cobra with 56bfa6b, which differs only in progress notes). gomagi with all 34 kinds (`--include-mutators all`): fb6293b, and 61a3cb5 for gin.",
+    "- gomu: 15c32f9 of its main branch, every kind, --incremental=false on the first run. gremlins: 0.9.2 with all 11 kinds and --cache-dir for the second run. go-mutesting: 2.10.48 with its defaults, and --timeout-coefficient 10 where the suite outlasts its ten-second limit.",
+    "- Modules: the commits named in bench/compare/gomu.sh. gin ran with `COMPARE_TMP=/tmp/gb`, as its TestUnixSocket needs a short temporary directory.",
+    "",
+]
 
 
 def table(data):
@@ -134,8 +153,7 @@ def table(data):
                 continue
             lines.append(f"| {name} | " + " | ".join(cell(row[t[0]][situation]) for t in TOOLS) + " |")
         lines.append("")
-    lines.append("gomu's second run tests no mutant and reports none of the outcomes of the first, so it counts 0 mutants. go-mutesting has no cache, so its second run repeats the first.")
-    lines.append("")
+    lines += CONDITIONS
     return "\n".join(lines)
 
 
@@ -178,7 +196,14 @@ def chart(data, situation, title):
             strong = tool in GOMAGI
             if m["state"] == "ok":
                 ax.barh(y, m["seconds"] / scale, 0.7, color=blue if strong else gray)
-                text = f"{duration(m['seconds'])}, {m['mutants']} mutants" + (" (no cache)" if m.get("again") else "")
+                if m.get("again"):
+                    text = f"no cache: repeats the first run, {duration(m['seconds'])}"
+                elif m["mutants"] == 0:
+                    text = f"{duration(m['seconds'])}, no outcomes reported"
+                else:
+                    text = f"{duration(m['seconds'])}, {m['mutants']} mutants"
+            elif m["state"] == "no report":
+                text = f"{duration(m['seconds'])}, wrote no report"
             else:
                 text = {"over 60m": "over 60m (stopped)"}.get(m["state"], m["state"])
             ax.text((m.get("seconds") or 0) / scale + top / scale * 0.02, y, text, va="center", fontsize=8.5,
@@ -199,7 +224,7 @@ def chart(data, situation, title):
         ax.tick_params(axis="y", length=0)
         ax.tick_params(axis="x", colors="#666666", labelsize=8)
     fig.suptitle(title, x=0.01, ha="left", fontsize=14, fontweight="bold")
-    fig.text(0.01, 0.005, "Wall time with four workers on CPUs 0-7, one run at a time; bench/compare/gomu.md has the conditions. A shorter bar is faster.", fontsize=8, color="#666666")
+    fig.text(0.01, 0.005, "Wall time; a shorter bar is faster. The README gives the conditions under the table.", fontsize=8, color="#666666")
     fig.tight_layout(rect=(0, 0.01, 1, 0.985), h_pad=2.2)
     fig.savefig(CHARTS[situation], facecolor="white")
 
