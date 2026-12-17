@@ -483,8 +483,11 @@ var elsewhereSeq atomic.Int64
 
 // killElsewhere runs the survivors of res, the result of p, with the tests
 // of t and returns the tests that killed each it killed, by mutant ID.
-func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (elsewhereOutcome, error) {
+func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps, only []int) (elsewhereOutcome, error) {
 	ids := survivors(res)
+	if only != nil {
+		ids = slices.DeleteFunc(ids, func(id int) bool { return !slices.Contains(only, id) })
+	}
 	if len(ids) == 0 {
 		return elsewhereOutcome{complete: true}, nil
 	}
@@ -516,7 +519,8 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 	})
 	_, undoErr := g.undo()
 	err = errors.Join(err, undoErr)
-	out := elsewhereOutcome{kills: map[int][]string{}, inputs: u.inputs, complete: !u.inputsLost && len(u.again) == 0 && !u.timedOutElsewhere.Load()}
+	slices.Sort(u.again)
+	out := elsewhereOutcome{kills: map[int][]string{}, inputs: u.inputs, again: slices.Compact(u.again), complete: !u.inputsLost}
 	for i, j := range jobs {
 		if by[i] != nil {
 			out.kills[j.id] = by[i]
@@ -527,11 +531,14 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 
 // elsewhereOutcome is what came of running a package's survivors with the
 // tests of another package: the tests that killed each mutant they
-// killed, by mutant ID, what those runs read, and whether that is all of
-// it and every run ended in time, so the outcome may be stored.
+// killed, by mutant ID, what those runs read, the mutants to run again
+// rather than read from the cache, as a run of theirs hit its time limit
+// or lost what it read, and whether what the runs read is all known, so
+// the outcome may be stored.
 type elsewhereOutcome struct {
 	kills    map[int][]string
 	inputs   testInputs
+	again    []int
 	complete bool
 }
 
@@ -694,20 +701,31 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(j.loops), 10))
 	}
 	timeout := j.timeout
+	// A run that hit its time limit kills nothing, and the mutant runs
+	// again next time rather than come from the cache.
+	once := func(run gotool.Run, mutant int) (gotool.Result, error) {
+		res, err := r.runElsewhereOnce(ctx, u, run, mutant)
+		if err == nil && res.TimedOut {
+			u.inputsMu.Lock()
+			u.again = append(u.again, j.id)
+			u.inputsMu.Unlock()
+		}
+		return res, err
+	}
 	for range 2 {
-		res, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()}, j.id)
+		res, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()}, j.id)
 		if err != nil || !failedByTests(res) {
 			return nil, err
 		}
 		failed := slices.Compact(slices.Sorted(slices.Values(res.Failed)))
-		repeat, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, j.id)
+		repeat, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, j.id)
 		if err != nil {
 			return nil, err
 		}
 		if !failedByTests(repeat) {
 			continue
 		}
-		without, err := r.runElsewhereOnce(ctx, u, gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, 0)
+		without, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, 0)
 		if err != nil || !without.Passed {
 			return nil, err
 		}
@@ -732,7 +750,6 @@ func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run, 
 		}
 	}
 	r.elsewhereTimedOut.Add(1)
-	u.timedOutElsewhere.Store(true)
 	return res, nil
 }
 

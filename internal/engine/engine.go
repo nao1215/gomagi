@@ -679,13 +679,10 @@ type unit struct {
 	// logInputs has every test process log what it reads, when the cache
 	// is on. inputs gathers what all of them read; inputsLost is set when
 	// a log could not be read, and then the result is not stored.
-	logInputs bool
-	// timedOutElsewhere is set when a run of a survivor with the tests of
-	// another package hit its time limit.
-	timedOutElsewhere atomic.Bool
-	inputsMu          sync.Mutex
-	inputs            testInputs
-	inputsLost        bool
+	logInputs  bool
+	inputsMu   sync.Mutex
+	inputs     testInputs
+	inputsLost bool
 	// digests holds, by index in tests and with CacheMutants, a hash of the
 	// code each test ran alone; mutantCommon and mutantKeys are what all
 	// the mutants and each of them, by ID, depend on.

@@ -254,9 +254,11 @@ func (r *runner) elsewhereKey(path, tester string, ids []int) (string, bool) {
 
 // elsewhereEntry is the stored outcome of running a package's survivors
 // with the tests of another package: the tests that killed each mutant it
-// killed, by mutant ID, and what those runs read, with its digest then.
+// killed, by mutant ID, the mutants to run again, what those runs read,
+// with its digest then.
 type elsewhereEntry struct {
 	Kills      map[int][]string
+	Again      []int `json:",omitempty"`
 	Inputs     testInputs
 	InputsHash string
 }
@@ -264,23 +266,40 @@ type elsewhereEntry struct {
 // cachedElsewhere runs the survivors of res, the result of p, with the
 // tests of t as killElsewhere does, reading the outcome from the cache
 // when it is stored there and what its runs read is unchanged, and storing
-// one that ran in full without an error.
+// one whose runs' reads are all known without an error. Only the mutants a
+// stored outcome names to run again run again.
 func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (map[int][]string, error) {
 	ids := survivors(res)
 	key, readable := "", false
 	if len(ids) > 0 && r.opts.CacheDir != "" {
 		key, readable = r.elsewhereKey(p.ImportPath, t.ImportPath, ids)
 	}
+	var only []int
+	var stored *elsewhereEntry
 	if readable {
 		b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
 		var e elsewhereEntry
 		if err == nil && json.Unmarshal(b, &e) == nil && e.InputsHash != "" && e.Inputs.hash(p.ModuleDir) == e.InputsHash {
-			return e.Kills, nil
+			if len(e.Again) == 0 {
+				return e.Kills, nil
+			}
+			stored, only = &e, e.Again
 		}
 	}
-	out, err := r.killElsewhere(ctx, p, res, t)
+	out, err := r.killElsewhere(ctx, p, res, t, only)
+	if stored != nil {
+		if out.kills == nil {
+			out.kills = map[int][]string{}
+		}
+		for id, tests := range stored.Kills {
+			if !slices.Contains(only, id) {
+				out.kills[id] = tests
+			}
+		}
+		out.inputs.merge(stored.Inputs)
+	}
 	if key != "" && err == nil && ctx.Err() == nil && out.complete {
-		e := elsewhereEntry{Kills: out.kills, Inputs: out.inputs, InputsHash: out.inputs.hash(p.ModuleDir)}
+		e := elsewhereEntry{Kills: out.kills, Again: out.again, Inputs: out.inputs, InputsHash: out.inputs.hash(p.ModuleDir)}
 		if werr := r.writeCache(key, e); werr != nil {
 			r.opts.Observer.Note(fmt.Sprintf("%s: could not store in the cache the run of the survivors with the tests of %s: %v", p.ImportPath, t.ImportPath, werr))
 		}

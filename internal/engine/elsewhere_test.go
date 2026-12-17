@@ -109,6 +109,10 @@ func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 	if err := json.Unmarshal(b, &e); err != nil || e.InputsHash == "" {
 		t.Fatalf("stored entry %s: %v", b, err)
 	}
+	killed := slices.Sorted(maps.Keys(e.Kills))
+	if len(killed) != 2 {
+		t.Fatalf("stored kills %v, want two", e.Kills)
+	}
 	e.Kills = map[int][]string{}
 	if b, err = json.Marshal(e); err != nil {
 		t.Fatal(err)
@@ -120,6 +124,25 @@ func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 	got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
 	if !maps.Equal(got, unkilled) {
 		t.Errorf("cached run: got %v, want %v\n%s", got, unkilled, strings.Join(progress, "\n"))
+	}
+	// One mutant to run again runs, and only it: the other stays as stored.
+	e.Again = killed[:1]
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, progress = runElsewhereIn(t, dir, Options{CacheDir: cache})
+	if n := countValues(got, "KILLED example.com/elsewhere/price TestDiscount"); n != 1 {
+		t.Errorf("one to run again: %d killed by price, want 1: %v\n%s", n, got, strings.Join(progress, "\n"))
+	}
+	if b, err = os.ReadFile(stored[0]); err != nil {
+		t.Fatal(err)
+	}
+	var again elsewhereEntry
+	if err := json.Unmarshal(b, &again); err != nil || len(again.Again) != 0 || len(again.Kills) != 1 {
+		t.Errorf("entry after running again: %s %v", b, err)
 	}
 	// What the runs read differs from what is stored: they run again.
 	e.InputsHash = "stale"
@@ -486,4 +509,39 @@ func TestRunElsewhereOnceRunsASlowedRunAgain(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunElsewhereMarksATimedOutMutantToRunAgain: a survivor whose run with
+// the tests of another package hits its time limit kills nothing and is
+// named to run again, so a stored outcome does not keep it.
+func TestRunElsewhereMarksATimedOutMutantToRunAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	bin := filepath.Join(t.TempDir(), "slow.test")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil { // #nosec G306 -- a script the test runs
+		t.Fatal(err)
+	}
+	r := newRunner(Options{}, "", 1)
+	r.slowedByLoad = func(gotool.Result, time.Duration) bool { return false }
+	u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
+	kills, err := r.runElsewhere(context.Background(), u, gotool.TestDeps{Dir: t.TempDir()}, bin, elsewhereJob{id: 7, timeout: 200 * time.Millisecond})
+	if err != nil || kills != nil {
+		t.Fatalf("runElsewhere = %v, %v; want no kills", kills, err)
+	}
+	if !slices.Equal(u.again, []int{7}) {
+		t.Errorf("again = %v, want [7]", u.again)
+	}
+}
+
+// countValues returns how many values of m are v.
+func countValues(m map[string]string, v string) int {
+	n := 0
+	for _, x := range m {
+		if x == v {
+			n++
+		}
+	}
+	return n
 }
