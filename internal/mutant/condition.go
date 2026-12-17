@@ -24,14 +24,36 @@ func (f *finder) forced(n ast.Node, stack []ast.Node) (Site, bool) {
 		}
 		return Site{}, false
 	}
+	if r, ok := stack[len(stack)-1].(*ast.ReturnStmt); ok {
+		if slices.Contains(f.optional, TrueReturns) {
+			return f.trueReturn(r, e, stack)
+		}
+		return Site{}, false
+	}
 	if !f.condition(e, stack) {
 		return Site{}, false
 	}
 	_, loop := stack[len(stack)-1].(*ast.ForStmt)
-	if slices.Contains(f.optional, ForceConditions) || (loop && slices.Contains(f.optional, ForceLoops)) {
+	if slices.Contains(f.optional, ForceConditions) || slices.Contains(f.optional, NegateConditions) || (loop && slices.Contains(f.optional, ForceLoops)) {
 		return f.forceCondition(e, stack, loop)
 	}
 	return Site{}, false
+}
+
+// trueReturn makes e, the only result of the return statement r, true: a
+// return of false is a mutant of ZeroReturns already, and one of true
+// changes nothing.
+func (f *finder) trueReturn(r *ast.ReturnStmt, e ast.Expr, stack []ast.Node) (Site, bool) {
+	if len(r.Results) != 1 || !isBool(f.info.TypeOf(e)) {
+		return Site{}, false
+	}
+	if v := f.info.Types[e].Value; v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) {
+		return Site{}, false
+	}
+	s := f.forceSite(e, stack)
+	s.Text = shorten(f.source(e))
+	s.Mutants = []Mutant{{Kind: TrueReturns, Forced: forcedText(true)}}
+	return s, true
 }
 
 // condition reports whether e, with parents stack, is the condition of an
@@ -64,6 +86,8 @@ func (f *finder) taglessCase(c *ast.CaseClause, e ast.Expr, stack []ast.Node) bo
 // by a break or a return, and go-mutesting, ooze and StrykerJS force a loop
 // condition only to false. ForceLoops makes it true, as gomu does; a loop
 // that then does not end is stopped as an endless loop.
+// NegateConditions makes it its negation, unless it is a constant, whose
+// negation is one of the values forced already.
 func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, bool) {
 	s := f.forceSite(e, stack)
 	s.Text = shorten(f.source(e))
@@ -77,6 +101,9 @@ func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, 
 			continue
 		}
 		s.Mutants = append(s.Mutants, Mutant{Kind: kind, Forced: forcedText(to)})
+	}
+	if v == nil && slices.Contains(f.optional, NegateConditions) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: NegateConditions, Forced: Negated})
 	}
 	return s, len(s.Mutants) > 0
 }
@@ -123,12 +150,22 @@ func (f *finder) removeNot(n *ast.UnaryExpr, stack []ast.Node) (Site, bool) {
 	return s, true
 }
 
+// isBool reports whether t is a boolean type, bool or one defined on it.
+func isBool(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsBoolean != 0
+}
+
 // plainBool reports whether t is bool or an untyped boolean, which the
 // helpers take and return.
 func plainBool(t types.Type) bool {
 	b, ok := types.Unalias(t).(*types.Basic)
 	return ok && (b.Kind() == types.Bool || b.Kind() == types.UntypedBool)
 }
+
+// Negated is the Mutant.Forced of a ShapeForce mutant that negates its
+// condition instead of forcing it to a constant.
+const Negated = "!"
 
 // forcedText is the Go source of the constant a forcing mutant gives.
 func forcedText(to bool) string {

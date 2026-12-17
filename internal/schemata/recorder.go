@@ -85,6 +85,7 @@ func divides(op string) bool {
 // runtime gives its own.
 var recorderImports = []string{
 	`_gomagiCmp "cmp"`,
+	`_gomagiContext "context"`,
 	`_gomagiOS "os"`,
 	`_gomagiStrconv "strconv"`,
 	`_gomagiSync "sync"`,
@@ -337,6 +338,12 @@ func _gomagiForce(t, f int, x bool) bool {
 	return x
 }
 
+// _gomagiNegate is x, whose negation always gives another value.
+func _gomagiNegate(id int, x bool) bool {
+	_gomagiOn(id)
+	return x
+}
+
 // _gomagiNum is the literal x; a mutant gives another value unless its
 // value rounds to x, as a large float plus one does.
 func _gomagiNum[T _gomagiNumber](up, down, zero int, x, more, less T) T {
@@ -362,6 +369,43 @@ func _gomagiStr[T ~string](id int, x, _ T) T {
 func _gomagiZero[T any](id int, x T) T {
 	_gomagiOn(id)
 	return x
+}
+
+// _gomagiCtx is x; both of its mutants change what the call gets.
+func _gomagiCtx(z, b int, x _gomagiContext.Context) _gomagiContext.Context {
+	_gomagiOn(z)
+	_gomagiOn(b)
+	return x
+}
+
+// _gomagiCall is f; its mutant calls another function.
+func _gomagiCall[F any](id int, f, g F) F {
+	_gomagiOn(id)
+	return f
+}
+
+// _gomagiEmptySlice is x; its mutant changes it unless x is empty and not
+// nil already.
+func _gomagiEmptySlice[S ~[]E, E any](id int, x S) S {
+	if x == nil || len(x) > 0 {
+		_gomagiOn(id)
+	}
+	return x
+}
+
+// _gomagiEmptyMap is x; its mutant changes it unless x is empty and not nil
+// already.
+func _gomagiEmptyMap[M ~map[K]V, K comparable, V any](id int, x M) M {
+	if x == nil || len(x) > 0 {
+		_gomagiOn(id)
+	}
+	return x
+}
+
+// _gomagiBuf is 0; a buffer changes when a send returns.
+func _gomagiBuf(id int) int {
+	_gomagiOn(id)
+	return 0
 }
 
 // _gomagiRepanic is r; its mutant changes what runs when a panic was

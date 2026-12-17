@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 // wrapped finds the site of n, with parents stack, that wraps a value,
@@ -32,6 +33,10 @@ func (f *finder) wrapped(n ast.Node, stack []ast.Node) (Site, bool) {
 		if slices.Contains(f.optional, RemoveSelectCases) {
 			return f.removeDefault(n, stack)
 		}
+	case *ast.BranchStmt:
+		if slices.Contains(f.optional, RemoveLoopCtrl) {
+			return f.removeBranch(n, stack)
+		}
 	case ast.Expr:
 		return f.wrappedValue(n, stack)
 	}
@@ -58,7 +63,14 @@ func (f *finder) wrappedValue(n ast.Expr, stack []ast.Node) (Site, bool) {
 			return f.zeroField(p, stack)
 		}
 	case *ast.CallExpr:
+		if p.Fun == n {
+			return f.swapCall(n)
+		}
 		return f.nilArgument(p, n)
+	case *ast.ReturnStmt:
+		if slices.Contains(f.optional, EmptyReturns) {
+			return f.emptyReturn(p, n, stack)
+		}
 	}
 	if slices.Contains(f.optional, RemoveSelectCases) {
 		return f.removeCase(n, stack)
@@ -159,12 +171,8 @@ func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
 	if !slices.Contains(call.Args, n) || f.info.Types[n].IsNil() {
 		return Site{}, false
 	}
-	if named(f.info.TypeOf(n), "context", "Context") && slices.Contains(f.optional, NilContexts) {
-		name, ok := f.typeName(f.info.TypeOf(n), n.Pos())
-		if !ok {
-			return Site{}, false
-		}
-		return f.zeroSite(n, NilContexts, "", "nil", nilOf(name)), true
+	if named(f.info.TypeOf(n), "context", "Context") && (slices.Contains(f.optional, NilContexts) || slices.Contains(f.optional, DetachContexts)) {
+		return f.contextSite(n)
 	}
 	if named(f.info.TypeOf(call.Fun), "context", "CancelCauseFunc") && slices.Contains(f.optional, NilErrors) {
 		// The cause goes through the helper of a returned error, which
@@ -181,6 +189,60 @@ func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
 		return s, true
 	}
 	return Site{}, false
+}
+
+// contextSite finds the mutants of n, an argument of type
+// context.Context: NilContexts passes nil and DetachContexts
+// context.Background(), which needs the package context under the name the
+// file spells the type with.
+func (f *finder) contextSite(n ast.Expr) (Site, bool) {
+	name, ok := f.typeName(f.info.TypeOf(n), n.Pos())
+	if !ok {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeContext, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
+	s.Text = shorten(f.source(n))
+	if slices.Contains(f.optional, NilContexts) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: NilContexts, Forced: nilOf(name)})
+	}
+	if pkg, ok := strings.CutSuffix(name, ".Context"); ok && slices.Contains(f.optional, DetachContexts) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: DetachContexts, Forced: "func(" + name + ") " + name + " { return " + pkg + ".Background() }(" + Operand + ")"})
+	}
+	return s, len(s.Mutants) > 0
+}
+
+// emptyReturn finds the mutant that makes n, a result of the return
+// statement r whose type is a slice or a map, empty and not nil, unless it
+// is an empty literal already. The type is the result's in the signature,
+// which a nil has too.
+func (f *finder) emptyReturn(r *ast.ReturnStmt, n ast.Expr, stack []ast.Node) (Site, bool) {
+	sig := f.signature(stack)
+	i := slices.Index(r.Results, n)
+	if sig == nil || i < 0 || sig.Results().Len() != len(r.Results) {
+		return Site{}, false
+	}
+	t := sig.Results().At(i).Type()
+	var op token.Token
+	switch t.Underlying().(type) {
+	case *types.Slice:
+		op = token.LBRACK
+	case *types.Map:
+		op = token.MAP
+	default:
+		return Site{}, false
+	}
+	if lit, ok := ast.Unparen(n).(*ast.CompositeLit); ok && len(lit.Elts) == 0 {
+		return Site{}, false
+	}
+	name, ok := f.typeName(t, n.Pos())
+	if !ok {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeEmpty, op, n.Pos(), n.End(), n.Pos())
+	s.TypeArg = name
+	s.Text, s.Replacement = shorten(f.source(n)), name+"{}"
+	s.Mutants = []Mutant{{Kind: EmptyReturns, Forced: "func(" + name + ") " + name + " { return " + name + "{} }(" + Operand + ")"}}
+	return s, true
 }
 
 // nilOf returns the text of a separate build's nil of the type name for

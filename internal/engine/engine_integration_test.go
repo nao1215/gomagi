@@ -693,7 +693,7 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 	t.Parallel()
 	// The kinds every run makes have tests of their own; leaving them out
 	// keeps the separate builds, slow on a Windows runner, to the kinds
-	// only --include-mutators makes, which the three fixtures hold.
+	// only --include-mutators makes, which the four fixtures hold.
 	var always []mutant.Kind
 	for _, k := range mutant.Kinds {
 		if !slices.Contains(mutant.Optional, k.Kind) {
@@ -701,7 +701,7 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 		}
 	}
 	seen := map[mutant.Kind]bool{}
-	for _, fixture := range []string{"ops", "statements", "flows"} {
+	for _, fixture := range []string{"ops", "statements", "flows", "calls"} {
 		got, err := run(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
 		if err != nil {
 			t.Fatalf("%s: %v", fixture, err)
@@ -714,6 +714,38 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 	for _, k := range mutant.Optional {
 		if !seen[k] {
 			t.Errorf("no fixture has a mutant of %s", k)
+		}
+	}
+}
+
+// TestRunKillsEveryMutantOfTheCallsFixture: the tests of the calls fixture
+// check every place a kind of its own changes, so a mutant that lived would
+// be one switched or built wrong: a negated condition, a forced return, a
+// detached context, a removed break or continue, min and max or a library
+// call swapped, a buffered channel or an empty slice.
+func TestRunKillsEveryMutantOfTheCallsFixture(t *testing.T) {
+	t.Parallel()
+	kinds := []mutant.Kind{mutant.NegateConditions, mutant.TrueReturns, mutant.DetachContexts, mutant.RemoveLoopCtrl, mutant.SwapMinMax, mutant.SwapCalls, mutant.BufferChannels, mutant.EmptyReturns}
+	var always []mutant.Kind
+	for _, k := range mutant.Kinds {
+		if !slices.Contains(kinds, k.Kind) {
+			always = append(always, k.Kind)
+		}
+	}
+	got, err := run(t, "calls", Options{Enable: kinds, Disable: always})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[mutant.Kind]int{}
+	for place, status := range got {
+		seen[mutant.Kind(strings.Fields(place)[1])]++
+		if status != Killed {
+			t.Errorf("%s: %s, want KILLED", place, status)
+		}
+	}
+	for _, k := range kinds {
+		if seen[k] == 0 {
+			t.Errorf("no mutant of %s", k)
 		}
 	}
 }

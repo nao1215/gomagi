@@ -230,14 +230,18 @@ func reachedEffect(k mutant.Kind) Effect {
 	case mutant.RemoveCalls, mutant.RemoveStatements, mutant.RunNow, mutant.BreakRanges, mutant.IgnoreRecovers, mutant.RemoveSelectCases, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical,
 		// The recorder notes a zeroed field or context wherever it runs,
 		// whether or not the value was zero already.
-		mutant.ZeroFields, mutant.NilContexts:
+		mutant.ZeroFields, mutant.NilContexts,
+		// A detached context, another function called, a buffer and a
+		// removed break are noted wherever they run, as are min and max.
+		mutant.DetachContexts, mutant.SwapCalls, mutant.BufferChannels, mutant.RemoveLoopCtrl, mutant.SwapMinMax:
 		return EffectRan
 	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
 		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
 		// A forced condition or operand and a dropped ! are noted only
 		// where the value they give differs from the original's.
 		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings, mutant.NilErrors,
-		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise, mutant.ForceLoops, mutant.UnwrapErrors:
+		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise, mutant.ForceLoops, mutant.UnwrapErrors,
+		mutant.NegateConditions, mutant.TrueReturns, mutant.EmptyReturns:
 	}
 	return EffectChanged
 }

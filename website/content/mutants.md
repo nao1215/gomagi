@@ -42,6 +42,14 @@ Every run makes the first eleven kinds. They have the same names as in gremlins,
 | `UNWRAP_ERRORS` | `%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors` |
 | `IGNORE_RECOVERS` | `recover()` panics again with what it recovered, so the panic goes on; only with `--include-mutators ignore-recovers` |
 | `REMOVE_SELECT_CASES` | a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases` |
+| `NEGATE_CONDITIONS` | the condition of an `if` or a case of a `switch` without a tag, and that of a `for`, becomes its negation, `c` becoming `!(c)`; only with `--include-mutators negate-conditions` |
+| `TRUE_RETURNS` | `return x` of a function that returns one `bool` becomes `return true`, after `x` runs, unless `x` is `true` already; only with `--include-mutators true-returns` |
+| `DETACH_CONTEXTS` | an argument of type `context.Context` becomes `context.Background()`, so it is no longer canceled with its parent; only with `--include-mutators detach-contexts` |
+| `REMOVE_LOOPCTRL` | a `break` or a `continue` of a loop, without a label, is removed, unless the `continue` ends the body of its loop; only with `--include-mutators remove-loopctrl` |
+| `SWAP_MIN_MAX` | `min` and `max` swap, the builtins with two arguments and `math.Min` and `math.Max`; only with `--include-mutators swap-min-max` |
+| `SWAP_CALLS` | a call of the standard library calls another of the same signature: `strings.HasPrefix` and `strings.HasSuffix` become `strings.Contains`, `TrimPrefix` and `TrimSuffix`, `CutPrefix` and `CutSuffix`, `Index` and `LastIndex`, `IndexByte` and `LastIndexByte`, `IndexAny` and `LastIndexAny` swap, the same in `bytes`, `strings.ToUpper` and `strings.ToLower` swap, and `math.Floor` and `math.Ceil` swap; only with `--include-mutators swap-calls` |
+| `BUFFER_CHANNELS` | `make(chan T)` becomes `make(chan T, 1)`, so a send no longer waits for its receiver; only with `--include-mutators buffer-channels` |
+| `EMPTY_RETURNS` | a returned slice or map becomes an empty one that is not `nil`, unless it is an empty literal already; only with `--include-mutators empty-returns` |
 <!-- END GENERATED: mutants -->
 
 gomagi makes no mutant that cannot compile: string concatenation keeps its `+`, a `break` outside a loop keeps its `break`, and `%=` is only removed, since inverting it gives itself. A constant expression whose mutant the compiler would reject, such as a negative array length, is reported as not viable without being built.

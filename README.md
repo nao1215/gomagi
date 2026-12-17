@@ -47,7 +47,7 @@ Elapsed: 1.021s
 
 Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
 
-A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes all 34.
+A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes all 42.
 
 ## Common options
 
@@ -128,13 +128,13 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 
 ## Kinds of mutant
 
-gomagi makes 34 kinds of mutant, every kind that gomu, gremlins, go-mutesting and ooze make. Every run makes the first 11, with the same names as in gremlins; `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+gomagi makes 42 kinds of mutant, every kind that gomu, gremlins, go-mutesting and ooze make and eight that none of them makes in full. Every run makes the first 11, with the same names as in gremlins; `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
 <!-- BEGIN GENERATED: kinds-brief -->
 | Tool | Kinds it makes in full | Kinds it makes in part |
 |---|---:|---:|
-| gomagi | 34 | 0 |
-| gomu 0.3.0 | 22 | 4 |
+| gomagi | 42 | 0 |
+| gomu 0.3.0 | 22 | 5 |
 | gremlins 0.9.2 | 11 | 0 |
 | go-mutesting 2.10.48 | 21 | 7 |
 
@@ -174,6 +174,14 @@ gomagi makes 34 kinds of mutant, every kind that gomu, gremlins, go-mutesting an
 | `recover()` panics again (`IGNORE_RECOVERS`) | opt-in | no | no | yes |
 | A `select` case or default is removed (`REMOVE_SELECT_CASES`) | opt-in | no | no | yes |
 | A `range` loop breaks first (`BREAK_RANGES`) | opt-in | no | no | yes |
+| A condition becomes its negation (`NEGATE_CONDITIONS`) | opt-in | no | no | no |
+| A returned `bool` becomes `true` (`TRUE_RETURNS`) | opt-in | partial: a literal `false` | no | no |
+| A `context.Context` argument becomes `context.Background()` (`DETACH_CONTEXTS`) | opt-in | no | no | no |
+| A `break` or `continue` of a loop is removed (`REMOVE_LOOPCTRL`) | opt-in | no | no | no |
+| `min` and `max` swap (`SWAP_MIN_MAX`) | opt-in | no | no | no |
+| A call of the standard library calls another of the same signature (`SWAP_CALLS`) | opt-in | no | no | no |
+| An unbuffered channel gets a buffer of one (`BUFFER_CHANNELS`) | opt-in | no | no | no |
+| A returned slice or map becomes empty, not `nil` (`EMPTY_RETURNS`) | opt-in | no | no | no |
 <!-- END GENERATED: kinds-brief -->
 
 ## Critical packages

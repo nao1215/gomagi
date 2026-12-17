@@ -29,6 +29,55 @@ func (f *finder) statement(n ast.Stmt, stack []ast.Node) (Site, bool) {
 	return s, true
 }
 
+// removeBranch finds the mutant that removes n, a break or a continue
+// without a label that ends or skips an iteration of a loop. A break of a
+// switch or a select ends a case that ends anyway, and a continue that
+// ends the body of its loop skips nothing, so neither has a mutant.
+func (f *finder) removeBranch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
+	if n.Label != nil || !listed(n, stack) {
+		return Site{}, false
+	}
+	if (n.Tok == token.BREAK && !breaksLoop(stack)) || (n.Tok == token.CONTINUE && endsBody(n, stack)) || (n.Tok != token.BREAK && n.Tok != token.CONTINUE) {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeRemove, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
+	s.Text, s.Replacement = n.Tok.String(), "removed"
+	s.Mutants = []Mutant{{Kind: RemoveLoopCtrl}}
+	return s, true
+}
+
+// breaksLoop reports whether a break without a label in stack ends a loop:
+// whether the innermost for, range, switch or select around it is a loop.
+func breaksLoop(stack []ast.Node) bool {
+	for _, n := range slices.Backward(stack) {
+		switch n.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			return true
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.FuncLit, *ast.FuncDecl:
+			return false
+		}
+	}
+	return false
+}
+
+// endsBody reports whether n is the last statement of the body of a loop.
+func endsBody(n ast.Stmt, stack []ast.Node) bool {
+	if len(stack) < 2 {
+		return false
+	}
+	body, ok := stack[len(stack)-1].(*ast.BlockStmt)
+	if !ok || len(body.List) == 0 || body.List[len(body.List)-1] != n {
+		return false
+	}
+	switch loop := stack[len(stack)-2].(type) {
+	case *ast.ForStmt:
+		return loop.Body == body
+	case *ast.RangeStmt:
+		return loop.Body == body
+	}
+	return false
+}
+
 // callText shows call as a report line does: the function, and ... for its
 // arguments.
 func callText(call *ast.CallExpr) string {

@@ -34,3 +34,11 @@
 | `recover()` panics again (`IGNORE_RECOVERS`) | opt-in | no | no | yes | no |
 | A `select` case or default is removed (`REMOVE_SELECT_CASES`) | opt-in | no | no | yes | no |
 | A `range` loop breaks first (`BREAK_RANGES`) | opt-in | no | no | yes | yes |
+| A condition becomes its negation (`NEGATE_CONDITIONS`) | opt-in | no | no | no | no |
+| A returned `bool` becomes `true` (`TRUE_RETURNS`) | opt-in | partial: a literal `false` | no | no | no |
+| A `context.Context` argument becomes `context.Background()` (`DETACH_CONTEXTS`) | opt-in | no | no | no | no |
+| A `break` or `continue` of a loop is removed (`REMOVE_LOOPCTRL`) | opt-in | no | no | no | no |
+| `min` and `max` swap (`SWAP_MIN_MAX`) | opt-in | no | no | no | no |
+| A call of the standard library calls another of the same signature (`SWAP_CALLS`) | opt-in | no | no | no | no |
+| An unbuffered channel gets a buffer of one (`BUFFER_CHANNELS`) | opt-in | no | no | no | no |
+| A returned slice or map becomes empty, not `nil` (`EMPTY_RETURNS`) | opt-in | no | no | no | no |
