@@ -1,6 +1,6 @@
 Measured on 2026-12-17 and 2026-12-18 with [bench/compare/gomu.sh](https://github.com/nao1215/gomagi/blob/main/bench/compare/gomu.sh): AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, go1.26.11, both tools pinned to CPUs 0-7 with four workers, one run at a time, each run limited to 60 minutes, 8 GiB of virtual memory per process and 15 GiB per run. gomu is [sivchari/gomu](https://github.com/sivchari/gomu) at 15c32f9 on its main branch, 19 commits after its last release, 0.3.0. gomagi is fb6293b, and 61a3cb5 for gin. gomagi runs with `--include-mutators all`, or in the second row with only the kinds gomu also makes.
 
-gomagi was 4.9x to 127x faster than gomu on a first run over a module, and 2.7x to 5.0x faster on a second run where gomu wrote a report. On chi gomu stopped at 60 minutes and gomagi took 49m43s; on gin gomu did not finish, as the gin section says.
+gomagi was 4.9x to 127x faster than gomu on a first run over a module, and 2.7x to 5.0x faster on a second run where gomu wrote a report. On chi gomu stopped at 60 minutes and gomagi took 49m43s; on gin gomu did not finish, as [Why gomu did not finish gin](#why-gomu-did-not-finish-gin) says.
 
 The four situations:
 
@@ -8,8 +8,6 @@ The four situations:
 - only the kinds both tools make: the same, gomagi making only the kinds of mutant gomu makes too.
 - second run, nothing changed: a run with the cache the previous run wrote. gomu's second run tests no mutant and reports none of the first run's outcomes; gomagi reports every outcome from its cache.
 - the last commit as a pull request: the changes since the parent of the last commit that changed Go code other than tests. gomu tests every mutant of a changed file, gomagi only those on changed lines, so the counts differ.
-
-## Results
 
 ### chi
 
@@ -92,11 +90,11 @@ The four situations:
 | second run, nothing changed | 0.3s (4176 mutants, 3341 killed) | 0.8s (0 mutants, 0 killed) | 2.7x |
 | the last commit as a pull request | 1.8s (6 mutants, 6 killed) | 41.8s (125 mutants, 69 killed) | 23x |
 
-## pflag, second run
+### pflag, second run
 
 gomu's second run over pflag took 0.2s and wrote no report: it opened one file, command_notwin.go, found no mutant in it and stopped. gomagi's took 0.3s and reported the 4527 outcomes of the first run.
 
-## gin
+### Why gomu did not finish gin
 
 gomu did not finish gin. Three runs on 2026-12-17 under the same conditions as the other modules (CPUs 0-7, four workers, TMPDIR on the tmpfs /tmp, a 60-minute limit) ended this way:
 
