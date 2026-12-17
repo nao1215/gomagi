@@ -68,7 +68,9 @@ func f(panic func(any)) {
 // CancelCauseFunc is an error, not the argument's type, whose nil would be
 // an error that is not nil. The expression keeps its line breaks and raw
 // strings, and the zero is a bare result, which a parameter called nil
-// cannot hide.
+// cannot hide. recover keeps its line breaks too, and what it returns is
+// compared with a local zero, which a parameter called nil cannot hide
+// either.
 func TestApplyWrappedValues(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -98,6 +100,14 @@ func TestApplyWrappedValues(t *testing.T) {
 		{
 			"a parameter called nil", "package p\n\nimport \"context\"\n\nfunc use(context.Context) {}\n\nfunc f(ctx, nil context.Context) { use(ctx) }\n",
 			"package p\n\nimport \"context\"\n\nfunc use(context.Context) {}\n\nfunc f(ctx, nil context.Context) { use(func(context.Context) (z context.Context) { return }(ctx)) }\n", NilContexts,
+		},
+		{
+			"recover over lines", "package p\n\nfunc f() {\n\tdefer func() {\n\t\t_ = recover(\n\t\t)\n\t}()\n}\n",
+			"package p\n\nfunc f() {\n\tdefer func() {\n\t\t_ = func(r interface{}) interface{} { var none interface{}; if r != none { panic(r) }; return r }(recover(\n\t\t))\n\t}()\n}\n", IgnoreRecovers,
+		},
+		{
+			"recover beside a parameter called nil", "package p\n\nfunc f(nil any) {\n\tdefer func() { _ = recover() }()\n}\n",
+			"package p\n\nfunc f(nil any) {\n\tdefer func() { _ = func(r interface{}) interface{} { var none interface{}; if r != none { panic(r) }; return r }(recover()) }()\n}\n", IgnoreRecovers,
 		},
 	}
 	for _, c := range cases {

@@ -45,9 +45,11 @@ func (f *finder) wrappedValue(n ast.Expr, stack []ast.Node) (Site, bool) {
 		s := f.newSite(ShapeRepanic, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 		// The switched binary has to call recover to tell whether there
 		// is a panic, so it panics again with what recover returned; the
-		// separate build does the same.
+		// separate build does the same. The call keeps its line breaks,
+		// and a local zero, which a parameter called nil cannot hide,
+		// tells whether there was a panic.
 		s.Text, s.Replacement = "recover()", "panic again"
-		s.Mutants = []Mutant{{Kind: IgnoreRecovers, Forced: "func(r interface{}) interface{} { if r != nil { panic(r) }; return r }(recover())"}}
+		s.Mutants = []Mutant{{Kind: IgnoreRecovers, Forced: "func(r interface{}) interface{} { var none interface{}; if r != none { panic(r) }; return r }(" + Operand + ")"}}
 		return s, true
 	}
 	switch p := stack[len(stack)-1].(type) {

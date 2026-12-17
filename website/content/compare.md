@@ -281,7 +281,7 @@ The rows from "Reads its settings from a config file" down are what other tools 
 [^range]: StrykerJS narrows `mutate` to a range of lines and columns; it has no mutant id.
 [^changes]: With `--include-mutators`, gomagi changes numbers (`change-numbers`) and strings (`change-strings`); they are off by default, as no test can kill many of them.
 [^literals]: ooze changes numbers only, PIT numbers only with INLINE_CONSTS (off by default), and StrykerJS strings only.
-[^calls]: With `--include-mutators`, gomagi removes a call statement (`remove-calls`) or an assignment or an increment (`remove-assignments`), and empties the body of an `if`, an `else`, a loop or a case of a `switch` or a `select` (`remove-blocks`); `defer`, `go` and send statements and function bodies stay.
+[^calls]: With `--include-mutators`, gomagi removes a call statement (`remove-calls`) or an assignment or an increment (`remove-assignments`), empties the body of an `if`, an `else`, a loop or a case of a `switch` or a `select` (`remove-blocks`), and removes a `defer`, `go` or send statement (`remove-statements`); function bodies stay.
 [^match]: mutmut drops a case of a match statement or an argument of a call, not a statement or a block.
 [^custom]: go-mutesting takes a mutator registered in Go code only in a binary built from a clone of go-mutesting.
 [^noconfig]: Flags in the CI workflow are enough.

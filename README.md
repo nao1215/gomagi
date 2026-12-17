@@ -70,7 +70,7 @@ A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes 
 
 ![Wall time of gomagi and gomu on nine modules, on a first run and on a second run with nothing changed](doc/images/speed-gomu.png)
 
-Against gomu on nine modules, with every kind of mutant of both tools, gomagi was 4.9x to 127x faster on a first run and 2.7x to 5.0x faster on a second run with nothing changed. On chi gomu stopped at the one-hour limit, and on gin it did not finish. [Compare](https://nao1215.github.io/gomagi/compare/#speed-against-gomu) has the conditions and the counts of each run.
+Against gomu on nine modules, with every kind of mutant of both tools, gomagi was 4.9x to 127x faster on a first run and 2.7x to 5.0x faster on a second run with nothing changed, where gomu wrote a report. On chi gomu stopped at the one-hour limit, and on gin it did not finish. [Compare](https://nao1215.github.io/gomagi/compare/#speed-against-gomu) has the conditions and the counts of each run.
 
 Against gremlins and go-mutesting, wall time of every tool with its defaults and four workers, one run at a time on the same machine; the last column is how many times as long the other tools took, in column order. [Compare](https://nao1215.github.io/gomagi/compare/) has the counts and scores of each run and other settings of each tool.
 

@@ -37,7 +37,8 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 workers=4
 limit=3600 # seconds per run
 cpus=${COMPARE_CPUS:-0-7}
-tmproot=${COMPARE_TMP:-$work/tmp}
+# Absolute, as the runs use it from the directory of a module.
+tmproot=$(realpath -m "${COMPARE_TMP:-$work/tmp}")
 gocache=$(go env GOCACHE)
 empty=4b825dc642cb6eb9a060e54bf8d69288fbee4904 # the empty tree
 
@@ -78,9 +79,15 @@ clone() { # name url commit
 # module of $work/src or running a program from the temporary directory of
 # a run. gomu stops a go test that hits its limit but not the test binary
 # go test started, which then runs on and takes the CPUs of later runs.
+# This script and the processes that started it are never among them.
 leftovers() {
-	local p cwd exe
+	local p cwd exe self=" " q=$BASHPID
+	while [ "$q" -gt 1 ]; do
+		self+="$q "
+		q=$(awk '{print $4}' "/proc/$q/stat" 2>/dev/null) || break
+	done
 	for p in /proc/[0-9]*; do
+		[[ $self == *" ${p#/proc/} "* ]] && continue
 		cwd=$(readlink "$p/cwd" 2>/dev/null) || continue
 		exe=$(readlink "$p/exe" 2>/dev/null) || exe=
 		case "$cwd/ $exe" in

@@ -102,7 +102,9 @@ def panel(ax, rows, situation, scale, unit, title):
 
 
 def main():
-    rows = read()
+    # The sections without a table, such as the one on gin, have no rows.
+    situations = ("first run over the module", "second run, nothing changed")
+    rows = {m: r for m, r in read().items() if all(s in r for s in situations)}
     fig, (first, cached) = plt.subplots(1, 2, figsize=(11, 5.2), dpi=150)
     panel(first, rows, "first run over the module", 60, "minutes", "First run over the module")
     panel(cached, rows, "second run, nothing changed", 1, "seconds", "Second run, nothing changed")
