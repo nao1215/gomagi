@@ -25,5 +25,7 @@ Show
 Type "gomagi run ./..."
 Sleep 500ms
 Enter
-Wait+Screen@180s /Elapsed/
+# The output is longer than the screen, and Screen reads the rows from the
+# top, so this waits for the prompt to come back on the cursor's line.
+Wait+Line@180s /^\$ *$/
 Sleep 4s
