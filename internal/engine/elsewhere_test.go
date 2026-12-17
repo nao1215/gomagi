@@ -168,6 +168,39 @@ func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 	}
 }
 
+// TestRunRunsSurvivorsElsewhereAgainAfterThePackagesReadOtherInputs: a
+// stored outcome made when the tests of either package read other inputs
+// than their results read back from the cache now is not read, though its
+// own runs' inputs are unchanged. It stands for an outcome left from before
+// the inputs changed, by a run whose refresh of it then failed.
+func TestRunRunsSurvivorsElsewhereAgainAfterThePackagesReadOtherInputs(t *testing.T) {
+	t.Parallel()
+	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
+	runElsewhereIn(t, dir, Options{CacheDir: cache})
+	stored, err := filepath.Glob(filepath.Join(cache, "elsewhere-*.json"))
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored runs elsewhere: %v %v", stored, err)
+	}
+	b, err := os.ReadFile(stored[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e elsewhereEntry
+	if err := json.Unmarshal(b, &e); err != nil || e.Results == "" {
+		t.Fatalf("stored entry %s: %v", b, err)
+	}
+	e.Kills, e.Results = map[int][]string{}, "other inputs"
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
 // TestRunKillsElsewhereAlikeWhenTheCacheLacksASite: the first run leaves
 // out Floor, so what the cache keeps of price's tests names no site of it.
 // price's result still comes from the cache the second time, and its tests

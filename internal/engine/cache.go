@@ -147,9 +147,10 @@ func relocate(p Package, move func(string) string) Package {
 // storeCached writes the result of a package under key, with its paths
 // relative to moduleDir and what its tests read; a rename makes it appear
 // whole or not at all.
-func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs, again []int, reach *cachedReach) error {
-	return r.writeCache(key, cacheEntry{
-		Inputs: in, InputsHash: in.hash(moduleDir),
+func (r *runner) storeCached(key, moduleDir string, p Package, in testInputs, again []int, reach *cachedReach) (string, error) {
+	digest := in.hash(moduleDir)
+	return digest, r.writeCache(key, cacheEntry{
+		Inputs: in, InputsHash: digest,
 		Result: relocate(p, func(path string) string { return relTo(moduleDir, path) }),
 		Again:  again, Reach: reach,
 	})
@@ -222,7 +223,7 @@ func (r *runner) keyBase(ctx context.Context, h hash.Hash, moduleDir string) err
 // keepKey records the cache key of the result of the package at path, and
 // whether it was read back from the cache, for the runs of its survivors
 // with the tests of other packages.
-func (r *runner) keepKey(path, key string, reused bool) {
+func (r *runner) keepKey(path, key string, reused bool, inputs string) {
 	if key == "" {
 		return
 	}
@@ -231,7 +232,7 @@ func (r *runner) keepKey(path, key string, reused bool) {
 	if r.keys == nil {
 		r.keys = map[string]resultKey{}
 	}
-	r.keys[path] = resultKey{key: key, reused: reused}
+	r.keys[path] = resultKey{key: key, reused: reused, inputs: inputs}
 }
 
 // elsewhereKey returns the cache key of running the survivors ids of the
@@ -239,39 +240,49 @@ func (r *runner) keepKey(path, key string, reused bool) {
 // stored outcome of it may be read: only when both results were read back
 // from the cache, so the code of both and every input their tests read are
 // as they were. A tester with no mutants has no key, and its runs repeat.
-func (r *runner) elsewhereKey(path, tester string, ids []int) (string, bool) {
+// The third result digests what the tests of both read for their results,
+// which a stored outcome must have been made with to be read.
+func (r *runner) elsewhereKey(path, tester string, ids []int) (key string, readable bool, results string) {
 	r.keysMu.Lock()
 	p, okP := r.keys[path]
 	t, okT := r.keys[tester]
 	r.keysMu.Unlock()
 	if !okP || !okT {
-		return "", false
+		return "", false, ""
 	}
 	h := sha256.New()
 	keyLine(h, "elsewhere %s %s %v\n", p.key, t.key, ids)
-	return "elsewhere-" + hex.EncodeToString(h.Sum(nil)), p.reused && t.reused
+	key = "elsewhere-" + hex.EncodeToString(h.Sum(nil))
+	h.Reset()
+	keyLine(h, "inputs %s %s\n", p.inputs, t.inputs)
+	return key, p.reused && t.reused, hex.EncodeToString(h.Sum(nil))
 }
 
 // elsewhereEntry is the stored outcome of running a package's survivors
 // with the tests of another package: the tests that killed each mutant it
 // killed, by mutant ID, the mutants to run again, what those runs read,
-// with its digest then.
+// with its digest then, and the digest of what the tests of both packages
+// read for their results then. An outcome kept from before those inputs
+// changed, as one whose refresh failed, is not read: the tests that reach
+// each survivor may differ.
 type elsewhereEntry struct {
 	Kills      map[int][]string
 	Again      []int `json:",omitempty"`
 	Inputs     testInputs
 	InputsHash string
+	Results    string
 }
 
-// readElsewhere returns the outcome stored under key when it may be read
-// and what its runs read is unchanged under moduleDir, nil otherwise.
-func (r *runner) readElsewhere(key string, readable bool, moduleDir string) *elsewhereEntry {
+// readElsewhere returns the outcome stored under key when it may be read,
+// it was made with the results whose inputs digest to results, and what its
+// runs read is unchanged under moduleDir, nil otherwise.
+func (r *runner) readElsewhere(key string, readable bool, results, moduleDir string) *elsewhereEntry {
 	if !readable {
 		return nil
 	}
 	b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
 	var e elsewhereEntry
-	if err != nil || json.Unmarshal(b, &e) != nil || e.InputsHash == "" || e.Inputs.hash(moduleDir) != e.InputsHash {
+	if err != nil || json.Unmarshal(b, &e) != nil || e.Results != results || e.InputsHash == "" || e.Inputs.hash(moduleDir) != e.InputsHash {
 		return nil
 	}
 	return &e
@@ -284,12 +295,12 @@ func (r *runner) readElsewhere(key string, readable bool, moduleDir string) *els
 // stored outcome names to run again run again.
 func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (map[int][]string, error) {
 	ids := survivors(res)
-	key, readable := "", false
+	key, readable, results := "", false, ""
 	if len(ids) > 0 && r.opts.CacheDir != "" {
-		key, readable = r.elsewhereKey(p.ImportPath, t.ImportPath, ids)
+		key, readable, results = r.elsewhereKey(p.ImportPath, t.ImportPath, ids)
 	}
 	var only []int
-	stored := r.readElsewhere(key, readable, p.ModuleDir)
+	stored := r.readElsewhere(key, readable, results, p.ModuleDir)
 	if stored != nil {
 		if len(stored.Again) == 0 {
 			return stored.Kills, nil
@@ -309,7 +320,7 @@ func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Packa
 		out.inputs.merge(stored.Inputs)
 	}
 	if key != "" && err == nil && ctx.Err() == nil && out.complete {
-		e := elsewhereEntry{Kills: out.kills, Again: out.again, Inputs: out.inputs, InputsHash: out.inputs.hash(p.ModuleDir)}
+		e := elsewhereEntry{Kills: out.kills, Again: out.again, Inputs: out.inputs, InputsHash: out.inputs.hash(p.ModuleDir), Results: results}
 		if werr := r.writeCache(key, e); werr != nil {
 			r.opts.Observer.Note(fmt.Sprintf("%s: could not store in the cache the run of the survivors with the tests of %s: %v", p.ImportPath, t.ImportPath, werr))
 		}

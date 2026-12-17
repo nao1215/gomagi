@@ -545,11 +545,13 @@ type runner struct {
 	keys   map[string]resultKey
 }
 
-// resultKey is the cache key of a package's result and whether this run
-// read the result back, every input its tests read being as it was.
+// resultKey is the cache key of a package's result, whether this run read
+// the result back, every input its tests read being as it was, and the
+// digest of those inputs in the result stored under the key.
 type resultKey struct {
 	key    string
 	reused bool
+	inputs string
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -766,7 +768,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		return res, nil
 	}
 	key, cached, ok := r.fromCache(ctx, u)
-	r.keepKey(p.ImportPath, key, ok)
+	r.keepKey(p.ImportPath, key, ok, cached.InputsHash)
 	if ok && len(cached.Again) == 0 {
 		r.restoreReach(ctx, u, cached.Reach)
 		r.replay(u, cached.Result)
@@ -795,9 +797,12 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		r.note(u, "%s: not stored in the cache: a test process without a mutant ended without logging what its tests read", p.ImportPath)
 	default:
 		slices.Sort(u.again)
-		if err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again), r.cacheReach(u)); err != nil {
+		inputs, err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again), r.cacheReach(u))
+		if err != nil {
 			r.note(u, "%s: could not store the result in the cache: %v", p.ImportPath, err)
+			break
 		}
+		r.keepKey(p.ImportPath, key, ok, inputs)
 		if err := r.storeMutants(u, res); err != nil {
 			r.note(u, "%s: could not store the mutants in the cache: %v", p.ImportPath, err)
 		}
