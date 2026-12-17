@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-16
+## [0.8.0] - 2026-12-18
 
 ### Added
 

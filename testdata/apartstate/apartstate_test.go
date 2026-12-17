@@ -19,7 +19,10 @@ func TestOpen(t *testing.T) {
 		_ = f.Close()
 		_ = os.Remove("lock")
 	})
-	time.Sleep(200 * time.Millisecond)
+	// Held long enough that a copy of the suite started beside this one
+	// meets the lock even when a loaded Windows runner starts the copy
+	// seconds late; at 200ms gomagi saw no collision there.
+	time.Sleep(2 * time.Second)
 	if Kept() != 0 {
 		t.Errorf("Kept() = %d, want 0", Kept())
 	}
