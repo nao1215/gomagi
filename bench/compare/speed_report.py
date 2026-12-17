@@ -26,13 +26,13 @@ TABLE = ROOT / "bench/compare/speed-table.md"
 MODULES = ["cobra", "pflag", "logrus", "mux", "toml", "uuid", "zap", "gin", "chi"]
 # Column, the run of each situation, and whether the tool keeps a cache.
 TOOLS = [
-    ("gomagi, 11 kinds (as gremlins)", "gomagi-default-full", "gomagi-default-cached"),
-    ("gomagi, all 34 kinds (the most)", "gomagi-full", "gomagi-cached"),
-    ("gomu main", "gomu-main-full", "gomu-main-cached"),
-    ("gremlins 0.9.2", "gremlins-full", "gremlins-cached"),
-    ("go-mutesting 2.10.48", "mutesting-full", None),
+    ("gomagi, 11 kinds", "gomagi-default-full", "gomagi-default-cached"),
+    ("gomagi, 34 kinds", "gomagi-full", "gomagi-cached"),
+    ("gomu main, 26 kinds", "gomu-main-full", "gomu-main-cached"),
+    ("gremlins 0.9.2, 11 kinds", "gremlins-full", "gremlins-cached"),
+    ("go-mutesting 2.10.48, 28 kinds", "mutesting-full", None),
 ]
-GOMAGI = {"gomagi, all 34 kinds (the most)", "gomagi, 11 kinds (as gremlins)"}
+GOMAGI = {"gomagi, 34 kinds", "gomagi, 11 kinds"}
 
 
 def wall(path):
@@ -63,7 +63,9 @@ def counts(runs, name, run):
     if not report.exists():
         return None
     r = json.loads(report.read_text())
-    return r["totalMutants"], r["statistics"]["killed"] + r["statistics"]["timedOut"]
+    # gomu counts the mutants the compiler rejects, which the other tools
+    # leave out before testing; they count here as no mutant.
+    return r["totalMutants"] - r["statistics"]["notViable"], r["statistics"]["killed"] + r["statistics"]["timedOut"]
 
 
 def measure(runs, name, run):
@@ -133,6 +135,7 @@ def cell(m):
 CONDITIONS = [
     "Conditions:",
     "",
+    "- Kinds: how many kinds of mutant the tool makes in full or in part, as Kinds of mutant counts them. gomu's mutants leave out those the compiler rejects, as the other tools do.",
     "- Machine: AMD Ryzen AI MAX+ 395 with 64 GB of memory, Ubuntu 26.04.1 LTS, Linux 7.0, go1.26.11.",
     "- Every run: pinned to CPUs 0-7 with taskset, four workers, one run at a time once the load average fell below 1.5, at most 60 minutes, 8 GiB of virtual memory per process and 15 GiB per run.",
     "- gomagi with 11 kinds: d16e994, the code of v0.8.0 (cobra with 56bfa6b, which differs only in progress notes). gomagi with all 34 kinds (`--include-mutators all`): fb6293b, and 61a3cb5 for gin.",
@@ -149,7 +152,7 @@ def table(data):
         lines.append("| Module | " + " | ".join(t[0] for t in TOOLS) + " |")
         lines.append("|---|" + "---:|" * len(TOOLS))
         for name, row in data.items():
-            if row["gremlins 0.9.2"]["first"]["state"] == "not run":
+            if row["gremlins 0.9.2, 11 kinds"]["first"]["state"] == "not run":
                 continue
             lines.append(f"| {name} | " + " | ".join(cell(row[t[0]][situation]) for t in TOOLS) + " |")
         lines.append("")
@@ -182,7 +185,7 @@ def chart(data, situation, title):
     blue, gray = "#1f6feb", "#b4b4b4"
     order = [t[0] for t in TOOLS]
     # A module whose runs of gremlins have not happened yet waits for them.
-    names = [n for n, row in data.items() if row["gremlins 0.9.2"]["first"]["state"] != "not run"]
+    names = [n for n, row in data.items() if row["gremlins 0.9.2, 11 kinds"]["first"]["state"] != "not run"]
     cols = 1
     rows = (len(names) + cols - 1) // cols
     fig, axes = plt.subplots(rows, cols, figsize=(10, 0.9 + 2.3 * rows), dpi=150, squeeze=False)
