@@ -114,46 +114,17 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 
 ## Kinds of mutant
 
-Every run makes the first eleven kinds, which have the same names as in gremlins. `--include-mutators` adds the others, and `--include-mutators all` adds all of them. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+Every run makes 11 kinds, with the same names as in gremlins. `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` only those it names. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
-| Change | gomagi | gremlins 0.9.1 | go-mutesting 2.10.48 | ooze 0.2.0 | gomu 0.3.0 |
-|---|---|---|---|---|---|
-| `+` and `-`, `*` and `/` swap (`ARITHMETIC_BASE`) | yes | yes | yes | yes | yes |
-| `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes | yes |
-| `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes | yes |
-| `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | no | no | yes |
-| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | yes | no | yes |
-| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | yes | yes | no | yes |
-| `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | opt-in | yes | yes | yes |
-| `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | yes | yes | yes | yes |
-| `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | yes | yes | yes | yes |
-| `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes | yes |
-| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | yes | yes | no | yes |
-| A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no | yes |
-| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | partial: one result at a time | no | partial: a literal result |
-| The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no | yes |
-| An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | no | yes | no | yes |
-| `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes | no |
-| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's `false`, an `err` check's | partial: a loop's `false` | partial: no `switch` case |
-| A loop condition becomes `true` (`FORCE_LOOPS`) | opt-in | no | no | no | yes |
-| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | partial: in `if`, `for`, `&&` and `\|\|` | no | yes |
-| `true` and `false` swap (`INVERT_BOOLEANS`) | opt-in | no | partial: assigned values and call arguments | no | partial: in a `return` |
-| A number literal changes by one, a float becomes `0.0` (`CHANGE_NUMBERS`) | opt-in | no | yes | partial: no float to `0.0` | partial: integers by one |
-| A string literal becomes `""` and back (`CHANGE_STRINGS`) | opt-in | no | partial: `""` in `==` and `!=` | no | yes |
-| `+` becomes `*`, `/` and the others, and `+=` the same (`REPLACE_ARITHMETIC`) | opt-in | no | no | no | yes |
-| `<` becomes `>`, `==` and the others (`REPLACE_COMPARISONS`) | opt-in | no | no | no | yes |
-| `&` becomes `^`, `&^` and the others, and `&=` the same (`REPLACE_BITWISE`) | opt-in | no | no | no | yes |
-| A `defer`, `go` or channel send is removed (`REMOVE_STATEMENTS`) | opt-in | no | no | no | yes |
-| `defer f()` and `go f()` call `f` at once (`RUN_NOW`) | opt-in | no | yes | no | no |
-| A returned `err` becomes `nil` (`NIL_ERRORS`) | opt-in | no | partial: as a zeroed result | no | yes |
-| A field of a struct or map literal becomes zero (`ZERO_FIELDS`) | opt-in | no | yes | no | no |
-| A `context.Context` argument becomes `nil` (`NIL_CONTEXTS`) | opt-in | no | yes | no | no |
-| `%w` becomes `%v` in `Errorf` (`UNWRAP_ERRORS`) | opt-in | no | yes | no | no |
-| `recover()` panics again (`IGNORE_RECOVERS`) | opt-in | no | yes | no | no |
-| A `select` case or default is removed (`REMOVE_SELECT_CASES`) | opt-in | no | yes | no | no |
-| A `range` loop breaks first (`BREAK_RANGES`) | opt-in | no | yes | yes | no |
+| Tool | Kinds it makes in full | Kinds it makes in part |
+|---|---:|---:|
+| gomagi | 34 | 0 |
+| gomu 0.3.0 | 22 | 4 |
+| go-mutesting 2.10.48 | 21 | 7 |
+| gremlins 0.9.1 | 11 | 0 |
+| ooze 0.2.0 | 9 | 2 |
 
-ooze 0.3.0 and 0.3.1 are retracted, so `go install` takes 0.2.0. gomu has made no release after 0.3.0; its main branch at [15c32f9](https://github.com/sivchari/gomu/tree/15c32f98ab6fe873e34471a5e2165d3343106eed) makes the same kinds.
+Every kind the other tools make is among the 34. [Compare](https://nao1215.github.io/gomagi/compare/#kinds-of-mutant) lists each kind for each tool.
 
 ## Critical packages
 

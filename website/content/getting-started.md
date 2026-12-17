@@ -94,6 +94,16 @@ func Clamp(v, lo, hi int) int {
 	if v < lo { //gomagi:ignore returning lo or v is the same when they are equal
 ```
 
+## Make more mutants
+
+A run makes 11 kinds of mutant, which change operators. `--include-mutators all` makes all 34, which also remove calls and blocks, force conditions and change literals:
+
+```sh
+gomagi run --include-mutators all ./...
+```
+
+A run then takes longer, as it makes several times the mutants. `--include-mutators remove-calls,zero-returns` makes only the kinds it names. [Mutants](../mutants/) gives the rules of each kind.
+
 ## See every mutant
 
 `--output report.html` writes a page with each file's lines that hold mutants, their source and what happened to each mutant. `--output report.json` writes the same results as JSON in the report schema of Stryker, which other mutation testing tools also write. [Command line](../command-line/) describes both.
