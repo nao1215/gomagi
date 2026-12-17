@@ -1220,8 +1220,16 @@ scenarios:
       - fixture: {path: newgo/go.mod, from: ../../testdata/newgo/go.mod}
       - fixture: {path: newgo/newgo.go, from: ../../testdata/newgo/newgo.go}
       - fixture: {path: newgo/newgo_test.go, from: ../../testdata/newgo/newgo_test.go}
+      # The go line of gomagi itself: the oldest Go that builds it. Fetching
+      # that toolchain took more than five minutes once on the Windows
+      # runner, so it has a step and a timeout of its own.
       - run:
-          # The go line of gomagi itself: the oldest Go that builds it.
+          command: go version
+          env: {GOTOOLCHAIN: go1.26.11}
+          timeout: 600s
+      - assert:
+          exit_code: 0
+      - run:
           command: go build -C ${specdir}/../.. -o ${workdir}/gomagi-go1.26.exe ./cmd/gomagi
           env: {GOTOOLCHAIN: go1.26.11}
           timeout: 300s
