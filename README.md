@@ -211,6 +211,19 @@ In this fixture no test fails when the issuer check lets every issuer through, a
 
 Each lived mutant then shows as a warning on its line of the pull request, and the summary of the job lists them under the score. `--output report.md` writes that list to a file to post as a comment, `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
 
+What each tool gives a CI job, checked against each tool's source at the versions measured above:
+
+| In CI | gomagi | gomu main | gremlins 0.9.2 | go-mutesting 2.10.48 |
+|---|---|---|---|---|
+| Mutates only what a pull request changed | yes, the lines | whole changed files | yes, the lines | yes, the lines |
+| Reuses the last run's outcomes | yes | skips unchanged files and reports nothing for them | survivors only; kills run again | no |
+| Splits a run across jobs | yes | no | no | no |
+| Fails below a score | yes | yes | yes | yes |
+| Warns on the line of each survivor | yes | no | no | yes, with --logger-github |
+| Writes the job summary | yes | no | no | no |
+| Writes step outputs | yes | no | yes, with --ci-output | no |
+| Comments on the pull request | writes the Markdown to post | yes | no | no |
+
 ## How it works and how it is tested
 
 [How it works](https://nao1215.github.io/gomagi/how-it-works/) explains the switched build, the coverage per test and the endless-loop guard. [Development](https://nao1215.github.io/gomagi/development/) lists the testing techniques, including mutation testing gomagi with itself and runs on pinned third-party modules.
