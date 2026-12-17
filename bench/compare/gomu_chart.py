@@ -18,7 +18,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-GOMAGI, GOMU = "#257de0", "#f47230"
+# gomagi in a strong color, the tool it is compared with in a quiet gray.
+GOMAGI, GOMU = "#1f6feb", "#c4c4c4"
 TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 
 
@@ -76,7 +77,7 @@ def panel(ax, rows, situation, scale, unit, title):
     for i, n in enumerate(names):
         g, u, cell = rows[n][situation]
         ax.barh(i - h / 2, g / scale, h, color=GOMAGI)
-        ax.text(g / scale + top * 0.01, i - h / 2, label(g), va="center", fontsize=8.5, color=TEXT)
+        ax.text(g / scale + top * 0.01, i - h / 2, label(g), va="center", fontsize=8.5, color=GOMAGI, fontweight="bold")
         if u is None and stopped and "stopped" in cell:
             # gomu ran until the limit: the bar reaches it, hatched.
             ax.barh(i + h / 2, 3600 / scale, h, color="white", edgecolor=GOMU, hatch="///", linewidth=1)
