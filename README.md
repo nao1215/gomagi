@@ -114,7 +114,7 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 
 ## Kinds of mutant
 
-Every run makes 11 kinds, with the same names as in gremlins. `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` only those it names. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+Every run makes 11 kinds, with the same names as in gremlins. `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names to the 11. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
 | Tool | Kinds it makes in full | Kinds it makes in part |
 |---|---:|---:|

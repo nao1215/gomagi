@@ -102,7 +102,7 @@ A run makes 11 kinds of mutant, which change operators. `--include-mutators all`
 gomagi run --include-mutators all ./...
 ```
 
-A run then takes longer, as it makes several times the mutants. `--include-mutators remove-calls,zero-returns` makes only the kinds it names. [Mutants](../mutants/) gives the rules of each kind.
+A run then takes longer, as it makes several times the mutants. `--include-mutators remove-calls,zero-returns` adds only the kinds it names to the 11. [Mutants](../mutants/) gives the rules of each kind.
 
 ## See every mutant
 
