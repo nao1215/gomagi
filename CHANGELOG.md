@@ -16,7 +16,7 @@ All notable changes to this project are documented in this file. The format is b
   - `buffer-channels` gives `make(chan T)` a capacity of one, so a send no longer waits for a receiver.
   - `empty-returns` returns an empty slice or map where the function returned `nil` or a filled one.
 
-## [0.8.0] - 2026-12-16
+## [0.8.0] - 2026-12-18
 
 ### Added
 
