@@ -263,6 +263,20 @@ type elsewhereEntry struct {
 	InputsHash string
 }
 
+// readElsewhere returns the outcome stored under key when it may be read
+// and what its runs read is unchanged under moduleDir, nil otherwise.
+func (r *runner) readElsewhere(key string, readable bool, moduleDir string) *elsewhereEntry {
+	if !readable {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
+	var e elsewhereEntry
+	if err != nil || json.Unmarshal(b, &e) != nil || e.InputsHash == "" || e.Inputs.hash(moduleDir) != e.InputsHash {
+		return nil
+	}
+	return &e
+}
+
 // cachedElsewhere runs the survivors of res, the result of p, with the
 // tests of t as killElsewhere does, reading the outcome from the cache
 // when it is stored there and what its runs read is unchanged, and storing
@@ -275,16 +289,12 @@ func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Packa
 		key, readable = r.elsewhereKey(p.ImportPath, t.ImportPath, ids)
 	}
 	var only []int
-	var stored *elsewhereEntry
-	if readable {
-		b, err := os.ReadFile(filepath.Join(r.opts.CacheDir, key+".json")) // #nosec G304 -- a file of gomagi's cache
-		var e elsewhereEntry
-		if err == nil && json.Unmarshal(b, &e) == nil && e.InputsHash != "" && e.Inputs.hash(p.ModuleDir) == e.InputsHash {
-			if len(e.Again) == 0 {
-				return e.Kills, nil
-			}
-			stored, only = &e, e.Again
+	stored := r.readElsewhere(key, readable, p.ModuleDir)
+	if stored != nil {
+		if len(stored.Again) == 0 {
+			return stored.Kills, nil
 		}
+		only = stored.Again
 	}
 	out, err := r.killElsewhere(ctx, p, res, t, only)
 	if stored != nil {
