@@ -1,0 +1,245 @@
+package mutant
+
+import (
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"slices"
+	"strings"
+)
+
+// literalSite finds the site of the literal n, with parents stack, that
+// InvertBooleans, ChangeNumbers or ChangeStrings makes. A literal in a constant
+// declaration, an array length or a larger constant expression is left
+// alone: there no call can stand, and a call inside a constant expression
+// would make the compiler compute the rest of it in a fixed type rather
+// than exactly.
+func (f *finder) literalSite(n ast.Expr, stack []ast.Node) (Site, bool) {
+	if len(stack) == 0 || constantContext(n, stack) || f.insideConstant(stack) || f.fixedPlace(n, stack) {
+		return Site{}, false
+	}
+	switch n := n.(type) {
+	case *ast.Ident:
+		if slices.Contains(f.optional, InvertBooleans) {
+			return f.invertBoolean(n, stack)
+		}
+	case *ast.BasicLit:
+		if (n.Kind == token.INT || n.Kind == token.FLOAT) && slices.Contains(f.optional, ChangeNumbers) {
+			return f.changeNumber(n, stack)
+		}
+		if n.Kind == token.STRING && (slices.Contains(f.optional, ChangeStrings) || slices.Contains(f.optional, UnwrapErrors)) {
+			return f.changeString(n, stack)
+		}
+	}
+	return Site{}, false
+}
+
+// insideConstant reports whether an expression around the literal, up to
+// the statement that holds it, has a constant value. A call there would
+// make the compiler evaluate at run time what it never evaluated, such as
+// the elements of an array whose len is constant.
+func (f *finder) insideConstant(stack []ast.Node) bool {
+	for _, p := range slices.Backward(stack) {
+		e, ok := p.(ast.Expr)
+		if !ok {
+			return false
+		}
+		if f.info.Types[e].Value != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// fixedPlace reports whether the literal n, with parents stack, stands
+// where a call cannot or where a helper cannot keep its type: the index of
+// an element of an array or slice literal, which must be constant, and the
+// operand of a conversion to a type parameter, which converts only an
+// untyped constant to every type the parameter allows.
+func (f *finder) fixedPlace(n ast.Expr, stack []ast.Node) bool {
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.KeyValueExpr:
+		if p.Key != n || len(stack) < 2 {
+			return false
+		}
+		switch f.info.TypeOf(stack[len(stack)-2].(ast.Expr)).Underlying().(type) {
+		case *types.Array, *types.Slice:
+			return true
+		}
+	case *ast.CallExpr:
+		tv := f.info.Types[p.Fun]
+		_, param := types.Unalias(tv.Type).(*types.TypeParam)
+		return tv.IsType() && param
+	}
+	return false
+}
+
+// invertBoolean makes the predeclared true or false n the other.
+func (f *finder) invertBoolean(n *ast.Ident, stack []ast.Node) (Site, bool) {
+	c, ok := f.info.Uses[n].(*types.Const)
+	if !ok || c.Parent() != types.Universe || (n.Name != "true" && n.Name != "false") {
+		return Site{}, false
+	}
+	s := f.forceSite(n, stack)
+	to := n.Name == "false"
+	s.Text, s.Replacement = n.Name, forcedText(to)
+	s.Mutants = []Mutant{{Kind: InvertBooleans, Forced: forcedText(to)}}
+	// Two keys of a map made equal do not compile.
+	s.CheckEach = checkedPlace(n, stack)
+	return s, true
+}
+
+// changeNumber makes the number literal n one more and one less, leaving
+// out a value its type cannot hold, a zero made negative, which a length,
+// a capacity, an index or a shift count rejects, and a divisor of 1 made 0.
+func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
+	tv := f.info.Types[n]
+	// A value of a type parameter can overflow in one type of its
+	// constraint and not in another, which a separate build rejects.
+	if _, param := types.Unalias(tv.Type).(*types.TypeParam); tv.Value == nil || param {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeNumber, n.Kind, n.Pos(), n.End(), n.Pos())
+	s.Text = n.Value
+	f.nameResult(&s, n)
+	one := constant.MakeInt64(1)
+	for _, op := range []token.Token{token.ADD, token.SUB} {
+		v := constant.BinaryOp(tv.Value, op, one)
+		switch {
+		case op == token.SUB && constant.Sign(tv.Value) == 0:
+		case op == token.SUB && divisor(n, stack) && constant.Compare(tv.Value, token.EQL, one):
+		case !holdsValue(f.info.TypeOf(n), v):
+		default:
+			s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: op})
+		}
+	}
+	// A float other than zero also becomes zero, as go-mutesting makes it,
+	// unless it divides: a constant zero divisor does not compile.
+	if n.Kind == token.FLOAT && constant.Sign(tv.Value) != 0 && !divisor(n, stack) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: token.ILLEGAL})
+	}
+	// A value made equal to another case or key, or an index made out of
+	// range, does not compile, though it runs in the switched binary.
+	s.CheckEach = checkedPlace(n, stack)
+	return s, len(s.Mutants) > 0
+}
+
+// changeString makes the string literal n empty, or "gomagi" when it is
+// empty. A raw string over several lines is left alone: the one-at-a-time
+// build would replace it on fewer lines. Import paths and struct tags have
+// no value and are left alone too.
+func (f *finder) changeString(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
+	tv := f.info.Types[n]
+	if tv.Value == nil || strings.Contains(n.Value, "\n") {
+		return Site{}, false
+	}
+	s := f.newSite(ShapeString, n.Kind, n.Pos(), n.End(), n.Pos())
+	s.Text, s.Replacement = shorten(n.Value), `""`
+	if constant.StringVal(tv.Value) == "" {
+		s.Replacement = `"gomagi"`
+	}
+	f.nameResult(&s, n)
+	if slices.Contains(f.optional, ChangeStrings) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeStrings, Forced: s.Replacement})
+	}
+	if unwrapped := unwrap(n.Value); unwrapped != n.Value && f.errorfFormat(n, stack) && slices.Contains(f.optional, UnwrapErrors) {
+		s.Mutants = append(s.Mutants, Mutant{Kind: UnwrapErrors, Forced: unwrapped})
+	}
+	// Two cases or keys made equal do not compile.
+	s.CheckEach = checkedPlace(n, stack)
+	return s, len(s.Mutants) > 0
+}
+
+// errorfFormat reports whether n is the format of a call of a function
+// named Errorf: its first argument that is a string literal.
+func (f *finder) errorfFormat(n *ast.BasicLit, stack []ast.Node) bool {
+	call, ok := stack[len(stack)-1].(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	var name string
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		name = fun.Name
+	case *ast.SelectorExpr:
+		name = fun.Sel.Name
+	}
+	for _, a := range call.Args {
+		if lit, ok := a.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			return name == "Errorf" && lit == n
+		}
+	}
+	return false
+}
+
+// unwrap returns the Go string literal text with every %w verb made %v,
+// leaving %%w alone.
+func unwrap(text string) string {
+	b := []byte(text)
+	for i := 0; i < len(b)-1; i++ {
+		if b[i] != '%' {
+			continue
+		}
+		if b[i+1] == 'w' {
+			b[i+1] = 'v'
+		}
+		i++
+	}
+	return string(b)
+}
+
+// divisor reports whether n is the right operand of a division or a
+// remainder.
+func divisor(n ast.Expr, stack []ast.Node) bool {
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.BinaryExpr:
+		return p.Y == n && (p.Op == token.QUO || p.Op == token.REM)
+	case *ast.AssignStmt:
+		return slices.Contains(p.Rhs, n) && (p.Tok == token.QUO_ASSIGN || p.Tok == token.REM_ASSIGN)
+	}
+	return false
+}
+
+// checkedPlace reports whether n is a case of a switch, a key of a
+// composite literal, an index or an argument of make, where a changed value can clash with
+// another or fall out of range at compile time.
+func checkedPlace(n ast.Expr, stack []ast.Node) bool {
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.CaseClause:
+		return true
+	case *ast.KeyValueExpr:
+		return p.Key == n
+	case *ast.IndexExpr, *ast.SliceExpr:
+		return true
+	case *ast.CallExpr:
+		// make rejects a constant length over a constant capacity.
+		fun, ok := ast.Unparen(p.Fun).(*ast.Ident)
+		return ok && fun.Name == "make"
+	}
+	return false
+}
+
+// holdsValue reports whether a value of type t, an integer type, can hold
+// v; int, uint and uintptr hold only what 32 bits hold, as on 32-bit
+// platforms. Other types hold any v.
+func holdsValue(t types.Type, v constant.Value) bool {
+	b, ok := types.Unalias(t).Underlying().(*types.Basic)
+	if !ok || b.Info()&types.IsInteger == 0 {
+		return true
+	}
+	bits := map[types.BasicKind]int{
+		types.Int8: 8, types.Int16: 16, types.Int32: 32, types.Int64: 64, types.Int: 32,
+		types.Uint8: 8, types.Uint16: 16, types.Uint32: 32, types.Uint64: 64, types.Uint: 32, types.Uintptr: 32,
+	}[b.Kind()]
+	if bits == 0 {
+		// An untyped integer holds any value.
+		return true
+	}
+	lo, hi := constant.MakeInt64(0), constant.Shift(constant.MakeInt64(1), token.SHL, uint(bits))
+	if b.Info()&types.IsUnsigned == 0 {
+		hi = constant.Shift(constant.MakeInt64(1), token.SHL, uint(bits-1))
+		lo = constant.UnaryOp(token.SUB, hi, 0)
+	}
+	return constant.Compare(v, token.GEQ, lo) && constant.Compare(v, token.LSS, hi)
+}

@@ -16,15 +16,63 @@
   <img src="doc/images/logo-small.png" alt="Go gopher holding goma-gi sticks over the gomagi title, with mutants marked killed and lived" width="320">
 </p>
 
-gomagi is a mutation testing tool for Go: it changes one operator at a time, `<` to `<=` or `+` to `-`, and reports the changes your tests did not notice. It builds each package once and runs every mutant against only the tests that reach it.
+gomagi is a mutation testing tool for Go. It makes small changes to your code, such as `<` to `<=` or `+` to `-`, and reports the changes your tests did not notice. It builds each package once and runs every change against only the tests that reach it.
 
 ![gomagi on nao1215/jose](doc/images/demo.gif)
 
 Documentation: https://nao1215.github.io/gomagi/
 
+## Quick start
+
+```sh
+go install github.com/nao1215/gomagi/cmd/gomagi@latest
+gomagi run ./...
+```
+
+On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/main/testdata/calc), written to a pipe:
+
+<!-- output: testdata/calc -->
+```text
+example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 267ms, coverage 99ms
+1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
+LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
+LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
+
+Killed: 22, Lived: 2, Not covered: 2
+Timed out: 1, Not viable: 0
+Mutation score: 91.67%
+Mutant coverage: 92.59%
+Elapsed: 1.021s
+```
+
+Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
+
+A run makes 11 kinds of mutant. `gomagi run --include-mutators all ./...` makes all 34.
+
+## Common options
+
+| Goal | Command |
+|---|---|
+| Test one package and the packages under it | `gomagi run ./internal/auth/...` |
+| Mutate only the lines a pull request changed | `gomagi run --diff origin/main ./...` |
+| Fail CI below a mutation score | `gomagi run --min-score 80 ./...` |
+| Make more mutants: every kind gomagi has | `gomagi run --include-mutators all ./...` |
+| Make more mutants: only some kinds | `gomagi run --include-mutators remove-operands,force-conditions ./...` |
+| Leave a kind out | `gomagi run --exclude-mutators invert-bitwise ./...` |
+| Test a package that refuses callers hardest | `gomagi run --critical ./internal/auth/... ./...` |
+| Split a run across 4 CI jobs, this job the first | `gomagi run --shard 1/4 ./...` |
+| Skip the packages that did not change since the last run | `gomagi run --cache ./...` |
+| Write an HTML report | `gomagi run --output report.html ./...` |
+
+[Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
+
 ## Speed
 
-Wall time of every tool with its defaults and four workers, one run at a time on the same machine; the last column is how many times as long the other tools took, in column order. [Compare](https://nao1215.github.io/gomagi/compare/) has the counts and scores of each run and other settings of each tool.
+![Wall time of gomagi and gomu on nine modules, on a first run and on a second run with nothing changed](doc/images/speed-gomu.png)
+
+Against gomu on nine modules, with every kind of mutant of both tools, gomagi was 4.9x to 127x faster on a first run and 2.7x to 5.0x faster on a second run with nothing changed, where gomu wrote a report. On chi gomu stopped at the one-hour limit, and on gin it did not finish. [Compare](https://nao1215.github.io/gomagi/compare/#speed-against-gomu) has the conditions and the counts of each run.
+
+Against gremlins and go-mutesting, wall time of every tool with its defaults and four workers, one run at a time on the same machine; the last column is how many times as long the other tools took, in column order. [Compare](https://nao1215.github.io/gomagi/compare/) has the counts and scores of each run and other settings of each tool.
 
 <!-- BEGIN GENERATED: speed-brief -->
 | Package | gomagi v0.6.1 | gremlins 0.8.0 | go-mutesting 2.10.46 | gomagi is faster by |
@@ -62,79 +110,24 @@ The first rows are what only gomagi does in full, the last rows what another Go 
 | Reads its settings from a config file | no, by design | yes | yes | partial |
 | Lists the mutants without testing them | no, by design | yes | partial | no |
 | Runs one chosen mutant on its own | no, by design | yes | yes | no |
-| Mutates string or number literals | no, by design | no | yes | partial |
 | Takes mutators the user writes | no, by design | no | partial | yes |
 | Runs a test command the user gives | no, by design | no | yes | yes |
 | Fails only on survivors missing from a baseline file | no, by design | no | yes | no |
 <!-- END GENERATED: features-brief -->
 
-## Quick start
-
-```sh
-go install github.com/nao1215/gomagi/cmd/gomagi@latest
-gomagi run ./...
-```
-
-On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/main/testdata/calc), written to a pipe:
-
-<!-- output: testdata/calc -->
-```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 283ms, coverage 78ms
-1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
-LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
-LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
-
-Killed: 22, Lived: 2, Not covered: 2
-Timed out: 1, Not viable: 0
-Mutation score: 91.67%
-Mutant coverage: 92.59%
-Elapsed: 1.096s
-```
-
-Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.
-
-## Common options
-
-| Goal | Command |
-|---|---|
-| Mutate only the lines a pull request changed | `gomagi run --diff origin/main ./...` |
-| Fail CI below a mutation score | `gomagi run --min-score 80 ./...` |
-| Make the kinds runs leave out, such as forced conditions | `gomagi run --include-mutators remove-operands,force-conditions,remove-not ./...` |
-| Make every kind gomagi has | `gomagi run --include-mutators all ./...` |
-| Leave a kind out | `gomagi run --exclude-mutators invert-bitwise ./...` |
-| Test a package that refuses callers hardest | `gomagi run --critical ./internal/auth/... ./...` |
-| Split a run across 4 CI jobs, this job the first | `gomagi run --shard 1/4 ./...` |
-| Skip the packages that did not change since the last run | `gomagi run --cache ./...` |
-| Write an HTML report | `gomagi run --output report.html ./...` |
-
-[Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
-
 ## Kinds of mutant
 
-Every run makes the first eleven kinds, which have the same names as in gremlins. `--include-mutators` adds the others, and `--include-mutators all` adds all of them. "opt-in" means the tool makes the kind only when a flag or its configuration asks for it. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
+Every run makes 11 kinds, with the same names as in gremlins. `--include-mutators all` makes all 34, and `--include-mutators remove-calls,zero-returns` adds only the kinds it names to the 11. [Mutants](https://nao1215.github.io/gomagi/mutants/) gives the rules of each kind.
 
-| Change | gomagi | gremlins 0.8.0 | go-mutesting 2.10.46 | ooze 0.2.0 |
-|---|---|---|---|---|
-| `+` and `-`, `*` and `/` swap (`ARITHMETIC_BASE`) | yes | yes | yes | yes |
-| `<` becomes `<=` and back (`CONDITIONALS_BOUNDARY`) | yes | yes | yes | yes |
-| `<` becomes `>=`, `==` becomes `!=` (`CONDITIONALS_NEGATION`) | yes | yes | yes | yes |
-| `++` and `--` swap (`INCREMENT_DECREMENT`) | yes | yes | no | no |
-| `-x` becomes `+x` (`INVERT_NEGATIVES`) | yes | yes | no | no |
-| `&&` and `\|\|` swap (`INVERT_LOGICAL`) | yes | opt-in | no | no |
-| `break` and `continue` swap (`INVERT_LOOPCTRL`) | yes | opt-in | yes | yes |
-| `+=` and `-=` swap (`INVERT_ASSIGNMENTS`) | yes | opt-in | yes | yes |
-| `x += y` becomes `x = y` (`REMOVE_SELF_ASSIGNMENTS`) | yes | opt-in | yes | yes |
-| `&` and `\|` swap, `<<` and `>>` swap (`INVERT_BITWISE`) | yes | opt-in | yes | yes |
-| `&=` and `\|=` swap (`INVERT_BITWISE_ASSIGNMENTS`) | yes | opt-in | no | no |
-| A call statement is removed (`REMOVE_CALLS`) | opt-in | no | yes | no |
-| A `return` gives the zero values (`ZERO_RETURNS`) | opt-in | no | no | no |
-| The body of an `if`, an `else`, a loop or a `case` is emptied (`REMOVE_BLOCKS`) | opt-in | no | partial: no loop | no |
-| An assignment is removed (`REMOVE_ASSIGNMENTS`) | opt-in | no | yes | no |
-| `a && b` becomes `a` and `b` (`REMOVE_OPERANDS`) | opt-in | no | yes | yes |
-| A condition becomes `true` and `false` (`FORCE_CONDITIONS`) | opt-in | no | partial: a loop's, `false` only | partial: a loop's, `false` only |
-| `!x` becomes `x` (`REMOVE_NOT`) | opt-in | no | no | no |
-| A number literal changes by one | no | no | yes | yes |
-| A `break` goes first in a `range` loop | no | no | yes | yes |
+| Tool | Kinds it makes in full | Kinds it makes in part |
+|---|---:|---:|
+| gomagi | 34 | 0 |
+| gomu 0.3.0 | 22 | 4 |
+| go-mutesting 2.10.48 | 21 | 7 |
+| gremlins 0.9.1 | 11 | 0 |
+| ooze 0.2.0 | 9 | 2 |
+
+Every kind the other tools make is among the 34. [Compare](https://nao1215.github.io/gomagi/compare/#kinds-of-mutant) lists each kind for each tool.
 
 ## Critical packages
 
@@ -164,7 +157,7 @@ In this fixture no test fails when the issuer check lets every issuer through, a
 - run: gomagi run --diff "origin/${{ github.base_ref }}" --min-score 80 ./...
 ```
 
-Each lived mutant then shows as a warning on its line of the pull request. `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
+Each lived mutant then shows as a warning on its line of the pull request, and the summary of the job lists them under the score. `--output report.md` writes that list to a file to post as a comment, `--shard K/N` splits a full run across jobs, and `--output report.html` writes a page with the source of every mutated line. [Command line](https://nao1215.github.io/gomagi/command-line/) lists every flag.
 
 ## How it works and how it is tested
 

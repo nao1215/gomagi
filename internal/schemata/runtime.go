@@ -65,6 +65,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 		return nil, err
 	}
 	fmt.Fprintf(b, runtimeCore, ExitEndless, ExitMemory)
+	b.WriteString(operatorCore)
 	fmt.Fprintf(b, noteCore, EnvChildLog)
 	for _, h := range binaryHelpers {
 		fmt.Fprintf(b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
@@ -92,6 +93,58 @@ func WithRuntime(src []byte) ([]byte, error) {
 	}
 	return []byte(b.String()), nil
 }
+
+// operatorCore computes each operator of a family by its number, in the
+// order of mutant.ArithmeticOps, mutant.CompareOps and mutant.BitwiseOps,
+// for the helpers of the runtime and of the recorder.
+const operatorCore = `
+func _gomagiArithOp[T _gomagiNumber](op int, x, y T) T {
+	switch op {
+	case 0:
+		return x + y
+	case 1:
+		return x - y
+	case 2:
+		return x * y
+	}
+	return x / y
+}
+
+func _gomagiArithIntOp[T _gomagiInteger](op int, x, y T) T {
+	if op == 4 {
+		return x % y
+	}
+	return _gomagiArithOp(op, x, y)
+}
+
+func _gomagiCompareOp[T _gomagiCmp.Ordered](op int, x, y T) bool {
+	switch op {
+	case 0:
+		return x < y
+	case 1:
+		return x <= y
+	case 2:
+		return x > y
+	case 3:
+		return x >= y
+	case 4:
+		return x == y
+	}
+	return x != y
+}
+
+func _gomagiBitsOp[T _gomagiInteger](op int, x, y T) T {
+	switch op {
+	case 0:
+		return x & y
+	case 1:
+		return x | y
+	case 2:
+		return x ^ y
+	}
+	return x &^ y
+}
+`
 
 // Host returns the path of the file of sources, the non-test Go files of a
 // package by path, that WithRuntime is for, or "" when gomagi should keep
@@ -404,6 +457,117 @@ func _gomagiForce(t, f int, x bool) bool {
 		return false
 	}
 	return x
+}
+
+// _gomagiNum is the literal x, or more with up active, less with down and
+// zero with zero.
+func _gomagiNum[T _gomagiNumber](up, down, zero int, x, more, less T) T {
+	switch _gomagiChoose(0, []int{0, up, down, zero}) {
+	case 1:
+		return more
+	case 2:
+		return less
+	case 3:
+		return 0
+	}
+	return x
+}
+
+// _gomagiStr is the literal x, or to with id active.
+func _gomagiStr[T ~string](id int, x, to T) T {
+	if _gomagiOn(id) {
+		return to
+	}
+	return x
+}
+
+// _gomagiChoose is the number of the operator a family helper computes:
+// that of the active mutant among ids, or orig, counting the run as
+// _gomagiOn does.
+func _gomagiChoose(orig int, ids []int) int {
+	active := _gomagiActive
+	if active == 0 {
+		return orig
+	}
+	for op, id := range ids {
+		if id == active {
+			if _gomagiHits.Add(1) > _gomagiLimit {
+				panic(_gomagiEndless{})
+			}
+			return op
+		}
+	}
+	return orig
+}
+
+func _gomagiArith[T _gomagiNumber](orig int, ids [5]int, x, y T) T {
+	return _gomagiArithOp(_gomagiChoose(orig, ids[:]), x, y)
+}
+
+func _gomagiArithInt[T _gomagiInteger](orig int, ids [5]int, x, y T) T {
+	return _gomagiArithIntOp(_gomagiChoose(orig, ids[:]), x, y)
+}
+
+func _gomagiCompare[T _gomagiCmp.Ordered](orig int, ids [6]int, x, y T) bool {
+	return _gomagiCompareOp(_gomagiChoose(orig, ids[:]), x, y)
+}
+
+func _gomagiBits[T _gomagiInteger](orig int, ids [4]int, x, y T) T {
+	return _gomagiBitsOp(_gomagiChoose(orig, ids[:]), x, y)
+}
+
+func _gomagiArithAssign[T _gomagiNumber](orig int, ids [5]int, rem int, p *T, y T) {
+	if _gomagiOn(rem) {
+		*p = y
+		return
+	}
+	*p = _gomagiArithOp(_gomagiChoose(orig, ids[:]), *p, y)
+}
+
+func _gomagiArithIntAssign[T _gomagiInteger](orig int, ids [5]int, rem int, p *T, y T) {
+	if _gomagiOn(rem) {
+		*p = y
+		return
+	}
+	*p = _gomagiArithIntOp(_gomagiChoose(orig, ids[:]), *p, y)
+}
+
+func _gomagiBitsAssign[T _gomagiInteger](orig int, ids [4]int, rem int, p *T, y T) {
+	if _gomagiOn(rem) {
+		*p = y
+		return
+	}
+	*p = _gomagiBitsOp(_gomagiChoose(orig, ids[:]), *p, y)
+}
+
+// _gomagiZero is x, or the zero value of its type with id active.
+func _gomagiZero[T any](id int, x T) T {
+	if _gomagiOn(id) {
+		var zero T
+		return zero
+	}
+	return x
+}
+
+// _gomagiRepanic is r, what recover returned; with id active a panic goes
+// on as if nothing recovered it.
+func _gomagiRepanic(id int, r any) any {
+	if r != nil && _gomagiOn(id) {
+		panic(r)
+	}
+	return r
+}
+
+// _gomagiYield lets other goroutines run while a select whose default a
+// mutant removed waits for another case.
+func _gomagiYield() { _gomagiRuntime.Gosched() }
+
+// _gomagiNilErr is err, or nil with id active.
+func _gomagiNilErr(id int, err error) error {
+	if _gomagiOn(id) {
+		return nil
+	}
+	return err
 }
 
 // _gomagiNot is !x, or x with id active.

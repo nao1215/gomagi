@@ -1,0 +1,77 @@
+package mutant
+
+import (
+	"slices"
+	"testing"
+)
+
+func TestFindRemovedStatementsAndNilErrors(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import (
+	"errors"
+	"sync"
+)
+
+var mu sync.Mutex
+
+func work(ch chan int, done func()) (int, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	go done()
+	ch <- 1
+	select {
+	case ch <- 2:
+	default:
+	}
+	err := errors.New("x")
+	if err != nil {
+		return 0, err
+	}
+	var custom *myErr
+	_ = custom
+	return 1, nil
+}
+
+type myErr struct{}
+
+func (*myErr) Error() string { return "" }
+
+func wrap() *myErr {
+	var e *myErr
+	return e
+}
+`
+	got := optionalMutants(t, src, RemoveStatements, NilErrors)
+	want := []string{
+		"REMOVE_STATEMENTS 12:2 defer mu.Unlock() -> removed",
+		"REMOVE_STATEMENTS 13:2 go done() -> removed",
+		"REMOVE_STATEMENTS 14:2 ch <- 1 -> removed",
+		"NIL_ERRORS 21:13 err -> nil",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestApplyNilError(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, err\n}\n"
+	want := "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, nil\n}\n"
+	n := 0
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, NilErrors) {
+		for _, m := range s.Mutants {
+			if m.Kind != NilErrors {
+				continue
+			}
+			n++
+			if got := string(Apply([]byte(src), &s, m)); got != want {
+				t.Errorf("Apply:\n got %q\nwant %q", got, want)
+			}
+		}
+	}
+	if n != 1 {
+		t.Errorf("found %d nil-errors mutants, want 1", n)
+	}
+}

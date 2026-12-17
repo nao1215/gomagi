@@ -24,9 +24,9 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--exclude REGEXP` | leave out the files whose path relative to this directory, with slashes and symbolic links resolved, the regular expression matches, such as '_gen\.go$' or '^cmd/'; may repeat |
 | `--critical PATTERN` | test the packages PATTERN names, such as ./internal/auth/..., hardest: make there the first four kinds --include-mutators names as well, say why survivors lived, list each mutant no test runs, and count them all by outcome; may repeat |
 | `--exclude-mutators LIST` | leave out the kinds of mutant LIST names, comma separated, each as the report names it in lower case with dashes, such as invert-bitwise; may repeat |
-| `--include-mutators LIST` | also make the kinds of mutant LIST names that runs leave out unless asked: remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, or all of them as all; may repeat |
+| `--include-mutators LIST` | make more mutants: all for every kind gomagi has, or a comma-separated list of the kinds runs leave out by default: remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise, force-loops, run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases; may repeat |
 | `--tags TAG,...` | build tags |
-| `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, JSON otherwise |
+| `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, Markdown when it ends in .md, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |
 | `--shard K/N` | run only the K-th of N equal parts of the mutants, for N parallel CI jobs |
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
@@ -68,7 +68,7 @@ A package that cannot be mutated is reported after the others finish; its failur
 
 On a terminal gomagi writes a row per package, named within its module, with one mark per mutant as it finishes: `.` killed, `L` lived, `T` timed out, `x` not viable. Killed marks are green, lived marks red and timed-out marks yellow, and the summary colors the same counts, unless `NO_COLOR` is set. The width follows `COLUMNS`, or 80. Written to a pipe or a file, as in CI, the progress is one line per package and per note. Packages appear in the order they start, the one with the most mutants first, so the first is reported while it runs.
 
-Notes include a package that stopped, as soon as it stops, tests that fail when run alone, packages whose tests collide with each other, and files the mutants wrote into the package directory that gomagi removed, restored or moved, with where it moved them. When no mutant finishes for a minute, a note names what is still running, such as a build or the tests of a mutant, and for how long, so a CI job stopped for its time shows where the run was. [How it works](../how-it-works/) explains each of them.
+Notes include a package that stopped, as soon as it stops, tests that fail when run alone, packages whose tests collide with each other, and files the tests wrote into the package directory that gomagi removed or restored, and Go files the mutants wrote there that gomagi moved, with where it moved them. When no mutant finishes for a minute, a note names what is still running, such as a build or the tests of a mutant, and for how long, so a CI job stopped for its time shows where the run was. [How it works](../how-it-works/) explains each of them.
 
 ## Reports
 

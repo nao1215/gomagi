@@ -948,7 +948,7 @@ func TestApplyStatementMutants(t *testing.T) {
 	sites := findFiles(t, [][2]string{{"p.go", src}}, Optional...)
 	want := map[Kind]string{
 		RemoveCalls: "package p\n\nfunc f(g func(int), x int) int {\n\tif false { g(x +\n\t\t1) }\n\treturn x\n}\n",
-		ZeroReturns: "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\tif true { return *new(int) }; return x\n}\n",
+		ZeroReturns: "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\tif true { return [1]int{}[0] }; return x\n}\n",
 	}
 	for i := range sites {
 		m := sites[i].Mutants[0]

@@ -183,9 +183,9 @@ func FuzzParseRun(f *testing.F) {
 
 func TestWriteReportToAMissingDirectory(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"report.json", "report.html"} {
+	for _, name := range []string{"report.json", "report.html", "report.md"} {
 		path := filepath.Join(t.TempDir(), "missing", name)
-		if err := writeReport(path, t.TempDir(), nil, time.Second); err == nil {
+		if err := writeReport(path, report.Markdown{Root: t.TempDir()}, nil, time.Second); err == nil {
 			t.Errorf("writeReport(%s) succeeded", path)
 		}
 	}
@@ -467,7 +467,7 @@ func TestExcludeMutatorsRejectsAnUnknownKind(t *testing.T) {
 	t.Parallel()
 	_, err := parseRun([]string{"--exclude-mutators", "invert-bitwise,statement-removal"})
 	want := "--exclude-mutators has an unknown kind statement-removal; the kinds are arithmetic-base, conditionals-boundary, conditionals-negation, " +
-		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments, remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not" + seeHelp
+		"increment-decrement, invert-negatives, invert-logical, invert-loopctrl, invert-assignments, remove-self-assignments, invert-bitwise, invert-bitwise-assignments, remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise, force-loops, run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases" + seeHelp
 	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}
@@ -501,7 +501,7 @@ func TestIncludeMutatorsTakesOnlyTheOptionalKinds(t *testing.T) {
 		t.Errorf("optional = %v, want %v", f.optional, want)
 	}
 	_, err = parseRun([]string{"--include-mutators", "invert-bitwise"})
-	want := "--include-mutators has an unknown kind invert-bitwise; the kinds are remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not" + seeHelp
+	want := "--include-mutators has an unknown kind invert-bitwise; the kinds are remove-calls, zero-returns, remove-blocks, remove-assignments, remove-operands, force-conditions, remove-not, invert-booleans, change-numbers, change-strings, remove-statements, nil-errors, replace-arithmetic, replace-comparisons, replace-bitwise, force-loops, run-now, break-ranges, zero-fields, nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases" + seeHelp
 	if err == nil || err.Error() != want {
 		t.Errorf("parseRun error = %v, want %q", err, want)
 	}
@@ -514,12 +514,12 @@ func TestWriteReportToAFullDevice(t *testing.T) {
 	if _, err := os.Stat("/dev/full"); err != nil {
 		t.Skipf("no /dev/full here: %v", err)
 	}
-	for _, name := range []string{"report.json", "report.html"} {
+	for _, name := range []string{"report.json", "report.html", "report.md"} {
 		path := filepath.Join(t.TempDir(), name)
 		if err := os.Symlink("/dev/full", path); err != nil {
 			t.Skipf("cannot make a symbolic link here: %v", err)
 		}
-		if err := writeReport(path, t.TempDir(), nil, time.Second); err == nil {
+		if err := writeReport(path, report.Markdown{Root: t.TempDir()}, nil, time.Second); err == nil {
 			t.Errorf("writeReport(%s) to a full device succeeded", name)
 		}
 	}
@@ -579,5 +579,82 @@ func TestPathMatcherResolvesSymbolicLinks(t *testing.T) {
 	}
 	if m.match(filepath.Join(target, "other.go")) {
 		t.Error("other.go matches ^auth/")
+	}
+}
+
+// TestActionsWritesTheSummaryAndTheOutputs: in GitHub Actions the Markdown
+// report goes to the job summary, its places linked at the head of the
+// pull request, and the counts to the step outputs. It sets environment
+// variables, so it does not run in parallel.
+func TestActionsWritesTheSummaryAndTheOutputs(t *testing.T) {
+	dir := t.TempDir()
+	event := filepath.Join(dir, "event.json")
+	if err := os.WriteFile(event, []byte(`{"pull_request":{"head":{"sha":"headsha"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	summary, outputs := filepath.Join(dir, "summary.md"), filepath.Join(dir, "outputs")
+	for k, v := range map[string]string{
+		"GITHUB_ACTIONS": "true", "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r",
+		"GITHUB_SHA": "mergesha", "GITHUB_EVENT_PATH": event, "GITHUB_WORKSPACE": dir,
+		"GITHUB_STEP_SUMMARY": summary, "GITHUB_OUTPUT": outputs,
+	} {
+		t.Setenv(k, v)
+	}
+	// A # in a directory name would end the path of the URL.
+	module := filepath.Join(dir, "module#1")
+	pkgs := []engine.Package{{Mutants: []engine.Mutant{
+		{File: filepath.Join(module, "a.go"), Line: 7, From: "<", To: "<=", Status: engine.Lived},
+		{File: filepath.Join(module, "a.go"), Line: 8, From: "+", To: "-", Status: engine.Killed},
+	}}}
+	f := &runFlags{minScore: 90}
+	var stderr strings.Builder
+	if err := f.actions(&stderr, module, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(summary) // #nosec G304 -- a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "1 of 2 mutants lived, below --min-score 90 (score 50.0%).") ||
+		!strings.Contains(string(got), "- [a.go:7](https://github.com/o/r/blob/headsha/module%231/a.go#L7) `<` to `<=`") {
+		t.Errorf("summary:\n%s", got)
+	}
+	out, err := os.ReadFile(outputs) // #nosec G304 -- a file of the test
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "score=50.00\ncoverage=100.00\nkilled=1\nlived=1\nnot-covered=0\ntimed-out=0\nnot-viable=0\n"; string(out) != want {
+		t.Errorf("outputs %q, want %q", out, want)
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("stderr: %s", stderr.String())
+	}
+	// A summary that cannot be written is noted and fails nothing.
+	t.Setenv("GITHUB_STEP_SUMMARY", filepath.Join(dir, "missing", "summary.md"))
+	stderr.Reset()
+	if err := f.actions(&stderr, module, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr.String(), "gomagi: could not write the job summary") {
+		t.Errorf("stderr: %q", stderr.String())
+	}
+}
+
+// TestResolvedThroughALinkAboveAMissingPath: the links above a path that
+// does not exist are resolved, as macOS names its temporary directory by
+// /var, a link to /private/var.
+func TestResolvedThroughALinkAboveAMissingPath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	target := filepath.Join(dir, "real")
+	if err := os.Mkdir(target, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "link")); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	base := resolved(dir)
+	if got, want := resolved(filepath.Join(dir, "link", "missing", "a.go")), filepath.Join(base, "real", "missing", "a.go"); got != want {
+		t.Errorf("got %s, want %s", got, want)
 	}
 }

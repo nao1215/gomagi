@@ -22,7 +22,7 @@ jobs:
         go: ["1.26.11", "stable"]
       fail-fast: false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,7 +42,9 @@ jobs:
           # processes of its own. A Windows runner starts each new executable
           # slowly, and with every fixture at once the clock-based limits
           # judged mutants as timed out or tests as failing to start.
-          if [[ "$RUNNER_OS" == Windows ]]; then args+=(-p 2 -parallel 2); fi
+          # The tests that build each mutant on its own as well take the
+          # engine package past go test's ten minutes there.
+          if [[ "$RUNNER_OS" == Windows ]]; then args+=(-p 2 -parallel 2 -timeout 25m); fi
           go test "${args[@]}" ./...
 
   e2e:
@@ -54,7 +56,9 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
       fail-fast: false
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # One spec fetches go1.26.11 to build gomagi with it, which took more
+    # than five minutes once on the Windows runner.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

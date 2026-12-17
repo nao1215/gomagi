@@ -705,12 +705,12 @@ func TestReportUndone(t *testing.T) {
 	var progress notes
 	r := newRunner(Options{Observer: &progress}, "", 1)
 	u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}}
-	r.reportUndone(u, undone{})
-	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
-	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Restored: []string{"in.txt"}})
-	want := "example.com/p: the mutants wrote into the package directory; removed out.txt, restored nothing\n" +
+	r.reportUndone(u, &guard{}, undone{})
+	r.reportUndone(u, &guard{}, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
+	r.reportUndone(u, &guard{}, undone{Removed: []string{"out.txt"}, Restored: []string{"in.txt"}})
+	want := "example.com/p: the tests wrote into the package directory; removed out.txt, restored nothing\n" +
 		"example.com/p: the mutants changed p.go; gomagi left them as they are\n" +
-		"example.com/p: the mutants wrote into the package directory; removed out.txt, restored in.txt"
+		"example.com/p: the tests wrote into the package directory; removed out.txt, restored in.txt"
 	if progress.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", progress.String(), want)
 	}
@@ -2558,8 +2558,10 @@ func TestExecuteTakesAWholeWorkerWhenThePartsAreUnknown(t *testing.T) {
 
 // TestExecuteKeepsTrackOfLostTestLogs: with the cache on, a run that ended
 // without its test log makes its mutant run again from the cache, or keeps
-// the result out of the cache when no mutant ran; a run gomagi or the guard
-// stopped never wrote its log, and says nothing about the inputs.
+// the result out of the cache when no mutant ran and the process ended
+// well; a crash reads nothing the whole suite without a mutant did not, and
+// a run gomagi or the guard stopped never wrote its log, and says nothing
+// about the inputs.
 func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -2572,8 +2574,9 @@ func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
 		again  []int
 		lost   bool
 	}{
-		{"a mutant whose run crashed runs again", "exit 2", 5, []int{5}, false},
-		{"a run without a mutant that crashed loses the inputs", "exit 2", 0, nil, true},
+		{"a mutant whose run crashed keeps its outcome, as its own behavior failed it", "exit 2", 5, nil, false},
+		{"a run without a mutant that crashed keeps the inputs, as the whole suite logged them", "exit 2", 0, nil, false},
+		{"a run without a mutant that ended well without its log loses the inputs", "exit 0", 0, nil, true},
 		{"a mutant the run count stopped needs no log", "exit 97", 5, nil, false},
 	}
 	for _, c := range cases {
@@ -3546,5 +3549,43 @@ func TestOrderCoveringTrustsTheTimeTheTestsReported(t *testing.T) {
 	u.orderCovering()
 	if want := []int{2, 1, 0}; !slices.Equal(u.covering[0], want) {
 		t.Errorf("covering = %v, want %v", u.covering[0], want)
+	}
+}
+
+// TestReachedEffect: a kind whose helper the recorder notes wherever it
+// runs, as a zeroed field or context, which may hold zero already, counts
+// as ran; one noted only where the value differs counts as changed.
+func TestReachedEffect(t *testing.T) {
+	t.Parallel()
+	for k, want := range map[mutant.Kind]Effect{
+		mutant.ZeroFields:         EffectRan,
+		mutant.NilContexts:        EffectRan,
+		mutant.RemoveCalls:        EffectRan,
+		mutant.NilErrors:          EffectChanged,
+		mutant.ChangeNumbers:      EffectChanged,
+		mutant.ReplaceComparisons: EffectChanged,
+	} {
+		if got := reachedEffect(k); got != want {
+			t.Errorf("reachedEffect(%s) = %v, want %v", k, got, want)
+		}
+	}
+}
+
+// TestRunMovesAGoFileWrittenWhenTheTestsFailBeforeAnyMutant: the test
+// binary writes a Go file and fails before gomagi learns its tests. The
+// run fails with that, the file moves out of the package directory, and
+// the note names where it went.
+func TestRunMovesAGoFileWrittenWhenTheTestsFailBeforeAnyMutant(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "listwrite")
+	var progress notes
+	if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress}); err == nil {
+		t.Fatalf("the run passed:\n%s", progress.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "written.go")); !os.IsNotExist(err) {
+		t.Errorf("the Go file the tests wrote is still in the package directory: %v\n%s", err, progress.String())
+	}
+	if !strings.Contains(progress.String(), "moved written.go to") {
+		t.Errorf("no note names the moved file:\n%s", progress.String())
 	}
 }

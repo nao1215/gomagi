@@ -24,35 +24,56 @@ func rewrite(t *testing.T, src string, optional ...mutant.Kind) string {
 // p, with the optional kinds.
 func sitesOf(t *testing.T, src string, optional ...mutant.Kind) []mutant.Site {
 	t.Helper()
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "/p/p.go", src, parser.ParseComments)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	pkg, err := conf.Check("p", fset, []*ast.File{file}, info)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return mutant.Find(fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: optional})
+	return newSourceChecker().sites(t, src, optional...)
 }
 
 // checkWithRuntime adds the helpers to the rewritten source got of package
 // p and type-checks it as the package's only file.
 func checkWithRuntime(t testing.TB, got string) error {
 	t.Helper()
+	return newSourceChecker().withRuntime(got)
+}
+
+// sourceChecker type-checks files of package p with one importer, which
+// keeps the standard packages it read from source for the next check: a
+// test that checks many rewrites, under the race detector, otherwise reads
+// them again for each.
+type sourceChecker struct {
+	fset *token.FileSet
+	imp  types.Importer
+}
+
+func newSourceChecker() *sourceChecker {
+	fset := token.NewFileSet()
+	return &sourceChecker{fset: fset, imp: importer.ForCompiler(fset, "source", nil)}
+}
+
+// sites returns the sites Find makes of src, as sitesOf does.
+func (c *sourceChecker) sites(t *testing.T, src string, optional ...mutant.Kind) []mutant.Site {
+	t.Helper()
+	file, err := parser.ParseFile(c.fset, "/p/p.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	pkg, err := (&types.Config{Importer: c.imp}).Check("p", c.fset, []*ast.File{file}, info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mutant.Find(c.fset, []*ast.File{file}, info, pkg, mutant.Wanted{Optional: optional})
+}
+
+// withRuntime type-checks got with the helpers, as checkWithRuntime does.
+func (c *sourceChecker) withRuntime(got string) error {
 	withHelpers, err := WithRuntime([]byte(got))
 	if err != nil {
 		return err
 	}
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "/p/p.go", withHelpers, 0)
+	file, err := parser.ParseFile(c.fset, "/p/p.go", withHelpers, 0)
 	if err != nil {
 		return err
 	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
-	_, err = conf.Check("p", fset, []*ast.File{file}, nil)
+	_, err = (&types.Config{Importer: c.imp}).Check("p", c.fset, []*ast.File{file}, nil)
 	return err
 }
 
@@ -532,12 +553,12 @@ func TestRewriteStatementSites(t *testing.T) {
 		{
 			name: "a return of zero values goes before the return",
 			src:  "package p\n\nfunc f(x int) (int, error) {\n\treturn x, nil\n}\n",
-			want: "package p\n\nfunc f(x int) (int, error) {\n\tif _gomagiOn(1) { return *new(int), *new(error) }; return x, nil\n}\n",
+			want: "package p\n\nfunc f(x int) (int, error) {\n\tif _gomagiOn(1) { return [1]int{}[0], [1]error{}[0] }; return x, nil\n}\n",
 		},
 		{
 			name: "a labeled return keeps its label on the statement that now comes first",
 			src:  "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\treturn x\n}\n",
-			want: "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\tif _gomagiOn(1) { return *new(int) }; return x\n}\n",
+			want: "package p\n\nfunc f(x int) int {\n\tgoto L\nL:\n\tif _gomagiOn(1) { return [1]int{}[0] }; return x\n}\n",
 		},
 		{
 			name: "the statements of a removed if body go in a block that runs unless its mutant is active, with their own switches",
@@ -547,7 +568,7 @@ func TestRewriteStatementSites(t *testing.T) {
 		{
 			name: "a removed case clause keeps a label and the goto to it together",
 			src:  "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tn--\n\tL:\n\t\tif n > 9 {\n\t\t\tgoto L\n\t\t}\n\t}\n\treturn n\n}\n",
-			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { if !_gomagiOn(2) { _gomagiDec(3, &(n)) }\n\tL:\n\t\tif _gomagiGtr(4, 5, n , 9) {\n\t\t\tif !_gomagiOn(6) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(7) { return *new(int) }; return n\n}\n",
+			want: "package p\n\nfunc f(n int) int {\n\tswitch n {\n\tcase 1:\n\t\tif !_gomagiOn(1) { if !_gomagiOn(2) { _gomagiDec(3, &(n)) }\n\tL:\n\t\tif _gomagiGtr(4, 5, n , 9) {\n\t\t\tif !_gomagiOn(6) { goto L }\n\t\t} }\n\t}\n\tif _gomagiOn(7) { return [1]int{}[0] }; return n\n}\n",
 		},
 	}
 	for _, c := range cases {
@@ -822,18 +843,24 @@ func closures(fs []func()) {
 	checkEveryRewrite(t, src, mutant.RemoveBlocks)
 }
 
-// checkEveryRewrite fails t when src, rewritten with kind alone or with
-// every optional kind, in place or in switched copies, does not type-check.
-func checkEveryRewrite(t *testing.T, src string, kind mutant.Kind) {
+// checkEveryRewrite fails t when src, rewritten with every optional kind or
+// with each of kinds alone, in place or in switched copies, does not
+// type-check.
+func checkEveryRewrite(t *testing.T, src string, kinds ...mutant.Kind) {
 	t.Helper()
-	for _, kinds := range [][]mutant.Kind{mutant.Optional, {kind}} {
-		sites := sitesOf(t, src, kinds...)
+	c := newSourceChecker()
+	sets := [][]mutant.Kind{mutant.Optional}
+	for _, kind := range kinds {
+		sets = append(sets, []mutant.Kind{kind})
+	}
+	for _, set := range sets {
+		sites := c.sites(t, src, set...)
 		for name, got := range map[string][]byte{
 			"in place":        inPlace(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
 			"switched copies": Rewrite(map[string][]byte{"/p/p.go": []byte(src)}, sites)["/p/p.go"],
 		} {
-			if err := checkWithRuntime(t, string(got)); err != nil {
-				t.Errorf("%v %s: rewritten source does not type-check: %v\n%s", kinds, name, err, got)
+			if err := c.withRuntime(string(got)); err != nil {
+				t.Errorf("%v %s: rewritten source does not type-check: %v\n%s", set, name, err, got)
 			}
 		}
 	}
@@ -920,7 +947,7 @@ func received(ch chan int) (v int) {
 	checkEveryRewrite(t, src, mutant.RemoveAssignments)
 }
 
-func TestRewriteConditionSites(t *testing.T) {
+func TestRewriteValueSites(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
@@ -945,6 +972,78 @@ func TestRewriteConditionSites(t *testing.T) {
 			src:  "package p\n\nfunc f(ok bool) bool {\n\treturn !ok\n}\n",
 			kind: mutant.RemoveNot,
 			want: "package p\n\nfunc f(ok bool) bool {\n\treturn _gomagiNot(1, ok)\n}\n",
+		},
+		{
+			name: "a number becomes a call in its own type",
+			src:  "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn 15\n}\n",
+			kind: mutant.ChangeNumbers,
+			want: "package p\n\nimport \"time\"\n\nfunc f() time.Duration {\n\treturn _gomagiNum[time.Duration](1, 2, 0, 15, 15 + 1, 15 - 1)\n}\n",
+		},
+		{
+			name: "an arithmetic operator of an integer becomes each other one",
+			src:  "package p\n\nfunc f(a, b int) int {\n\treturn a + b\n}\n",
+			kind: mutant.ReplaceArithmetic,
+			want: "package p\n\nfunc f(a, b int) int {\n\treturn _gomagiArithInt(0, [5]int{0, 1, 2, 3, 4}, a , b)\n}\n",
+		},
+		{
+			name: "a comparison of strings becomes each other one",
+			src:  "package p\n\nfunc f(a, b string) bool {\n\treturn a == b\n}\n",
+			kind: mutant.ReplaceComparisons,
+			want: "package p\n\nfunc f(a, b string) bool {\n\treturn _gomagiCompare(4, [6]int{2, 3, 4, 5, 0, 1}, a , b)\n}\n",
+		},
+		{
+			name: "a bitwise assignment becomes each other one",
+			src:  "package p\n\nfunc f(a, b uint8) uint8 {\n\ta &= b\n\treturn a\n}\n",
+			kind: mutant.ReplaceBitwise,
+			want: "package p\n\nfunc f(a, b uint8) uint8 {\n\t_gomagiBitsAssign(0, [4]int{0, 1, 3, 4}, 2, &(a ), b)\n\treturn a\n}\n",
+		},
+		{
+			name: "a context argument becomes a call that may return nil",
+			src:  "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\tg(ctx)\n}\n\nfunc g(context.Context) {}\n",
+			kind: mutant.NilContexts,
+			want: "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) {\n\tg(_gomagiZero(1, ctx))\n}\n\nfunc g(context.Context) {}\n",
+		},
+		{
+			name: "a defer on one line calls at once with its mutant active",
+			src:  "package p\n\nfunc f(done func()) {\n\tdefer done()\n}\n",
+			kind: mutant.RunNow,
+			want: "package p\n\nfunc f(done func()) {\n\tif _gomagiOn(1) { done() } else { defer done() }\n}\n",
+		},
+		{
+			name: "a range loop breaks first with its mutant active",
+			src:  "package p\n\nfunc f(xs []int) {\n\tfor range xs {\n\t}\n}\n",
+			kind: mutant.BreakRanges,
+			want: "package p\n\nfunc f(xs []int) {\n\tfor range xs {if _gomagiOn(1) { break }; \n\t}\n}\n",
+		},
+		{
+			name: "a select goes back from its default with its mutant active",
+			src:  "package p\n\nfunc f(a, b chan int) {\n\tselect {\n\tcase <-a:\n\tdefault:\n\t}\n}\n",
+			kind: mutant.RemoveSelectCases,
+			want: "package p\n\nfunc f(a, b chan int) {\n\t_gomagiS2: select {\n\tcase <-_gomagiZero(1, a):\n\tdefault: if _gomagiOn(2) { _gomagiYield(); goto _gomagiS2 };\n\t}\n}\n",
+		},
+		{
+			name: "a returned error becomes a call that may return nil",
+			src:  "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, err\n}\n",
+			kind: mutant.NilErrors,
+			want: "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, _gomagiNilErr(1, err)\n}\n",
+		},
+		{
+			name: "a defer is removed as a block",
+			src:  "package p\n\nfunc f(done func()) {\n\tdefer done()\n}\n",
+			kind: mutant.RemoveStatements,
+			want: "package p\n\nfunc f(done func()) {\n\tif !_gomagiOn(1) { defer done() }\n}\n",
+		},
+		{
+			name: "a string becomes a call in its own type",
+			src:  "package p\n\ntype key string\n\nfunc f() key {\n\treturn \"id\"\n}\n",
+			kind: mutant.ChangeStrings,
+			want: "package p\n\ntype key string\n\nfunc f() key {\n\treturn _gomagiStr[key](1, \"id\", \"\")\n}\n",
+		},
+		{
+			name: "a boolean literal is forced to the other",
+			src:  "package p\n\nfunc f() bool {\n\treturn true\n}\n",
+			kind: mutant.InvertBooleans,
+			want: "package p\n\nfunc f() bool {\n\treturn _gomagiForce(0, 1, true)\n}\n",
 		},
 	}
 	for _, c := range cases {
@@ -1001,7 +1100,130 @@ func valid(ok bool) bool {
 
 func wanted(a, b bool) bool { return a || b }
 `
-	for _, kind := range []mutant.Kind{mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot} {
-		checkEveryRewrite(t, src, kind)
+	checkEveryRewrite(t, src, mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot)
+}
+
+// TestRewriteLiteralSitesCompile changes numbers, booleans and strings
+// where Go puts them: typed and untyped contexts, a shift, a slice expression, a case, a
+// map key, a float, a package variable, a function literal, a call and a
+// named string type.
+func TestRewriteLiteralSitesCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+type level uint8
+
+var start = 3
+
+func pick(n int, b []byte, m map[int]string, l level) (string, error) {
+	x := 1 << n
+	y := uint64(1) << 63
+	if l > 200 {
+		return "", fmt.Errorf("level %d over %d", l, 200)
 	}
+	switch n {
+	case 2:
+		n += 4
+	}
+	m[7] = "seven"
+	scale := func(f float64) float64 { return f * 0.5 }
+	_ = scale(2)
+	_ = b[1:3]
+	var on = false
+	if !on {
+		return fmt.Sprint(x, y, start, true), nil
+	}
+	return "", nil
+}
+
+func exact() float32 { return 16777217 }
+
+func ops(a, b int, f float64, u uint8, s string) (int, float64, uint8, bool) {
+	a += b
+	a %= 3
+	f *= 2
+	u ^= 1
+	u &^= u | 2
+	return a%b + a/b, f / 2, u & 7, s < "m" || a == b || f != 1
+}
+
+type options struct {
+	name string
+	ctx  context.Context
+}
+
+func flows(ctx context.Context, xs []int, ch chan int, done func()) (o options, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("flows: %w", errors.New("panic"))
+		}
+	}()
+	go func() {
+		ch <- len(xs)
+	}()
+	defer done()
+	for range xs {
+		break
+	}
+	select {
+	case v := <-ch:
+		xs = append(xs, v)
+	case ch <- 1:
+	default:
+	}
+	for len(xs) > 3 {
+		xs = xs[1:]
+	}
+	o = options{name: "x", ctx: ctx}
+	use(ctx)
+	return o, nil
+}
+
+func use(ctx context.Context) {}
+
+func send(ch chan int, done func()) error {
+	defer done()
+	go done()
+	ch <- 1
+	var err error
+	return err
+}
+
+type tag string
+
+func known(t tag) bool {
+	switch t {
+	case "a", "b":
+		return true
+	}
+	return t == "" || t+"x" == tag("yx")
+}
+`
+	checkEveryRewrite(t, src, mutant.Optional...)
+}
+
+// TestRewriteZeroValuesBesideAParameterNamedNew: go-chi/chi names a
+// parameter new, which the *new(T) of a zero return named, so the rewrite
+// did not compile and the package's sites compiled one at a time.
+func TestRewriteZeroValuesBesideAParameterNamedNew(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type pair struct{ a, b string }
+
+func rewrite(old, new string) (string, error) {
+	return old + new, nil
+}
+
+func both(old, new string) pair {
+	return pair{a: old, b: new}
+}
+`
+	checkEveryRewrite(t, src, mutant.ZeroReturns, mutant.ZeroFields)
 }

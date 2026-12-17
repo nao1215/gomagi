@@ -2,11 +2,13 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -87,6 +89,118 @@ func TestRunKillsElsewhereAlikeFromTheCache(t *testing.T) {
 	}
 }
 
+// TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache: with both results
+// read back from the cache, the outcome of running limit's survivors with
+// price's tests is read back too, so an emptied entry leaves them as they
+// were; once what those runs read or price's code changes, they run again.
+func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
+	t.Parallel()
+	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
+	runElsewhereIn(t, dir, Options{CacheDir: cache})
+	stored, err := filepath.Glob(filepath.Join(cache, "elsewhere-*.json"))
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored runs elsewhere: %v %v", stored, err)
+	}
+	b, err := os.ReadFile(stored[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e elsewhereEntry
+	if err := json.Unmarshal(b, &e); err != nil || e.InputsHash == "" {
+		t.Fatalf("stored entry %s: %v", b, err)
+	}
+	killed := slices.Sorted(maps.Keys(e.Kills))
+	if len(killed) != 2 {
+		t.Fatalf("stored kills %v, want two", e.Kills)
+	}
+	e.Kills = map[int][]string{}
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	unkilled := map[string]string{"8:11 ARITHMETIC_BASE -": "LIVED", "14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED", "14:7 CONDITIONALS_NEGATION >=": "NOT COVERED"}
+	got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
+	if !maps.Equal(got, unkilled) {
+		t.Errorf("cached run: got %v, want %v\n%s", got, unkilled, strings.Join(progress, "\n"))
+	}
+	// One mutant to run again runs, and only it: the other stays as stored.
+	e.Again = killed[:1]
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, progress = runElsewhereIn(t, dir, Options{CacheDir: cache})
+	if n := countValues(got, "KILLED example.com/elsewhere/price TestDiscount"); n != 1 {
+		t.Errorf("one to run again: %d killed by price, want 1: %v\n%s", n, got, strings.Join(progress, "\n"))
+	}
+	if b, err = os.ReadFile(stored[0]); err != nil {
+		t.Fatal(err)
+	}
+	var again elsewhereEntry
+	if err := json.Unmarshal(b, &again); err != nil || len(again.Again) != 0 || len(again.Kills) != 1 {
+		t.Errorf("entry after running again: %s %v", b, err)
+	}
+	// What the runs read differs from what is stored: they run again.
+	e.InputsHash = "stale"
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {
+		t.Errorf("changed inputs: got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+	f := filepath.Join(dir, "price", "price.go")
+	src, err := os.ReadFile(f) // #nosec G304 -- a file of the fixture copy
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f, append(src, "\n// changed\n"...), 0o600); err != nil { // #nosec G703 -- a file of the fixture copy
+		t.Fatal(err)
+	}
+	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {
+		t.Errorf("after a change: got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
+// TestRunRunsSurvivorsElsewhereAgainAfterThePackagesReadOtherInputs: a
+// stored outcome made when the tests of either package read other inputs
+// than their results read back from the cache now is not read, though its
+// own runs' inputs are unchanged. It stands for an outcome left from before
+// the inputs changed, by a run whose refresh of it then failed.
+func TestRunRunsSurvivorsElsewhereAgainAfterThePackagesReadOtherInputs(t *testing.T) {
+	t.Parallel()
+	dir, cache := copyFixture(t, "elsewhere"), t.TempDir()
+	runElsewhereIn(t, dir, Options{CacheDir: cache})
+	stored, err := filepath.Glob(filepath.Join(cache, "elsewhere-*.json"))
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored runs elsewhere: %v %v", stored, err)
+	}
+	b, err := os.ReadFile(stored[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e elsewhereEntry
+	if err := json.Unmarshal(b, &e); err != nil || e.Results == "" {
+		t.Fatalf("stored entry %s: %v", b, err)
+	}
+	e.Kills, e.Results = map[int][]string{}, "other inputs"
+	if b, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache}); !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
 // TestRunKillsElsewhereAlikeWhenTheCacheLacksASite: the first run leaves
 // out Floor, so what the cache keeps of price's tests names no site of it.
 // price's result still comes from the cache the second time, and its tests
@@ -115,6 +229,27 @@ func TestRunKillsElsewhereAlikeWhenTheImporterHasNoMutants(t *testing.T) {
 	got, progress := runElsewhereIn(t, copyFixture(t, "elsewhere"), Options{Include: notPrice})
 	if !maps.Equal(got, elsewhereWant) {
 		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+}
+
+// TestRunUndoesWhatTheUnmeasuredTestsOfAnImporterWrite: price has no
+// mutants, so its tests are not measured one by one, and the whole suite
+// runs once to see what it reaches of limit before the survivors run with
+// it. The file a test of price writes then goes too.
+func TestRunUndoesWhatTheUnmeasuredTestsOfAnImporterWrite(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	save := "package price\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestSave(t *testing.T) {\n\tif err := os.WriteFile(\"saved\", []byte(\"saved\"), 0o600); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "price", "save_test.go"), []byte(save), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notPrice := func(file string, _ int) bool { return !strings.Contains(filepath.ToSlash(file), "/price/") }
+	got, progress := runElsewhereIn(t, dir, Options{Include: notPrice})
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "price", "saved")); !os.IsNotExist(err) {
+		t.Errorf("the file price's tests saved is still there: %v\n%s", err, strings.Join(progress, "\n"))
 	}
 }
 
@@ -393,4 +528,87 @@ func TestMarkKillsCountsAMutantOnce(t *testing.T) {
 	if note := "m/p: the survivors did not run with the tests of m/b: boom"; !slices.Contains(progress.lines, note) {
 		t.Errorf("the progress lacks %q: %v", note, progress.lines)
 	}
+}
+
+// TestRunElsewhereOnceRunsASlowedRunAgain: a run of a survivor with the
+// tests of another package that a busy machine slowed past its limit runs
+// again with a longer one, as a run of its own package's tests does; one
+// that hits that too is counted, so the run notes it.
+func TestRunElsewhereOnceRunsASlowedRunAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name     string
+		script   string
+		timedOut bool
+		counted  int64
+	}{
+		{"a run that ends within the longer limit stands", "if [ -e once ]; then sleep 0.6; exit 1; fi; : > once; exec sleep 5", false, 0},
+		{"a run that hits the longer limit too is counted", "exec sleep 5", true, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(Options{}, "", 1)
+			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
+			run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", c.script}, Timeout: 300 * time.Millisecond}
+			res, _, err := r.runElsewhereOnce(context.Background(), &unit{pool: r.pool}, run, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.TimedOut != c.timedOut || r.elsewhereTimedOut.Load() != c.counted {
+				t.Errorf("timed out %t, counted %d; want %t and %d", res.TimedOut, r.elsewhereTimedOut.Load(), c.timedOut, c.counted)
+			}
+		})
+	}
+}
+
+// TestRunElsewhereMarksATimedOutMutantToRunAgain: a survivor whose run with
+// the tests of another package hits its time limit kills nothing and is
+// named to run again, so a stored outcome does not keep it.
+func TestRunElsewhereMarksATimedOutMutantToRunAgain(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	bin := filepath.Join(t.TempDir(), "slow.test")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil { // #nosec G306 -- a script the test runs
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		slowed bool
+		want   []int
+	}{
+		{"a run a busy machine may have slowed runs again", true, []int{7}},
+		{"a run that blocked does not run again", false, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(Options{}, "", 1)
+			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return c.slowed }
+			u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
+			kills, err := r.runElsewhere(context.Background(), u, gotool.TestDeps{Dir: t.TempDir()}, bin, elsewhereJob{id: 7, timeout: 100 * time.Millisecond})
+			if err != nil || kills != nil {
+				t.Fatalf("runElsewhere = %v, %v; want no kills", kills, err)
+			}
+			if !slices.Equal(u.again, c.want) {
+				t.Errorf("again = %v, want %v", u.again, c.want)
+			}
+		})
+	}
+}
+
+// countValues returns how many values of m are v.
+func countValues(m map[string]string, v string) int {
+	n := 0
+	for _, x := range m {
+		if x == v {
+			n++
+		}
+	}
+	return n
 }

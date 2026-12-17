@@ -262,6 +262,9 @@ func edits(s *mutant.Site) []edit {
 	}
 	op := edit{offset: s.OpOffset, class: replace, span: span, cut: len(s.Op.String())}
 	ids := idList(s.Mutants)
+	if s.Wide() {
+		return wideEdits(s, op, span)
+	}
 	switch s.Shape {
 	case mutant.ShapeOrdered:
 		op.text = ","
@@ -303,10 +306,44 @@ func edits(s *mutant.Site) []edit {
 		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "if !_gomagiOn(" + ids + ") { "}, {offset: s.End, class: closer, span: span + 1, text: " }"}}
 	case mutant.ShapeReturn:
 		return []edit{ins(s.Start, prefix, "if _gomagiOn("+ids+") { return "+s.Zero+" }; ")}
-	case mutant.ShapeForce, mutant.ShapeNot:
-		return conditionEdits(s, op, span)
+	case mutant.ShapeForce, mutant.ShapeNot, mutant.ShapeNumber, mutant.ShapeString, mutant.ShapeNilError:
+		return valueEdits(s, op, span)
+	default:
+		return flowEdits(s, span)
 	}
-	return nil
+}
+
+// flowEdits returns the edits of a site s of a shape that wraps a value or
+// a call or changes where the code goes, spanning span bytes.
+func flowEdits(s *mutant.Site, span int) []edit {
+	ids := idList(s.Mutants)
+	switch s.Shape {
+	case mutant.ShapeZero:
+		// A site of the same span, such as a string, lies inside.
+		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: helper("_gomagiZero", s.TypeArg) + "(" + ids + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
+	case mutant.ShapeRepanic:
+		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "_gomagiRepanic(" + ids + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
+	case mutant.ShapeRunNow:
+		keyword, _, _ := strings.Cut(s.Text, " ")
+		if s.Split == 0 {
+			return []edit{{offset: s.Start, class: prefix, span: span, text: "if _gomagiOn(" + ids + ") { " + s.Zero + " } else { "}, {offset: s.End, class: closer, span: span, text: " }"}}
+		}
+		return []edit{
+			{offset: s.Start, class: replace, span: span, cut: s.OpOffset - s.Start, text: "{ _gomagiF := "},
+			{offset: s.Split, class: replace, span: span, cut: s.End - s.Split, text: "; if _gomagiOn(" + ids + ") { _gomagiF() } else { " + keyword + " _gomagiF() } }"},
+		}
+	case mutant.ShapeBreak:
+		return []edit{{offset: s.Split, class: prefix, span: span, text: "if _gomagiOn(" + ids + ") { break }; "}}
+	case mutant.ShapeDefault:
+		label := "_gomagiS" + ids
+		return []edit{
+			{offset: s.Start, class: prefix, span: span, text: label + ": "},
+			{offset: s.Split, class: prefix, span: span, text: " if _gomagiOn(" + ids + ") { _gomagiYield(); goto " + label + " };"},
+		}
+	default:
+		// edits handles the other shapes.
+		return nil
+	}
 }
 
 // assignEdits returns the edits of a ShapeAssign site s, whose operator
@@ -326,12 +363,44 @@ func assignEdits(s *mutant.Site, op edit, span int) []edit {
 	return []edit{{offset: s.Start, class: prefix, span: span, text: name + "(" + ids + ", &("}, op, {offset: s.End, class: closer, span: span, text: ")"}}
 }
 
-// conditionEdits returns the edits of a ShapeForce or a ShapeNot site s,
-// whose operator edit is op and whose expression spans span bytes.
-func conditionEdits(s *mutant.Site, op edit, span int) []edit {
+// valueEdits returns the edits of a site s whose mutants replace a value:
+// a ShapeForce, a ShapeNot, a ShapeNumber, a ShapeString or a
+// ShapeNilError site, whose operator edit is op
+// and whose expression spans span bytes.
+func valueEdits(s *mutant.Site, op edit, span int) []edit {
 	if s.Shape == mutant.ShapeNot {
 		op.text = "_gomagiNot(" + idList(s.Mutants) + ", "
 		return []edit{op, {offset: s.End, class: closer, span: span, text: ")"}}
+	}
+	if s.Shape == mutant.ShapeNilError {
+		return []edit{{offset: s.Start, class: prefix, span: span, text: "_gomagiNilErr(" + idList(s.Mutants) + ", "}, {offset: s.End, class: closer, span: span, text: ")"}}
+	}
+	if s.Shape == mutant.ShapeString {
+		// Each mutant wraps the one before it, so the active one decides.
+		var open, shut strings.Builder
+		for i, m := range s.Mutants {
+			open.WriteString(helper("_gomagiStr", s.TypeArg) + "(" + strconv.Itoa(s.Mutants[len(s.Mutants)-1-i].ID) + ", ")
+			shut.WriteString(", " + m.Forced + ")")
+		}
+		return []edit{{offset: s.Start, class: prefix, span: span, text: open.String()}, {offset: s.End, class: closer, span: span, text: shut.String()}}
+	}
+	if s.Shape == mutant.ShapeNumber {
+		// The changed values are constant expressions, as in a separate
+		// build: the compiler computes them exactly before it rounds them to
+		// the literal's type. A value left out is the literal itself.
+		up, down, zero := 0, 0, 0
+		more, less := s.Text, s.Text
+		for _, m := range s.Mutants {
+			switch m.To {
+			case token.ADD:
+				up, more = m.ID, s.Text+" + 1"
+			case token.SUB:
+				down, less = m.ID, s.Text+" - 1"
+			default:
+				zero = m.ID
+			}
+		}
+		return []edit{{offset: s.Start, class: prefix, span: span, text: helper("_gomagiNum", s.TypeArg) + "(" + strconv.Itoa(up) + ", " + strconv.Itoa(down) + ", " + strconv.Itoa(zero) + ", "}, {offset: s.End, class: closer, span: span, text: ", " + more + ", " + less + ")"}}
 	}
 	// The site of the operator that makes the value, such as a < b or
 	// a && b, has the same span: one more byte puts the call around it.
@@ -344,6 +413,45 @@ func conditionEdits(s *mutant.Site, op edit, span int) []edit {
 		}
 	}
 	return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "_gomagiForce(" + strconv.Itoa(t) + ", " + strconv.Itoa(f) + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
+}
+
+// wideEdits returns the edits of a site s that holds mutants of the
+// mutant.WideKinds, whose operator edit is op and whose expression or
+// statement spans span bytes: one helper of the operator's family takes the
+// number of the original operator and the ID of the mutant of each other
+// one, 0 for an operator s does not make.
+func wideEdits(s *mutant.Site, op edit, span int) []edit {
+	family, name := mutant.ArithmeticOps, "_gomagiArith"
+	switch {
+	case slices.Contains(mutant.CompareOps, s.Op):
+		family, name = mutant.CompareOps, "_gomagiCompare"
+	case slices.Contains(mutant.BitwiseOps, mutant.OperatorOf(s.Op)):
+		family, name = mutant.BitwiseOps, "_gomagiBits"
+	case mutant.OperatorOf(s.Op) == token.REM || slices.ContainsFunc(s.Mutants, func(m mutant.Mutant) bool { return mutant.OperatorOf(m.To) == token.REM }):
+		name = "_gomagiArithInt"
+	}
+	ids := make([]string, len(family))
+	rem := "0"
+	for i, o := range family {
+		ids[i] = "0"
+		for _, m := range s.Mutants {
+			if mutant.OperatorOf(m.To) == o {
+				ids[i] = strconv.Itoa(m.ID)
+			}
+		}
+	}
+	for _, m := range s.Mutants {
+		if m.Kind == mutant.RemoveSelfAssignments {
+			rem = strconv.Itoa(m.ID)
+		}
+	}
+	args := strconv.Itoa(slices.Index(family, mutant.OperatorOf(s.Op))) + ", [" + strconv.Itoa(len(family)) + "]int{" + strings.Join(ids, ", ") + "}, "
+	if s.Shape == mutant.ShapeAssign {
+		op.text = "),"
+		return []edit{{offset: s.Start, class: prefix, span: span, text: name + "Assign(" + args + rem + ", &("}, op, {offset: s.End, class: closer, span: span, text: ")"}}
+	}
+	op.text = ","
+	return []edit{{offset: s.Start, class: prefix, span: span, text: helper(name, s.TypeArg) + "(" + args}, op, {offset: s.End, class: closer, span: span, text: ")"}}
 }
 
 func helper(name, typeArg string) string {

@@ -24,8 +24,11 @@ func (f *finder) forced(n ast.Node, stack []ast.Node) (Site, bool) {
 		}
 		return Site{}, false
 	}
-	if f.condition(e, stack) && slices.Contains(f.optional, ForceConditions) {
-		_, loop := stack[len(stack)-1].(*ast.ForStmt)
+	if !f.condition(e, stack) {
+		return Site{}, false
+	}
+	_, loop := stack[len(stack)-1].(*ast.ForStmt)
+	if slices.Contains(f.optional, ForceConditions) || (loop && slices.Contains(f.optional, ForceLoops)) {
 		return f.forceCondition(e, stack, loop)
 	}
 	return Site{}, false
@@ -56,18 +59,24 @@ func (f *finder) taglessCase(c *ast.CaseClause, e ast.Expr, stack []ast.Node) bo
 }
 
 // forceCondition makes the condition e true and false, leaving out the
-// value a constant condition has already. The condition of a loop only
-// becomes false: a loop whose condition is true would not end, and
-// go-mutesting, ooze and StrykerJS force a loop condition only to false.
+// value a constant condition has already. ForceConditions makes the
+// condition of a loop only false: a loop whose condition is true ends only
+// by a break or a return, and go-mutesting, ooze and StrykerJS force a loop
+// condition only to false. ForceLoops makes it true, as gomu does; a loop
+// that then does not end is stopped as an endless loop.
 func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, bool) {
 	s := f.forceSite(e, stack)
 	s.Text = shorten(f.source(e))
 	v := f.info.Types[e].Value
 	for _, to := range []bool{true, false} {
-		if (v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) == to) || (loop && to) {
+		kind := ForceConditions
+		if loop && to {
+			kind = ForceLoops
+		}
+		if (v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) == to) || !slices.Contains(f.optional, kind) {
 			continue
 		}
-		s.Mutants = append(s.Mutants, Mutant{Kind: ForceConditions, Forced: forcedText(to)})
+		s.Mutants = append(s.Mutants, Mutant{Kind: kind, Forced: forcedText(to)})
 	}
 	return s, len(s.Mutants) > 0
 }

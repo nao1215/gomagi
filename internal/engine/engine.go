@@ -227,13 +227,17 @@ const (
 // reachedEffect is the Effect of a mutant of kind k the recorder noted.
 func reachedEffect(k mutant.Kind) Effect {
 	switch k {
-	case mutant.RemoveCalls, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical:
+	case mutant.RemoveCalls, mutant.RemoveStatements, mutant.RunNow, mutant.BreakRanges, mutant.IgnoreRecovers, mutant.RemoveSelectCases, mutant.RemoveBlocks, mutant.ZeroReturns, mutant.RemoveAssignments, mutant.InvertLoopCtrl, mutant.InvertLogical,
+		// The recorder notes a zeroed field or context wherever it runs,
+		// whether or not the value was zero already.
+		mutant.ZeroFields, mutant.NilContexts:
 		return EffectRan
 	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
 		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
 		// A forced condition or operand and a dropped ! are noted only
 		// where the value they give differs from the original's.
-		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot:
+		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings, mutant.NilErrors,
+		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise, mutant.ForceLoops, mutant.UnwrapErrors:
 	}
 	return EffectChanged
 }
@@ -314,7 +318,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	listing, stopListing := context.WithCancel(ctx)
 	defer stopListing()
 	testers := listTesters(listing, o)
-	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
+	pkgs, err := loadPackages(ctx, o, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -353,6 +357,22 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	r.noteRetries()
 	return results, errors.Join(blameRemovedWork(tmp, failures)...)
+}
+
+// loadPackages loads the packages of o's patterns. No package has started
+// yet, so the note on a stall cannot name this wait: a load that takes a
+// minute says so on its own.
+func loadPackages(ctx context.Context, o Options, keep load.Filter) ([]load.Package, error) {
+	loaded := make(chan struct{})
+	defer close(loaded)
+	go func() {
+		select {
+		case <-loaded:
+		case <-time.After(stallAfter):
+			o.Observer.Note("loading the packages with go list has taken a minute and goes on")
+		}
+	}()
+	return load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
 }
 
 // workDirs makes the two directories of a run in the temporary directory:
@@ -532,6 +552,22 @@ type runner struct {
 	// tests reached of the other packages they link, under reachMu.
 	reachMu sync.Mutex
 	reach   map[string]*testerReach
+	// elsewhereTimedOut counts the runs of survivors with the tests of
+	// another package that hit the time limit.
+	elsewhereTimedOut atomic.Int64
+	// keys holds, by import path, the cache key of each package's result,
+	// under keysMu.
+	keysMu sync.Mutex
+	keys   map[string]resultKey
+}
+
+// resultKey is the cache key of a package's result, whether this run read
+// the result back, every input its tests read being as it was, and the
+// digest of those inputs in the result stored under the key.
+type resultKey struct {
+	key    string
+	reused bool
+	inputs string
 }
 
 // newRunner returns the runner of a run over the given number of packages,
@@ -747,7 +783,10 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		r.started(u, Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil
 	}
+	keyed := u.track("computing the cache key")
 	key, cached, ok := r.fromCache(ctx, u)
+	keyed()
+	r.keepKey(p.ImportPath, key, ok, cached.InputsHash)
 	if ok && len(cached.Again) == 0 {
 		r.restoreReach(ctx, u, cached.Reach)
 		r.replay(u, cached.Result)
@@ -776,9 +815,12 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		r.note(u, "%s: not stored in the cache: a test process without a mutant ended without logging what its tests read", p.ImportPath)
 	default:
 		slices.Sort(u.again)
-		if err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again), r.cacheReach(u)); err != nil {
+		inputs, err := r.storeCached(key, p.ModuleDir, res, u.inputs, slices.Compact(u.again), r.cacheReach(u))
+		if err != nil {
 			r.note(u, "%s: could not store the result in the cache: %v", p.ImportPath, err)
+			break
 		}
+		r.keepKey(p.ImportPath, key, ok, inputs)
 		if err := r.storeMutants(u, res); err != nil {
 			r.note(u, "%s: could not store the mutants in the cache: %v", p.ImportPath, err)
 		}
@@ -853,7 +895,25 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	}
 	res.Build = time.Since(start)
 
-	start = time.Now()
+	// What the tests write into the package directory, with a mutant or
+	// without one, goes when the package is done, so the next run finds the
+	// directory it hashed for the cache key.
+	g, err := r.guardDir(u.work, p.Dir, p.ImportPath)
+	if err != nil {
+		return res, err
+	}
+	res, err = r.measureAndMutate(ctx, u, g, res)
+	undone, undoErr := g.undo()
+	r.reportUndone(u, g, undone)
+	return res, errors.Join(err, undoErr)
+}
+
+// measureAndMutate runs the tests of u without a mutant, then its mutants.
+// The builds of the mutants move the Go files written into the package
+// directory, so g guards them from the first mutant on.
+func (r *runner) measureAndMutate(ctx context.Context, u *unit, g *guard, res Package) (Package, error) {
+	p := u.pkg
+	start := time.Now()
 	if err := r.measureUnswitched(ctx, u); err != nil {
 		return res, err
 	}
@@ -877,19 +937,13 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	})
 
 	start = time.Now()
-	g, err := r.guardDir(u.work, p.Dir, p.ImportPath)
-	if err != nil {
-		return res, err
-	}
 	u.guard = g
 	mutants, err := r.mutate(ctx, u)
 	res.Mutants = mutants
 	res.Hints = u.hints(mutants)
 	res.Mutation = time.Since(start)
 	res.Builds, res.Runs = int(u.builds.Load()), int(u.starts.Load())
-	undone, undoErr := g.undo()
-	r.reportUndone(u, undone)
-	return res, errors.Join(err, undoErr)
+	return res, err
 }
 
 // guardDir records the files of dir, the directory of the package
@@ -903,11 +957,11 @@ func (r *runner) guardDir(work, dir, importPath string) (*guard, error) {
 	return snapshot(dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(importPath)))
 }
 
-// reportUndone notes what the mutants of a package wrote into its directory
-// and what gomagi did about it.
-func (r *runner) reportUndone(u *unit, d undone) {
+// reportUndone notes what the tests of a package wrote into its directory,
+// which g guarded, and what gomagi did about it.
+func (r *runner) reportUndone(u *unit, g *guard, d undone) {
 	if n := len(d.Removed) + len(d.Restored); n > 0 {
-		r.note(u, "%s: the mutants wrote into the package directory; removed %s, restored %s",
+		r.note(u, "%s: the tests wrote into the package directory; removed %s, restored %s",
 			u.pkg.ImportPath, listOrNone(d.Removed), listOrNone(d.Restored))
 	}
 	if len(d.Kept) > 0 {
@@ -915,7 +969,7 @@ func (r *runner) reportUndone(u *unit, d undone) {
 	}
 	if len(d.Moved) > 0 {
 		r.note(u, "%s: the mutants wrote Go files into the package directory; moved %s to %s",
-			u.pkg.ImportPath, listOrNone(d.Moved), u.guard.moveTo)
+			u.pkg.ImportPath, listOrNone(d.Moved), g.moveTo)
 	}
 }
 
@@ -1007,7 +1061,10 @@ func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) 
 	go func() {
 		// The packages the tests link are instrumented too, so the same
 		// runs tell which of these tests reach the sites of each.
-		if u.linked = r.linkedTo(ctx, u.pkg); len(u.linked) > 0 {
+		listed := u.track("waiting for go list on the test binaries")
+		u.linked = r.linkedTo(ctx, u.pkg)
+		listed()
+		if len(u.linked) > 0 {
 			o.CoverPkg = strings.Join(append([]string{u.pkg.ImportPath}, u.linked...), ",")
 			r.reachMu.Lock()
 			r.reachOf(u.pkg.ImportPath)
@@ -3491,6 +3548,13 @@ func (u *unit) launch(ctx context.Context, run gotool.Run, mutant int) (gotool.R
 	case err != nil || stopped(res):
 		// One gomagi stopped for its time or memory never flushed its log,
 		// and its outcome comes from the mutant's own behavior.
+	case res.ExitCode != 0:
+		// One the mutant made crash, as a panic does, failed by the
+		// mutant's own behavior too: until the mutated code ran, its tests
+		// read what they read without the mutant, which the inputs hold.
+		// One that crashed without a mutant, as tests that depend on the
+		// order they run in do when only some of them run, read nothing
+		// the run of the whole suite without a mutant did not log.
 	case mutant != 0:
 		// The process ended on its own without a log, as one whose test
 		// panics does: what the mutant made it read is unknown, so the
