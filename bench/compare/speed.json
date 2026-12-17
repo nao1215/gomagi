@@ -28,7 +28,7 @@
     "killed": 3039
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 861.52,
@@ -56,7 +56,7 @@
     "killed": 442
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "ok",
     "seconds": 483.87,
@@ -97,7 +97,7 @@
     "killed": 2757
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 1610.55,
@@ -123,7 +123,7 @@
     "killed": 340
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "ok",
     "seconds": 331.7,
@@ -164,7 +164,7 @@
     "killed": 1195
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 923.26,
@@ -192,7 +192,7 @@
     "killed": 148
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "ok",
     "seconds": 202.9,
@@ -233,7 +233,7 @@
     "killed": 1314
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 454.59000000000003,
@@ -261,7 +261,7 @@
     "killed": 216
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "ok",
     "seconds": 113.4,
@@ -302,7 +302,7 @@
     "killed": 4757
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 1453.36,
@@ -330,10 +330,12 @@
     "killed": 618
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
-    "state": "no report",
-    "seconds": 240.67
+    "state": "ok",
+    "seconds": 240.67,
+    "mutants": 1988,
+    "killed": 1678
    },
    "cached": {
     "state": "no cache"
@@ -343,7 +345,10 @@
  "uuid": {
   "gomagi, 11 kinds": {
    "first": {
-    "state": "not run"
+    "state": "ok",
+    "seconds": 10.32,
+    "mutants": 205,
+    "killed": 163
    },
    "cached": {
     "state": "not run"
@@ -363,7 +368,7 @@
     "killed": 1231
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 641.0,
@@ -385,7 +390,7 @@
     "state": "not run"
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "not run"
    },
@@ -417,7 +422,7 @@
     "killed": 3341
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "ok",
     "seconds": 1789.31,
@@ -439,7 +444,7 @@
     "state": "not run"
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "not run"
    },
@@ -471,7 +476,7 @@
     "killed": 5273
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "did not finish"
    },
@@ -487,7 +492,7 @@
     "state": "not run"
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "not run"
    },
@@ -519,7 +524,7 @@
     "killed": 2585
    }
   },
-  "gomu main, 26 kinds": {
+  "gomu main, 22 kinds": {
    "first": {
     "state": "over 60m"
    },
@@ -535,7 +540,7 @@
     "state": "not run"
    }
   },
-  "go-mutesting 2.10.48, 28 kinds": {
+  "go-mutesting 2.10.48, 21 kinds": {
    "first": {
     "state": "not run"
    },

@@ -28,9 +28,9 @@ MODULES = ["cobra", "pflag", "logrus", "mux", "toml", "uuid", "zap", "gin", "chi
 TOOLS = [
     ("gomagi, 11 kinds", "gomagi-default-full", "gomagi-default-cached"),
     ("gomagi, 34 kinds", "gomagi-full", "gomagi-cached"),
-    ("gomu main, 26 kinds", "gomu-main-full", "gomu-main-cached"),
+    ("gomu main, 22 kinds", "gomu-main-full", "gomu-main-cached"),
     ("gremlins 0.9.2, 11 kinds", "gremlins-full", "gremlins-cached"),
-    ("go-mutesting 2.10.48, 28 kinds", "mutesting-full", None),
+    ("go-mutesting 2.10.48, 21 kinds", "mutesting-full", None),
 ]
 GOMAGI = {"gomagi, 34 kinds", "gomagi, 11 kinds"}
 
@@ -135,7 +135,7 @@ def cell(m):
 CONDITIONS = [
     "Conditions:",
     "",
-    "- Kinds: how many kinds of mutant the tool makes in full or in part, as Kinds of mutant counts them. gomu's mutants leave out those the compiler rejects, as the other tools do.",
+    "- Kinds: the kinds of mutant a tool makes in full, as Kinds of mutant counts them; gomu also makes 4 kinds and go-mutesting 7 kinds only in some places. gomu's mutants leave out those the compiler rejects, as the other tools do.",
     "- Machine: AMD Ryzen AI MAX+ 395 with 64 GB of memory, Ubuntu 26.04.1 LTS, Linux 7.0, go1.26.11.",
     "- Every run: pinned to CPUs 0-7 with taskset, four workers, one run at a time once the load average fell below 1.5, at most 60 minutes, 8 GiB of virtual memory per process and 15 GiB per run.",
     "- gomagi with 11 kinds: d16e994, the code of v0.8.0 (cobra with 56bfa6b, which differs only in progress notes). gomagi with all 34 kinds (`--include-mutators all`): fb6293b, and 61a3cb5 for gin.",
