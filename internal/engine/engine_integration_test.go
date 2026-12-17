@@ -54,6 +54,21 @@ func slot() func() {
 // status by its place and change.
 func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	t.Helper()
+	mutants, err := runMutants(t, fixture, o)
+	if err != nil {
+		return nil, err
+	}
+	got := map[string]Status{}
+	for _, m := range mutants {
+		got[place(m)+" "+m.To] = m.Status
+	}
+	return got, nil
+}
+
+// runMutants runs gomagi on a copy of fixture with o and returns the
+// mutants of every package it finished.
+func runMutants(t *testing.T, fixture string, o Options) ([]Mutant, error) {
+	t.Helper()
 	defer slot()()
 	dir := copyFixture(t, fixture)
 	o.Dir, o.Patterns, o.MemoryLimit = dir, []string{"."}, 1<<30
@@ -75,13 +90,11 @@ func run(t *testing.T, fixture string, o Options) (map[string]Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	got := map[string]Status{}
+	var mutants []Mutant
 	for _, p := range pkgs {
-		for _, m := range p.Mutants {
-			got[place(m)+" "+m.To] = m.Status
-		}
+		mutants = append(mutants, p.Mutants...)
 	}
-	return got, nil
+	return mutants, nil
 }
 
 // metamorphic runs fixture eight times, each in its own copy, and checks
@@ -700,15 +713,19 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 			always = append(always, k.Kind)
 		}
 	}
+	// A mutant rebuilt alone has a rewrite that did not compile, which
+	// --verify cannot see, as it compares the outcomes only.
 	seen := map[mutant.Kind]bool{}
 	for _, fixture := range []string{"ops", "statements", "flows", "calls"} {
-		got, err := run(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
+		mutants, err := runMutants(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
 		if err != nil {
 			t.Fatalf("%s: %v", fixture, err)
 		}
-		for place := range got {
-			fields := strings.Fields(place)
-			seen[mutant.Kind(fields[1])] = true
+		for _, m := range mutants {
+			seen[m.Kind] = true
+			if m.Rebuilt {
+				t.Errorf("%s: %s %s was rebuilt alone, not switched", fixture, place(m), m.To)
+			}
 		}
 	}
 	for _, k := range mutant.Optional {
@@ -722,7 +739,11 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 // check every place a kind of its own changes, so a mutant that lived would
 // be one switched or built wrong: a negated condition, a forced return, a
 // detached context, a removed break or continue, min and max or a library
-// call swapped, a buffered channel or an empty slice.
+// call swapped, a buffered channel or an empty slice. Every mutant is
+// switched at run time: one rebuilt alone would mean the rewritten source
+// did not compile, as when the empty slice of a named type returned as
+// []byte, or min of a type another package does not export, was spelled
+// wrong.
 func TestRunKillsEveryMutantOfTheCallsFixture(t *testing.T) {
 	t.Parallel()
 	kinds := []mutant.Kind{mutant.NegateConditions, mutant.TrueReturns, mutant.DetachContexts, mutant.RemoveLoopCtrl, mutant.SwapMinMax, mutant.SwapCalls, mutant.BufferChannels, mutant.EmptyReturns}
@@ -732,15 +753,15 @@ func TestRunKillsEveryMutantOfTheCallsFixture(t *testing.T) {
 			always = append(always, k.Kind)
 		}
 	}
-	got, err := run(t, "calls", Options{Enable: kinds, Disable: always})
+	mutants, err := runMutants(t, "calls", Options{Enable: kinds, Disable: always})
 	if err != nil {
 		t.Fatal(err)
 	}
 	seen := map[mutant.Kind]int{}
-	for place, status := range got {
-		seen[mutant.Kind(strings.Fields(place)[1])]++
-		if status != Killed {
-			t.Errorf("%s: %s, want KILLED", place, status)
+	for _, m := range mutants {
+		seen[m.Kind]++
+		if m.Status != Killed || m.Rebuilt {
+			t.Errorf("%s %s: %s, rebuilt alone %v, want KILLED and switched", place(m), m.To, m.Status, m.Rebuilt)
 		}
 	}
 	for _, k := range kinds {

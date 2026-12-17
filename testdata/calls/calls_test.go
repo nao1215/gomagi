@@ -73,3 +73,24 @@ func TestEvens(t *testing.T) {
 		t.Errorf("Evens(1, 2) = %v", got)
 	}
 }
+
+func TestBytes(t *testing.T) {
+	if got := Bytes(addr{1}); len(got) != 1 {
+		t.Errorf("Bytes = %v", got)
+	}
+}
+
+func TestContexts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	got := Contexts(ctx)
+	if len(got) != 1 || got[0].Err() == nil {
+		t.Errorf("Contexts = %v, want the canceled context", got)
+	}
+}
+
+func TestLowest(t *testing.T) {
+	if got := Lowest(); got != 1 {
+		t.Errorf("Lowest = %d, want 1", got)
+	}
+}

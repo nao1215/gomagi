@@ -9,6 +9,8 @@ import (
 	"context"
 	"math"
 	"strings"
+
+	"example.com/calls/inner"
 )
 
 // Sign names the sign of n.
@@ -89,4 +91,24 @@ func Evens(xs []int) []int {
 		}
 	}
 	return out
+}
+
+type addr []byte
+
+// Bytes returns a as the bytes it is made of, a value of a named type
+// returned as its underlying type.
+func Bytes(a addr) []byte {
+	return a
+}
+
+// Contexts returns ctx in a slice that append makes.
+func Contexts(ctx context.Context) []context.Context {
+	return append([]context.Context(nil), ctx)
+}
+
+// Lowest is the lower level of inner.Pair, which min takes of a type inner
+// does not export.
+func Lowest() int {
+	a, b := inner.Pair()
+	return int(min(a, b))
 }
