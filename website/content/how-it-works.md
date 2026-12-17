@@ -34,7 +34,7 @@ sequenceDiagram
             B-->>G: killed, or lived
         end
     end
-    G->>G: undo what the mutants wrote into the package directory
+    G->>G: undo what the tests wrote into the package directory
 ```
 
 1. gomagi replaces each operator it can mutate with a call to a small helper, keeping every line number and evaluating every operand once and in order. The rewritten files reach the compiler through `-overlay`, so nothing in your module changes. With no mutant selected the helpers do what the operator did, and the compiler inlines them all. Each function keeps its body as written beside the switched copy, which runs only when one of that function's mutants is active, so the rest of the package runs at its usual speed; a `//line` directive keeps the copy's positions those of the original. A test that builds the package with `go build` gets the same overlay through `GOFLAGS`.
@@ -90,4 +90,4 @@ Test binaries run in the package directory, as under `go test`.
 - A test that fails beside other processes but passes alone collides, for example by taking a fixed port. Mutants run without such tests, and a survivor then runs the whole suite alone with them. gomagi finds them by starting a copy of the suite 50ms after its first run without a mutant, so it can miss one: a colliding test shorter than that gap, or a copy that starts late on a busy machine, as when other jobs share a CI runner. A test it misses can fail beside a mutant's run and count as a kill. With `--workers 1` no two runs of a package overlap, so no test collides.
 - pgregory.net/rapid properties run with `RAPID_SHRINKTIME=0s`, `RAPID_SEED=1` unless you set one, and `RAPID_NOFAILFILE=true`, so they stay short and draw the same inputs in every run.
 
-Before a package's mutants run, gomagi records the files of its directory and of its non-package subdirectories such as `testdata`. After the last mutant it removes what appeared, restores what changed and names both. A new Go file, which may be yours, is moved instead to `gomagi/moved` in your cache directory, and one in the package directory itself is moved before the next build, since the package would not compile with it. A changed Go source file is only reported. Leave those directories alone until the package finishes.
+Before a package's tests first run, gomagi records the files of its directory and of its non-package subdirectories such as `testdata`. After the last mutant it removes what appeared, restores what changed and names both, whether a mutant or the tests without one wrote it, so the next run with `--cache` finds the files it hashed. A new Go file, which may be yours, is moved instead to `gomagi/moved` in your cache directory, and one in the package directory itself is moved before the next build, since the package would not compile with it. A changed Go source file is only reported. Leave those directories alone until the package finishes.

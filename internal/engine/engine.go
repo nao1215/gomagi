@@ -872,7 +872,25 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	}
 	res.Build = time.Since(start)
 
-	start = time.Now()
+	// What the tests write into the package directory, with a mutant or
+	// without one, goes when the package is done, so the next run finds the
+	// directory it hashed for the cache key.
+	g, err := r.guardDir(u.work, p.Dir, p.ImportPath)
+	if err != nil {
+		return res, err
+	}
+	res, err = r.measureAndMutate(ctx, u, g, res)
+	undone, undoErr := g.undo()
+	r.reportUndone(u, undone)
+	return res, errors.Join(err, undoErr)
+}
+
+// measureAndMutate runs the tests of u without a mutant, then its mutants.
+// The builds of the mutants move the Go files written into the package
+// directory, so g guards them from the first mutant on.
+func (r *runner) measureAndMutate(ctx context.Context, u *unit, g *guard, res Package) (Package, error) {
+	p := u.pkg
+	start := time.Now()
 	if err := r.measureUnswitched(ctx, u); err != nil {
 		return res, err
 	}
@@ -896,19 +914,13 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	})
 
 	start = time.Now()
-	g, err := r.guardDir(u.work, p.Dir, p.ImportPath)
-	if err != nil {
-		return res, err
-	}
 	u.guard = g
 	mutants, err := r.mutate(ctx, u)
 	res.Mutants = mutants
 	res.Hints = u.hints(mutants)
 	res.Mutation = time.Since(start)
 	res.Builds, res.Runs = int(u.builds.Load()), int(u.starts.Load())
-	undone, undoErr := g.undo()
-	r.reportUndone(u, undone)
-	return res, errors.Join(err, undoErr)
+	return res, err
 }
 
 // guardDir records the files of dir, the directory of the package
@@ -926,7 +938,7 @@ func (r *runner) guardDir(work, dir, importPath string) (*guard, error) {
 // and what gomagi did about it.
 func (r *runner) reportUndone(u *unit, d undone) {
 	if n := len(d.Removed) + len(d.Restored); n > 0 {
-		r.note(u, "%s: the mutants wrote into the package directory; removed %s, restored %s",
+		r.note(u, "%s: the tests wrote into the package directory; removed %s, restored %s",
 			u.pkg.ImportPath, listOrNone(d.Removed), listOrNone(d.Restored))
 	}
 	if len(d.Kept) > 0 {

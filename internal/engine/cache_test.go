@@ -276,6 +276,31 @@ func TestRunCachesAPackageWhoseMutantCrashesATest(t *testing.T) {
 	}
 }
 
+// TestRunCachesAPackageWhoseTestsWriteIntoItsDirectory: the test leaves a
+// file in the package directory even without a mutant. gomagi takes it
+// away again, so the next run finds the directory it hashed and reads the
+// result back.
+func TestRunCachesAPackageWhoseTestsWriteIntoItsDirectory(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "leftover")
+	cache := t.TempDir()
+	run := func() string {
+		t.Helper()
+		var progress notes
+		if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress}); err != nil {
+			t.Fatal(err)
+		}
+		return progress.String()
+	}
+	first := run()
+	if _, err := os.Stat(filepath.Join(dir, "saved")); !os.IsNotExist(err) {
+		t.Errorf("the file the tests saved is still in the package directory: %v\n%s", err, first)
+	}
+	if second := run(); !strings.Contains(second, "from the cache") {
+		t.Errorf("the second run did not read the result back:\n%s", second)
+	}
+}
+
 // statuses returns each mutant's place and outcome.
 func statuses(pkgs []Package) map[string]Status {
 	out := map[string]Status{}

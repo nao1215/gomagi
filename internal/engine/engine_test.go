@@ -708,9 +708,9 @@ func TestReportUndone(t *testing.T) {
 	r.reportUndone(u, undone{})
 	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Kept: []string{"p.go"}})
 	r.reportUndone(u, undone{Removed: []string{"out.txt"}, Restored: []string{"in.txt"}})
-	want := "example.com/p: the mutants wrote into the package directory; removed out.txt, restored nothing\n" +
+	want := "example.com/p: the tests wrote into the package directory; removed out.txt, restored nothing\n" +
 		"example.com/p: the mutants changed p.go; gomagi left them as they are\n" +
-		"example.com/p: the mutants wrote into the package directory; removed out.txt, restored in.txt"
+		"example.com/p: the tests wrote into the package directory; removed out.txt, restored in.txt"
 	if progress.String() != want {
 		t.Errorf("got\n%s\nwant\n%s", progress.String(), want)
 	}
