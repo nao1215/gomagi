@@ -1,0 +1,36 @@
+name: Code changed
+description: Says whether a pull request changes anything besides documentation, so the jobs that test the code can skip their work for one that does not.
+
+outputs:
+  code:
+    description: "true unless the event is a pull request whose changed files are all documentation"
+    value: ${{ steps.diff.outputs.code }}
+
+runs:
+  using: composite
+  steps:
+    - id: diff
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE: ${{ github.event.pull_request.base.sha }}
+      run: |
+        if [[ "$EVENT" != pull_request ]]; then
+          echo "code=true" >>"$GITHUB_OUTPUT"
+          exit 0
+        fi
+        git fetch --no-tags --depth=1 origin "$BASE"
+        # Documentation: Markdown, the website, the images and the
+        # benchmarks. make lint still checks the generated parts of it.
+        # Go files, fixtures, specs and workflows count as code wherever
+        # they are.
+        code=false
+        while read -r f; do
+          if [[ "$f" =~ \.go$ || "$f" =~ ^(testdata|e2e|internal|cmd|\.github)/ ]] ||
+            ! [[ "$f" =~ ^(website|doc|bench)/ || "$f" =~ \.md$ || "$f" == LICENSE ]]; then
+            code=true
+            echo "code changed: $f"
+            break
+          fi
+        done < <(git diff --name-only "$BASE" HEAD)
+        echo "code=$code" >>"$GITHUB_OUTPUT"

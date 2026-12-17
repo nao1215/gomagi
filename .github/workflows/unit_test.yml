@@ -27,10 +27,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A pull request that changes only documentation skips the tests.
+      - id: changed
+        uses: ./.github/actions/code-changed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.changed.outputs.code == 'true'
         with:
           go-version: ${{ matrix.go }}
       - name: Run unit tests
+        if: steps.changed.outputs.code == 'true'
         shell: bash
         env:
           GO_VERSION: ${{ matrix.go }}
@@ -63,13 +68,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # A pull request that changes only documentation skips the tests.
+      - id: changed
+        uses: ./.github/actions/code-changed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.changed.outputs.code == 'true'
         with:
           go-version: stable
       - name: Install atago
+        if: steps.changed.outputs.code == 'true'
         uses: nao1215/setup-atago@952c21b9196bfa87f3b457b0cd8d0c7de3cc459d # v0.1.7
       # make is not on the Windows runner image; this is the e2e target spelled out.
       - name: Run atago specs against the built command
+        if: steps.changed.outputs.code == 'true'
         shell: bash
         run: |
           go build -trimpath -o "gomagi$(go env GOEXE)" ./cmd/gomagi
