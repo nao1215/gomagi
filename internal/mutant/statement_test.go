@@ -86,6 +86,12 @@ func TestFindRemovedLoopCtrl(t *testing.T) {
 	if got := optionalMutants(t, src, RemoveLoopCtrl); !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
+	// A continue that ends an if, an else or a case that ends the body
+	// goes where removing it would go.
+	last := "package p\n\nfunc f(xs []int) (n int) {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tn++\n\t\t\tcontinue\n\t\t} else {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\t}\n\t}\n\treturn n\n}\n"
+	if got := optionalMutants(t, last, RemoveLoopCtrl); len(got) != 0 {
+		t.Errorf("got %q, want none", got)
+	}
 	removed := "package p\n\nfunc f(xs []int) int {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tif false { break }\n\t\t}\n\t}\n\treturn 0\n}\n"
 	plain := "package p\n\nfunc f(xs []int) int {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tbreak\n\t\t}\n\t}\n\treturn 0\n}\n"
 	for _, s := range findFiles(t, [][2]string{{"p.go", plain}}, RemoveLoopCtrl) {

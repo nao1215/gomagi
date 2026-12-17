@@ -68,6 +68,12 @@ func TestFindConditionMutants(t *testing.T) {
 			want:  []string{"TRUE_RETURNS 4:9 n > 0 -> true"},
 		},
 		{
+			name:  "a boolean returned as any stays, as does a case of a switch without a tag that compares a value of another type with true",
+			src:   "package p\n\nfunc f(ok bool) any {\n\treturn ok\n}\n\nfunc g(x any) int {\n\tswitch {\n\tcase x:\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+			kinds: []Kind{TrueReturns, NegateConditions},
+			want:  nil,
+		},
+		{
 			name:  "none is made unless asked",
 			src:   "package p\n\nfunc f(a, b bool) bool {\n\tif !a && b {\n\t\treturn true\n\t}\n\treturn false\n}\n",
 			kinds: []Kind{RemoveBlocks},

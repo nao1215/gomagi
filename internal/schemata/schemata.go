@@ -367,11 +367,7 @@ func callEdits(s *mutant.Site, span int) []edit {
 	case mutant.ShapeCall:
 		return wrap("_gomagiCall("+ids+", ", ", "+s.Mutants[0].Forced+")")
 	case mutant.ShapeEmpty:
-		name := "_gomagiEmptySlice"
-		if s.Op == token.MAP {
-			name = "_gomagiEmptyMap"
-		}
-		return wrap(helper(name, s.TypeArg)+"("+ids+", ", ")")
+		return wrap("_gomagiEmpty("+ids+", ", ", func() "+s.TypeArg+" { return "+s.TypeArg+"{} })")
 	case mutant.ShapeBuffer:
 		return []edit{{offset: s.Split, class: prefix, span: span, text: ", _gomagiBuf(" + ids + ")"}}
 	case mutant.ShapeMinMax:

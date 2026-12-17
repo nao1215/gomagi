@@ -41,10 +41,13 @@ func (f *finder) callSite(n *ast.CallExpr) (Site, bool) {
 }
 
 // minMax finds the mutant that turns n, a call of the builtin min or max
-// with two arguments, into the other. A call of constants is a constant,
-// which the other computes at compile time too.
+// with two arguments, into the other, when the call spells it as a bare
+// name, which the mutant overwrites, and the other is the builtin there too.
+// A call of constants is a constant, which the other computes at compile
+// time too.
 func (f *finder) minMax(n *ast.CallExpr) (Site, bool) {
-	if len(n.Args) != 2 || f.info.Types[n].Value != nil {
+	_, bare := n.Fun.(*ast.Ident)
+	if !bare || len(n.Args) != 2 || f.info.Types[n].Value != nil {
 		return Site{}, false
 	}
 	name, ok := f.typeName(f.info.TypeOf(n), n.Pos())
@@ -54,6 +57,9 @@ func (f *finder) minMax(n *ast.CallExpr) (Site, bool) {
 	from, to := "min", "max"
 	if f.builtin(n, "max") {
 		from, to = to, from
+	}
+	if !f.predeclared(to, n.Pos()) {
+		return Site{}, false
 	}
 	s := f.newSite(ShapeMinMax, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 	s.TypeArg, s.Split = name, f.fset.Position(n.Lparen).Offset+1
@@ -85,7 +91,9 @@ func (f *finder) bufferChannel(n *ast.CallExpr) (Site, bool) {
 // standard library spelled as package.Name.
 func (f *finder) swapCall(fn ast.Expr) (Site, bool) {
 	sel, pkg, path := f.packageFunc(fn)
-	if path == "" {
+	// The mutant spells the selector on one line, which must keep every
+	// line where it is.
+	if path == "" || f.fset.Position(sel.Pos()).Line != f.fset.Position(sel.End()).Line {
 		return Site{}, false
 	}
 	to, ok := swaps[path][sel.Sel.Name]

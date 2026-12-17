@@ -158,6 +158,18 @@ func TestFindContextAndEmptyMutants(t *testing.T) {
 			kinds: []Kind{EmptyReturns},
 			want:  []string{"EMPTY_RETURNS 4:9 xs -> []int{}", "EMPTY_RETURNS 4:13 nil -> map[int]bool{}"},
 		},
+		{
+			name:  "a made map or a slice made empty without a capacity stays, as the mutant would give the same",
+			src:   "package p\n\nfunc f(n int) (map[int]int, []int, []int, []int) {\n\treturn make(map[int]int, n), make([]int, 0), make([]int, 0, n), make([]int, n)\n}\n",
+			kinds: []Kind{EmptyReturns},
+			want:  []string{"EMPTY_RETURNS 4:47 make([]int, 0, n) -> []int{}", "EMPTY_RETURNS 4:66 make([]int, n) -> []int{}"},
+		},
+		{
+			name:  "no detached context for context.Background() itself, and no context mutant of the type new takes",
+			src:   "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) *context.Context {\n\tg(context.Background())\n\tg(ctx)\n\treturn new(context.Context)\n}\n\nfunc g(context.Context) {}\n",
+			kinds: []Kind{DetachContexts},
+			want:  []string{"DETACH_CONTEXTS 7:4 ctx -> context.Background()"},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

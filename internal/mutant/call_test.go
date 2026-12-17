@@ -35,6 +35,18 @@ func TestFindCallMutants(t *testing.T) {
 			kinds: []Kind{BufferChannels},
 			want:  []string{"BUFFER_CHANNELS 4:9 make(chan int) -> make(chan int, 1)", "BUFFER_CHANNELS 4:44 make(chan int) -> make(chan int, 1)"},
 		},
+		{
+			name:  "min and max stay when the other name is not the builtin, when the call parenthesizes the name or when it would spell a type no other package exports",
+			src:   "package p\n\nimport \"os\"\n\nfunc f(x int, max func(int, int) int) int {\n\treturn min(x, 5)\n}\n\nfunc g(x, y int) int {\n\treturn (min)(x, y)\n}\n\nfunc h(a, b uint8) uint8 {\n\treturn min(a, b)\n}\n\nfunc i(m os.FileMode) os.FileMode {\n\treturn min(m, os.ModeDir)\n}\n",
+			kinds: []Kind{SwapMinMax},
+			want:  []string{"SWAP_MIN_MAX 14:9 min(...) -> max(...)", "SWAP_MIN_MAX 18:9 min(...) -> max(...)"},
+		},
+		{
+			name:  "a call whose selector spans two lines keeps its function",
+			src:   "package p\n\nimport \"strings\"\n\nfunc f(s string) bool {\n\treturn strings.\n\t\tHasPrefix(s, \"a\")\n}\n",
+			kinds: []Kind{SwapCalls},
+			want:  nil,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

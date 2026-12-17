@@ -575,18 +575,11 @@ func _gomagiCall[F any](id int, f, g F) F {
 	return f
 }
 
-// _gomagiEmptySlice is x, or an empty slice that is not nil with id active.
-func _gomagiEmptySlice[S ~[]E, E any](id int, x S) S {
+// _gomagiEmpty is x, or what empty makes, an empty slice or map that is not
+// nil, with id active.
+func _gomagiEmpty[T any](id int, x T, empty func() T) T {
 	if _gomagiOn(id) {
-		return S{}
-	}
-	return x
-}
-
-// _gomagiEmptyMap is x, or an empty map that is not nil with id active.
-func _gomagiEmptyMap[M ~map[K]V, K comparable, V any](id int, x M) M {
-	if _gomagiOn(id) {
-		return M{}
+		return empty()
 	}
 	return x
 }

@@ -60,20 +60,35 @@ func breaksLoop(stack []ast.Node) bool {
 	return false
 }
 
-// endsBody reports whether n is the last statement of the body of a loop.
+// endsBody reports whether nothing runs after n before the next iteration
+// of its loop: n is the last statement of the loop's body, or of a block,
+// an if or an else, or a case of a switch, that is itself last that way.
 func endsBody(n ast.Stmt, stack []ast.Node) bool {
-	if len(stack) < 2 {
-		return false
-	}
-	body, ok := stack[len(stack)-1].(*ast.BlockStmt)
-	if !ok || len(body.List) == 0 || body.List[len(body.List)-1] != n {
-		return false
-	}
-	switch loop := stack[len(stack)-2].(type) {
-	case *ast.ForStmt:
-		return loop.Body == body
-	case *ast.RangeStmt:
-		return loop.Body == body
+	var last ast.Node = n
+	for _, p := range slices.Backward(stack) {
+		switch p := p.(type) {
+		case *ast.BlockStmt:
+			if len(p.List) == 0 || p.List[len(p.List)-1] != last {
+				return false
+			}
+			last = p
+		case *ast.CaseClause:
+			if len(p.Body) == 0 || p.Body[len(p.Body)-1] != last {
+				return false
+			}
+			last = p
+		case *ast.IfStmt:
+			// The if ends where its body or its else does.
+			last = p
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt:
+			last = p
+		case *ast.ForStmt:
+			return p.Body == last
+		case *ast.RangeStmt:
+			return p.Body == last
+		default:
+			return false
+		}
 	}
 	return false
 }

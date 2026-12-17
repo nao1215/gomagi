@@ -384,21 +384,11 @@ func _gomagiCall[F any](id int, f, g F) F {
 	return f
 }
 
-// _gomagiEmptySlice is x; its mutant changes it unless x is empty and not
-// nil already.
-func _gomagiEmptySlice[S ~[]E, E any](id int, x S) S {
-	if x == nil || len(x) > 0 {
-		_gomagiOn(id)
-	}
-	return x
-}
-
-// _gomagiEmptyMap is x; its mutant changes it unless x is empty and not nil
-// already.
-func _gomagiEmptyMap[M ~map[K]V, K comparable, V any](id int, x M) M {
-	if x == nil || len(x) > 0 {
-		_gomagiOn(id)
-	}
+// _gomagiEmpty is x; its mutant returns a new empty slice or map, which a
+// caller that appends to, writes to or compares x can tell apart even from
+// an empty x.
+func _gomagiEmpty[T any](id int, x T, empty func() T) T {
+	_gomagiOn(id)
 	return x
 }
 

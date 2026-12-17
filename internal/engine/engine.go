@@ -233,7 +233,10 @@ func reachedEffect(k mutant.Kind) Effect {
 		mutant.ZeroFields, mutant.NilContexts,
 		// A detached context, another function called, a buffer and a
 		// removed break are noted wherever they run, as are min and max.
-		mutant.DetachContexts, mutant.SwapCalls, mutant.BufferChannels, mutant.RemoveLoopCtrl, mutant.SwapMinMax:
+		mutant.DetachContexts, mutant.SwapCalls, mutant.BufferChannels, mutant.RemoveLoopCtrl, mutant.SwapMinMax,
+		// A new empty slice or map differs from any returned one in its
+		// capacity or in which map a write reaches.
+		mutant.EmptyReturns:
 		return EffectRan
 	case mutant.ArithmeticBase, mutant.ConditionalsBoundary, mutant.ConditionalsNegation, mutant.IncrementDecrement, mutant.InvertNegatives,
 		mutant.InvertAssignments, mutant.RemoveSelfAssignments, mutant.InvertBitwise, mutant.InvertBitwiseAssignments,
@@ -241,7 +244,7 @@ func reachedEffect(k mutant.Kind) Effect {
 		// where the value they give differs from the original's.
 		mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot, mutant.InvertBooleans, mutant.ChangeNumbers, mutant.ChangeStrings, mutant.NilErrors,
 		mutant.ReplaceArithmetic, mutant.ReplaceComparisons, mutant.ReplaceBitwise, mutant.ForceLoops, mutant.UnwrapErrors,
-		mutant.NegateConditions, mutant.TrueReturns, mutant.EmptyReturns:
+		mutant.NegateConditions, mutant.TrueReturns:
 	}
 	return EffectChanged
 }

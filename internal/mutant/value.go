@@ -168,7 +168,9 @@ func elided(e ast.Expr) bool {
 // a context.Context, which NilContexts makes nil, or the cause a
 // context.CancelCauseFunc receives, which NilErrors makes nil.
 func (f *finder) nilArgument(call *ast.CallExpr, n ast.Expr) (Site, bool) {
-	if !slices.Contains(call.Args, n) || f.info.Types[n].IsNil() {
+	// A builtin such as new or unsafe.Offsetof takes a type or a selector
+	// where a value cannot stand.
+	if !slices.Contains(call.Args, n) || f.info.Types[n].IsNil() || f.info.Types[call.Fun].IsBuiltin() {
 		return Site{}, false
 	}
 	if named(f.info.TypeOf(n), "context", "Context") && (slices.Contains(f.optional, NilContexts) || slices.Contains(f.optional, DetachContexts)) {
@@ -205,7 +207,7 @@ func (f *finder) contextSite(n ast.Expr) (Site, bool) {
 	if slices.Contains(f.optional, NilContexts) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: NilContexts, Forced: nilOf(name)})
 	}
-	if pkg, ok := strings.CutSuffix(name, ".Context"); ok && slices.Contains(f.optional, DetachContexts) {
+	if pkg, ok := strings.CutSuffix(name, ".Context"); ok && slices.Contains(f.optional, DetachContexts) && !f.callsPackage(n, "context", "Background", "TODO") {
 		s.Mutants = append(s.Mutants, Mutant{Kind: DetachContexts, Forced: "func(" + name + ") " + name + " { return " + pkg + ".Background() }(" + Operand + ")"})
 	}
 	return s, len(s.Mutants) > 0
@@ -222,27 +224,57 @@ func (f *finder) emptyReturn(r *ast.ReturnStmt, n ast.Expr, stack []ast.Node) (S
 		return Site{}, false
 	}
 	t := sig.Results().At(i).Type()
-	var op token.Token
 	switch t.Underlying().(type) {
-	case *types.Slice:
-		op = token.LBRACK
-	case *types.Map:
-		op = token.MAP
+	case *types.Slice, *types.Map:
 	default:
 		return Site{}, false
 	}
-	if lit, ok := ast.Unparen(n).(*ast.CompositeLit); ok && len(lit.Elts) == 0 {
+	if f.empty(n) {
 		return Site{}, false
 	}
 	name, ok := f.typeName(t, n.Pos())
 	if !ok {
 		return Site{}, false
 	}
-	s := f.newSite(ShapeEmpty, op, n.Pos(), n.End(), n.Pos())
+	s := f.newSite(ShapeEmpty, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 	s.TypeArg = name
 	s.Text, s.Replacement = shorten(f.source(n)), name+"{}"
 	s.Mutants = []Mutant{{Kind: EmptyReturns, Forced: "func(" + name + ") " + name + " { return " + name + "{} }(" + Operand + ")"}}
 	return s, true
+}
+
+// empty reports whether n gives an empty slice or map that is not nil
+// already: an empty literal, a made map or a slice made of length zero
+// without a capacity, which the mutant would give again.
+func (f *finder) empty(n ast.Expr) bool {
+	switch e := ast.Unparen(n).(type) {
+	case *ast.CompositeLit:
+		return len(e.Elts) == 0
+	case *ast.CallExpr:
+		if !f.builtin(e, "make") {
+			return false
+		}
+		if _, ok := f.info.TypeOf(e).Underlying().(*types.Map); ok {
+			return true
+		}
+		if len(e.Args) != 2 {
+			return false
+		}
+		v := f.info.Types[e.Args[1]].Value
+		return v != nil && v.String() == "0"
+	}
+	return false
+}
+
+// callsPackage reports whether n calls one of the functions names of the
+// package path, such as context.Background().
+func (f *finder) callsPackage(n ast.Expr, path string, names ...string) bool {
+	call, ok := ast.Unparen(n).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	sel, _, p := f.packageFunc(call.Fun)
+	return p == path && slices.Contains(names, sel.Sel.Name)
 }
 
 // nilOf returns the text of a separate build's nil of the type name for

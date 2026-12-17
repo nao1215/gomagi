@@ -44,7 +44,8 @@ func (f *finder) forced(n ast.Node, stack []ast.Node) (Site, bool) {
 // return of false is a mutant of ZeroReturns already, and one of true
 // changes nothing.
 func (f *finder) trueReturn(r *ast.ReturnStmt, e ast.Expr, stack []ast.Node) (Site, bool) {
-	if len(r.Results) != 1 || !isBool(f.info.TypeOf(e)) {
+	sig := f.signature(stack)
+	if len(r.Results) != 1 || sig == nil || sig.Results().Len() != 1 || !isBool(sig.Results().At(0).Type()) || !isBool(f.info.TypeOf(e)) {
 		return Site{}, false
 	}
 	if v := f.info.Types[e].Value; v != nil && v.Kind() == constant.Bool && constant.BoolVal(v) {
@@ -102,7 +103,9 @@ func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, 
 		}
 		s.Mutants = append(s.Mutants, Mutant{Kind: kind, Forced: forcedText(to)})
 	}
-	if v == nil && slices.Contains(f.optional, NegateConditions) {
+	// A case of a switch without a tag can compare a value of any type
+	// with true, which ! does not take.
+	if v == nil && isBool(f.info.TypeOf(e)) && slices.Contains(f.optional, NegateConditions) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: NegateConditions, Forced: Negated})
 	}
 	return s, len(s.Mutants) > 0

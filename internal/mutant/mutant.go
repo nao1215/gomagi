@@ -1137,6 +1137,10 @@ func (f *finder) spelled(obj *types.TypeName, same func(string, func(types.Objec
 		return same(obj.Name(), func(o types.Object) bool { return o == obj })
 	case obj.Pkg() == f.pkg:
 		return same(obj.Name(), func(o types.Object) bool { return o == obj })
+	case !obj.Exported():
+		// A type another package does not export, which a result of its
+		// function can have, has no name here.
+		return false
 	}
 	local, imported := f.names[obj.Pkg().Path()]
 	if !imported {
