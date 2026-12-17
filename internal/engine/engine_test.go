@@ -2558,8 +2558,10 @@ func TestExecuteTakesAWholeWorkerWhenThePartsAreUnknown(t *testing.T) {
 
 // TestExecuteKeepsTrackOfLostTestLogs: with the cache on, a run that ended
 // without its test log makes its mutant run again from the cache, or keeps
-// the result out of the cache when no mutant ran; a run gomagi or the guard
-// stopped never wrote its log, and says nothing about the inputs.
+// the result out of the cache when no mutant ran and the process ended
+// well; a crash reads nothing the whole suite without a mutant did not, and
+// a run gomagi or the guard stopped never wrote its log, and says nothing
+// about the inputs.
 func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -2573,7 +2575,8 @@ func TestExecuteKeepsTrackOfLostTestLogs(t *testing.T) {
 		lost   bool
 	}{
 		{"a mutant whose run crashed keeps its outcome, as its own behavior failed it", "exit 2", 5, nil, false},
-		{"a run without a mutant that crashed loses the inputs", "exit 2", 0, nil, true},
+		{"a run without a mutant that crashed keeps the inputs, as the whole suite logged them", "exit 2", 0, nil, false},
+		{"a run without a mutant that ended well without its log loses the inputs", "exit 0", 0, nil, true},
 		{"a mutant the run count stopped needs no log", "exit 97", 5, nil, false},
 	}
 	for _, c := range cases {
