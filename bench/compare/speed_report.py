@@ -156,8 +156,49 @@ def table(data):
                 continue
             lines.append(f"| {name} | " + " | ".join(cell(row[t[0]][situation]) for t in TOOLS) + " |")
         lines.append("")
+    lines += summary(data)
     lines += CONDITIONS
     return "\n".join(lines)
+
+
+def ratios(data, slow, fast, situation):
+    """Returns how many times as long slow took as fast, where both ran."""
+    out = []
+    for row in data.values():
+        a, b = row[slow][situation], row[fast][situation]
+        if a["state"] == "ok" and b["state"] == "ok" and a.get("mutants") and b["seconds"] > 0:
+            out.append(a["seconds"] / b["seconds"])
+    return out
+
+
+def span(rs):
+    return f"{min(rs):.1f}x to {max(rs):.0f}x" if max(rs) >= 10 else f"{min(rs):.1f}x to {max(rs):.1f}x"
+
+
+def summary(data):
+    """States what the charts show, in numbers the tables hold."""
+    shown = {n: r for n, r in data.items() if r["gremlins 0.9.2, 11 kinds"]["first"]["state"] != "not run"}
+    g11, g34 = "gomagi, 11 kinds", "gomagi, 34 kinds"
+    fastest = all(
+        min((r[t]["first"].get("seconds") or float("inf")) for t in r if t != g11) > r[g11]["first"]["seconds"]
+        for r in shown.values()
+    )
+    lines = []
+    if fastest:
+        lines.append(f"gomagi with its 11 default kinds took the least time of every tool on all {len(shown)} modules.")
+    def times(tool, situation):
+        ts = [r[tool][situation]["seconds"] for r in shown.values() if r[tool][situation]["state"] == "ok"]
+        low, high = duration(min(ts)), duration(max(ts))
+        return low if low == high else f"{low} to {high}"
+
+    lines.append(
+        f"With the same 11 kinds it was {span(ratios(shown, 'gremlins 0.9.2, 11 kinds', g11, 'first'))} faster than gremlins on a first run, "
+        f"and with all 34 kinds {span(ratios(shown, 'gomu main, 22 kinds', g34, 'first'))} faster than gomu. "
+        f"On a second run gomagi took {times(g11, 'cached')} with 11 kinds and {times(g34, 'cached')} with 34. "
+        f"gremlins took {times('gremlins 0.9.2, 11 kinds', 'cached')}, since it tests every killed mutant again, "
+        f"and go-mutesting, which has no cache, took as long as its first run."
+    )
+    return [" ".join(lines), ""]
 
 
 REPOS = {

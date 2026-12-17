@@ -99,7 +99,10 @@
   },
   "gomu main, 22 kinds": {
    "first": {
-    "state": "did not finish"
+    "state": "ok",
+    "seconds": 629.1,
+    "mutants": 3764,
+    "killed": 2258
    },
    "cached": {
     "state": "no report",
