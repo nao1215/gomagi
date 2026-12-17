@@ -423,16 +423,29 @@ type elsewherePair struct {
 // directories leave each other's files alone.
 func (r *runner) runPairs(ctx context.Context, results []Package, groups []string, byTester map[string][]elsewherePair) error {
 	return parallel(ctx, len(groups), len(groups), func(_, g int) error {
-		r.measureTester(ctx, groups[g])
 		pairs := byTester[groups[g]]
+		// What the tests of the group's package write into its directory
+		// goes when the group is done, from the runs that measure them on.
+		t := pairs[0].t
+		guard, err := r.guardDir(filepath.Join(r.tmp, "tester"+strconv.Itoa(g)), t.Dir, t.ImportPath)
+		if err != nil {
+			for k := range pairs {
+				pairs[k].err = err
+			}
+			return nil
+		}
+		r.measureTester(ctx, groups[g])
 		for k := range pairs {
 			pr := &pairs[k]
 			pr.kills, pr.err = r.cachedElsewhere(ctx, r.byPath[results[pr.res].ImportPath], results[pr.res], pr.t)
 			if ctx.Err() != nil {
-				return ctx.Err()
+				break
 			}
 		}
-		return nil
+		if _, err := guard.undo(); err != nil {
+			r.opts.Observer.Note(fmt.Sprintf("%s: could not undo what its tests wrote into its directory: %v", t.ImportPath, err))
+		}
+		return ctx.Err()
 	})
 }
 
@@ -507,18 +520,12 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 	if err != nil {
 		return elsewhereOutcome{}, err
 	}
-	g, err := r.guardDir(u.work, t.Dir, t.ImportPath)
-	if err != nil {
-		return elsewhereOutcome{}, err
-	}
 	by := make([][]string, len(jobs))
 	err = parallel(ctx, max(r.opts.Workers, 1), len(jobs), func(_, i int) error {
 		var err error
 		by[i], err = r.runElsewhere(ctx, u, t, bin, jobs[i])
 		return err
 	})
-	_, undoErr := g.undo()
-	err = errors.Join(err, undoErr)
 	slices.Sort(u.again)
 	out := elsewhereOutcome{kills: map[int][]string{}, inputs: u.inputs, again: slices.Compact(u.again), complete: !u.inputsLost}
 	for i, j := range jobs {

@@ -232,6 +232,27 @@ func TestRunKillsElsewhereAlikeWhenTheImporterHasNoMutants(t *testing.T) {
 	}
 }
 
+// TestRunUndoesWhatTheUnmeasuredTestsOfAnImporterWrite: price has no
+// mutants, so its tests are not measured one by one, and the whole suite
+// runs once to see what it reaches of limit before the survivors run with
+// it. The file a test of price writes then goes too.
+func TestRunUndoesWhatTheUnmeasuredTestsOfAnImporterWrite(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	save := "package price\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestSave(t *testing.T) {\n\tif err := os.WriteFile(\"saved\", []byte(\"saved\"), 0o600); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "price", "save_test.go"), []byte(save), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notPrice := func(file string, _ int) bool { return !strings.Contains(filepath.ToSlash(file), "/price/") }
+	got, progress := runElsewhereIn(t, dir, Options{Include: notPrice})
+	if !maps.Equal(got, elsewhereWant) {
+		t.Errorf("got %v, want %v\n%s", got, elsewhereWant, strings.Join(progress, "\n"))
+	}
+	if _, err := os.Stat(filepath.Join(dir, "price", "saved")); !os.IsNotExist(err) {
+		t.Errorf("the file price's tests saved is still there: %v\n%s", err, strings.Join(progress, "\n"))
+	}
+}
+
 // TestRunKillsElsewhereAlikeAcrossShards: the shards together report what
 // one run reports, whichever shard price's mutant falls in.
 func TestRunKillsElsewhereAlikeAcrossShards(t *testing.T) {
