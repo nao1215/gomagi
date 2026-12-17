@@ -67,25 +67,64 @@ clone() { # name url commit
 	git -C "$dir" clean -qfdx
 }
 
+# leftovers prints the processes a run left behind: those working in a
+# module of $work/src or running a program from the temporary directory of
+# a run. gomu stops a go test that hits its limit but not the test binary
+# go test started, which then runs on and takes the CPUs of later runs.
+leftovers() {
+	local p cwd exe
+	for p in /proc/[0-9]*; do
+		cwd=$(readlink "$p/cwd" 2>/dev/null) || continue
+		exe=$(readlink "$p/exe" 2>/dev/null) || exe=
+		case "$cwd/ $exe" in
+		"$work/src/"* | *" $work/tmp/"*) echo "${p#/proc/}" ;;
+		esac
+	done
+}
+
+# settle stops what earlier runs left behind and waits, up to ten minutes,
+# until the load of the last minute is below 1.5, so every run starts on
+# quiet CPUs; it writes what it found to the file $1.
+settle() {
+	local pids
+	pids=$(leftovers)
+	if [ -n "$pids" ]; then
+		echo "stopped left behind: $(ps -o pid=,etime=,args= -p "${pids//$'\n'/,}" | cut -c1-120 | tr '\n' ';')" >>"$1"
+		kill -9 $pids 2>/dev/null || true
+		sleep 2
+	fi
+	local waited=0
+	until awk '{exit !($1 < 1.5)}' /proc/loadavg || [ "$waited" -ge 600 ]; do
+		sleep 10
+		waited=$((waited + 10))
+	done
+	echo "load at start: $(cut -d' ' -f1-3 /proc/loadavg), waited ${waited}s" >>"$1"
+}
+
 run() { # target run dir keep command...
 	local name=$1 tool=$2 dir=$3 keep=$4
 	shift 4
 	if [ -n "${COMPARE_TOOLS:-}" ] && ! grep -qE "$COMPARE_TOOLS" <<<"$tool"; then
 		return
 	fi
-	local out="$work/runs/$name-$tool"
-	rm -rf "$out"
-	mkdir -p "$out"
+	local out="$work/runs/$name-$tool" tmp="$work/tmp/$name-$tool"
+	rm -rf "$out" "$tmp"
+	mkdir -p "$out" "$tmp"
+	settle "$out/settle.txt"
 	echo "== $name $tool: $*" >&2
 	set +e
 	local wrap=()
 	if [ -n "${COMPARE_MEMORY:-}" ]; then
 		wrap=(systemd-run --user --scope -q -p MemoryMax="$COMPARE_MEMORY" -p OOMPolicy=continue)
 	fi
-	(ulimit -v "${COMPARE_VMEM_KB:-8388608}" && cd "$dir" && XDG_CACHE_HOME="$work/cache/$name" GOCACHE="$gocache" timeout "$limit" \
+	(ulimit -v "${COMPARE_VMEM_KB:-8388608}" && cd "$dir" && XDG_CACHE_HOME="$work/cache/$name" GOCACHE="$gocache" TMPDIR="$tmp" timeout "$limit" \
 		/usr/bin/time -v -o "$out/time.txt" "${wrap[@]}" taskset -c "$cpus" "$@" >"$out/log.txt" 2>&1)
 	echo "exit=$?" >"$out/exit.txt"
 	set -e
+	# What the run left behind stops now, and its temporary files go, as
+	# go test killed at its limit leaves its build directory.
+	settle "$out/after.txt"
+	rm -rf "$tmp"
 	# gomu writes its report and its history into the module.
 	find "$dir" -maxdepth 1 -name 'mutation-report.json' -exec mv {} "$out/" \;
 	if [ "$keep" = keep ]; then
