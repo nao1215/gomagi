@@ -14,7 +14,9 @@
 # Usage: bench/compare/gomu.sh WORKDIR
 #
 # COMPARE_TARGETS and COMPARE_TOOLS, when set, are extended regular
-# expressions that the names of the targets and of the runs must match.
+# expressions that the names of the targets and of the runs must match. A
+# cached run selected selects its cache-first run too, which makes the
+# cache it reads.
 # COMPARE_CPUS names the CPUs every run is pinned to, 0-7 unless set.
 # COMPARE_VMEM_KB, 8388608 (8 GiB) unless set, limits the virtual memory of
 # every process of a run, so a test process a mutant makes grow fails on
@@ -106,10 +108,14 @@ settle() {
 	echo "load at start: $(cut -d' ' -f1-3 /proc/loadavg), waited ${waited}s" >>"$1"
 }
 
+selected() { # run
+	[ -z "${COMPARE_TOOLS:-}" ] || grep -qE "$COMPARE_TOOLS" <<<"$1"
+}
+
 run() { # target run dir keep command...
 	local name=$1 tool=$2 dir=$3 keep=$4
 	shift 4
-	if [ -n "${COMPARE_TOOLS:-}" ] && ! grep -qE "$COMPARE_TOOLS" <<<"$tool"; then
+	if ! selected "$tool" && ! { [[ $tool == *-cache-first ]] && selected "${tool%-cache-first}-cached"; }; then
 		return
 	fi
 	local out="$work/runs/$name-$tool" tmp="$tmproot/$name-$tool"
@@ -122,8 +128,10 @@ run() { # target run dir keep command...
 	if [ -n "${COMPARE_MEMORY:-}" ]; then
 		wrap=(systemd-run --user --scope -q -p MemoryMax="$COMPARE_MEMORY" -p OOMPolicy=continue)
 	fi
-	(ulimit -v "${COMPARE_VMEM_KB:-8388608}" && cd "$dir" && XDG_CACHE_HOME="$work/cache/$name" GOCACHE="$gocache" TMPDIR="$tmp" timeout "$limit" \
-		/usr/bin/time -v -o "$out/time.txt" "${wrap[@]}" taskset -c "$cpus" "$@" >"$out/log.txt" 2>&1)
+	# time stays outside timeout: timeout stops what it runs at the limit,
+	# and a time stopped with it leaves its file empty.
+	(ulimit -v "${COMPARE_VMEM_KB:-8388608}" && cd "$dir" && XDG_CACHE_HOME="$work/cache/$name" GOCACHE="$gocache" TMPDIR="$tmp" \
+		/usr/bin/time -v -o "$out/time.txt" timeout "$limit" "${wrap[@]}" taskset -c "$cpus" "$@" >"$out/log.txt" 2>&1)
 	echo "exit=$?" >"$out/exit.txt"
 	set -e
 	# What the run left behind stops now, and its temporary files go, as
