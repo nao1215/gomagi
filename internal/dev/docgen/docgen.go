@@ -98,7 +98,7 @@ func Sync(root, rel string) (string, error) {
 // for sections kept in a file of their own.
 func section(root, name string) (string, error) {
 	switch name {
-	case "features", "speed", "gomu", "kinds", "speed-table", "features-brief", "speed-brief", "kinds-brief":
+	case "features", "speed", "gomu", "kinds", "speed-table", "speed-conditions", "features-brief", "speed-brief", "kinds-brief":
 		// The tables are kept next to the scripts that measure them. The
 		// website shows them whole; the README takes the brief form.
 		base, brief := strings.CutSuffix(name, "-brief")

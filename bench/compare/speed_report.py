@@ -133,7 +133,7 @@ def cell(m):
 
 
 CONDITIONS = [
-    "Conditions:",
+    "Conditions of the speed comparison:",
     "",
     "- Kinds: the kinds of mutant a tool makes in full, as Kinds of mutant counts them; gomu also makes 4 kinds and go-mutesting 7 kinds only in some places. gomu's mutants leave out those the compiler rejects, as the other tools do.",
     "- Machine: AMD Ryzen AI MAX+ 395 with 64 GB of memory, Ubuntu 26.04.1 LTS, Linux 7.0, go1.26.11.",
@@ -157,7 +157,11 @@ def table(data):
             lines.append(f"| {name} | " + " | ".join(cell(row[t[0]][situation]) for t in TOOLS) + " |")
         lines.append("")
     lines += summary(data)
-    lines += CONDITIONS
+    lines += [
+        "Measured on an AMD Ryzen AI MAX+ 395 with Ubuntu 26.04 and go1.26.11, each run pinned to CPUs 0-7 with four workers, one at a time and for at most 60 minutes. "
+        "[Compare](https://nao1215.github.io/gomagi/compare/#speed) gives the versions, flags and limits.",
+        "",
+    ]
     return "\n".join(lines)
 
 
@@ -278,6 +282,7 @@ def main():
         DATA.write_text(json.dumps(collect(sys.argv[1]), indent=1) + "\n")
     data = json.loads(DATA.read_text())
     TABLE.write_text(table(data))
+    (ROOT / "bench/compare/speed-conditions.md").write_text("\n".join(CONDITIONS))
     chart(data, "first", "First run over the module, no cache")
     chart(data, "cached", "Second run with the cache of the first, nothing changed")
     print(TABLE, *CHARTS.values())
