@@ -17,14 +17,14 @@
   "gomagi, 42 kinds": {
    "first": {
     "state": "ok",
-    "seconds": 42.07,
-    "mutants": 5450,
-    "killed": 3494
+    "seconds": 41.23,
+    "mutants": 5448,
+    "killed": 3495
    },
    "cached": {
     "state": "ok",
-    "seconds": 0.33,
-    "mutants": 5450,
+    "seconds": 0.32,
+    "mutants": 5448,
     "killed": 3497
    }
   },
@@ -86,13 +86,13 @@
   "gomagi, 42 kinds": {
    "first": {
     "state": "ok",
-    "seconds": 14.02,
+    "seconds": 13.55,
     "mutants": 4933,
     "killed": 3077
    },
    "cached": {
     "state": "ok",
-    "seconds": 0.29,
+    "seconds": 0.28,
     "mutants": 4933,
     "killed": 3077
    }
@@ -153,13 +153,13 @@
   "gomagi, 42 kinds": {
    "first": {
     "state": "ok",
-    "seconds": 32.82,
+    "seconds": 33.28,
     "mutants": 2065,
-    "killed": 1361
+    "killed": 1360
    },
    "cached": {
     "state": "ok",
-    "seconds": 0.18,
+    "seconds": 0.19,
     "mutants": 2065,
     "killed": 1361
    }
@@ -222,7 +222,7 @@
   "gomagi, 42 kinds": {
    "first": {
     "state": "ok",
-    "seconds": 7.01,
+    "seconds": 8.16,
     "mutants": 2013,
     "killed": 1538
    },
@@ -291,15 +291,15 @@
   "gomagi, 42 kinds": {
    "first": {
     "state": "ok",
-    "seconds": 91.67,
+    "seconds": 89.99,
     "mutants": 7600,
     "killed": 5302
    },
    "cached": {
     "state": "ok",
-    "seconds": 0.31,
+    "seconds": 0.3,
     "mutants": 7600,
-    "killed": 5302
+    "killed": 5303
    }
   },
   "gomu main, 22 kinds": {
@@ -360,15 +360,15 @@
   "gomagi, 42 kinds": {
    "first": {
     "state": "ok",
-    "seconds": 112.88,
+    "seconds": 128.36,
     "mutants": 2053,
-    "killed": 1296
+    "killed": 1295
    },
    "cached": {
     "state": "ok",
     "seconds": 0.15,
     "mutants": 2053,
-    "killed": 1295
+    "killed": 1294
    }
   },
   "gomu main, 22 kinds": {
