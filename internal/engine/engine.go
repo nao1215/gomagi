@@ -318,18 +318,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	listing, stopListing := context.WithCancel(ctx)
 	defer stopListing()
 	testers := listTesters(listing, o)
-	// No package has started yet, so the note on a stall cannot name this
-	// wait; a load that takes a minute says so on its own.
-	loaded := make(chan struct{})
-	go func() {
-		select {
-		case <-loaded:
-		case <-time.After(stallAfter):
-			o.Observer.Note("loading the packages with go list has taken a minute and goes on")
-		}
-	}()
-	pkgs, err := load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
-	close(loaded)
+	pkgs, err := loadPackages(ctx, o, keep)
 	if err != nil {
 		return nil, err
 	}
@@ -368,6 +357,22 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	r.noteRetries()
 	return results, errors.Join(blameRemovedWork(tmp, failures)...)
+}
+
+// loadPackages loads the packages of o's patterns. No package has started
+// yet, so the note on a stall cannot name this wait: a load that takes a
+// minute says so on its own.
+func loadPackages(ctx context.Context, o Options, keep load.Filter) ([]load.Package, error) {
+	loaded := make(chan struct{})
+	defer close(loaded)
+	go func() {
+		select {
+		case <-loaded:
+		case <-time.After(stallAfter):
+			o.Observer.Note("loading the packages with go list has taken a minute and goes on")
+		}
+	}()
+	return load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
 }
 
 // workDirs makes the two directories of a run in the temporary directory:
