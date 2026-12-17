@@ -19,7 +19,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Changed
 
 - `--cache` reuses the outcome of a mutant whose test process crashed, as one that panics does. Such a process never writes the log of what its tests read, so the next run ran the mutant again, and with it the build and the coverage of its package. The crash comes from the mutant's own code, as the stop of a run past its time limit does, which the cache already reused. A second run over google/uuid with every kind took 0.3s instead of 3.3s.
-- `--cache` also reuses the runs of a package's survivors with the tests of other packages, while the results of both packages come from the cache. They used to run on every run, linking and running a test binary per package. A survivor whose run hit its time limit runs again on the next run, and the others are read back. A second run over sirupsen/logrus with every kind took 0.3s instead of 1.2s.
+- `--cache` also reuses the runs of a package's survivors with the tests of other packages, while the results of both packages come from the cache. They used to run on every run, linking and running a test binary per package. A survivor whose run hit its time limit while the machine was busy runs again on the next run, and the others are read back. A second run over sirupsen/logrus with every kind took 0.3s instead of 1.2s.
 - The type check that finds mutants the compiler would reject checks the function the mutant is in, leaving the other bodies out, and runs side by side. On spf13/pflag with every kind, the time before the first test runs fell from 0.95s to 0.44s, with the same mutants marked not viable on twelve modules.
 
 ### Fixed

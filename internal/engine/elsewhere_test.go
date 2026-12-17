@@ -500,7 +500,7 @@ func TestRunElsewhereOnceRunsASlowedRunAgain(t *testing.T) {
 			r := newRunner(Options{}, "", 1)
 			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return true }
 			run := gotool.Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", c.script}, Timeout: 300 * time.Millisecond}
-			res, err := r.runElsewhereOnce(context.Background(), &unit{pool: r.pool}, run, 0)
+			res, _, err := r.runElsewhereOnce(context.Background(), &unit{pool: r.pool}, run, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -523,15 +523,28 @@ func TestRunElsewhereMarksATimedOutMutantToRunAgain(t *testing.T) {
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexec sleep 5\n"), 0o700); err != nil { // #nosec G306 -- a script the test runs
 		t.Fatal(err)
 	}
-	r := newRunner(Options{}, "", 1)
-	r.slowedByLoad = func(gotool.Result, time.Duration) bool { return false }
-	u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
-	kills, err := r.runElsewhere(context.Background(), u, gotool.TestDeps{Dir: t.TempDir()}, bin, elsewhereJob{id: 7, timeout: 200 * time.Millisecond})
-	if err != nil || kills != nil {
-		t.Fatalf("runElsewhere = %v, %v; want no kills", kills, err)
+	cases := []struct {
+		name   string
+		slowed bool
+		want   []int
+	}{
+		{"a run a busy machine may have slowed runs again", true, []int{7}},
+		{"a run that blocked does not run again", false, nil},
 	}
-	if !slices.Equal(u.again, []int{7}) {
-		t.Errorf("again = %v, want [7]", u.again)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(Options{}, "", 1)
+			r.slowedByLoad = func(gotool.Result, time.Duration) bool { return c.slowed }
+			u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
+			kills, err := r.runElsewhere(context.Background(), u, gotool.TestDeps{Dir: t.TempDir()}, bin, elsewhereJob{id: 7, timeout: 100 * time.Millisecond})
+			if err != nil || kills != nil {
+				t.Fatalf("runElsewhere = %v, %v; want no kills", kills, err)
+			}
+			if !slices.Equal(u.again, c.want) {
+				t.Errorf("again = %v, want %v", u.again, c.want)
+			}
+		})
 	}
 }
 

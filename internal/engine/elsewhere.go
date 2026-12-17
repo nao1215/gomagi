@@ -648,7 +648,7 @@ func (r *runner) reachElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 	if err := os.MkdirAll(children, 0o750); err != nil {
 		return nil, 0, fmt.Errorf("create work directory: %w", err)
 	}
-	res, err := r.runElsewhereOnce(ctx, u, gotool.Run{
+	res, _, err := r.runElsewhereOnce(ctx, u, gotool.Run{
 		Bin: bin, Dir: t.Dir, Env: []string{"GOCOVERDIR=" + children}, Timeout: startTimeout,
 		Args: gotool.Selection{CoverProfile: profile, Timeout: suiteLimit}.Args(),
 	}, 0)
@@ -701,11 +701,12 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(j.loops), 10))
 	}
 	timeout := j.timeout
-	// A run that hit its time limit kills nothing, and the mutant runs
-	// again next time rather than come from the cache.
+	// A run that hit its time limit kills nothing. When a busy machine may
+	// have slowed it, the mutant runs again next time rather than come from
+	// the cache; one that blocked or spun would only time out again.
 	once := func(run gotool.Run, mutant int) (gotool.Result, error) {
-		res, err := r.runElsewhereOnce(ctx, u, run, mutant)
-		if err == nil && res.TimedOut {
+		res, slowed, err := r.runElsewhereOnce(ctx, u, run, mutant)
+		if err == nil && slowed {
 			u.inputsMu.Lock()
 			u.again = append(u.again, j.id)
 			u.inputsMu.Unlock()
@@ -734,23 +735,27 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 	return nil, nil
 }
 
-// runElsewhereOnce runs one test process on a worker of the pool.
-func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run, mutant int) (gotool.Result, error) {
+// runElsewhereOnce runs one test process on a worker of the pool. When
+// the process hit its time limit, it also reports whether a busy machine
+// may have slowed it.
+func (r *runner) runElsewhereOnce(ctx context.Context, u *unit, run gotool.Run, mutant int) (gotool.Result, bool, error) {
 	res, err := r.runElsewhereProcess(ctx, u, run, mutant)
 	if err != nil || !res.TimedOut {
-		return res, err
+		return res, false, err
 	}
 	// The limit comes from runs on a quieter machine, as in execute: a run
 	// a busy one slowed gets retryFactor times it, and one that timed out
 	// even so is counted, since it kills nothing.
-	if r.slowedByLoad(res, run.Timeout) {
+	slowed := r.slowedByLoad(res, run.Timeout)
+	if slowed {
 		run.Timeout *= retryFactor
 		if res, err = r.runElsewhereProcess(ctx, u, run, mutant); err != nil || !res.TimedOut {
-			return res, err
+			return res, false, err
 		}
+		slowed = r.slowedByLoad(res, run.Timeout)
 	}
 	r.elsewhereTimedOut.Add(1)
-	return res, nil
+	return res, slowed, nil
 }
 
 // runElsewhereProcess runs one test process for runElsewhereOnce, with
