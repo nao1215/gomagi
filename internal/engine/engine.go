@@ -149,6 +149,9 @@ type Options struct {
 	// suite collides. The tests whose fixtures collide set it, so a loaded
 	// runner does not decide their outcomes; runs leave it off for speed.
 	checkCollisions bool
+	// allTesters runs each survivor with every importer even after one
+	// killed it, so tests can compare the two ways of running them.
+	allTesters bool
 	// Verify is how many switched mutants per package are compiled again on
 	// their own to check that the shared binary gave the same outcome.
 	Verify int

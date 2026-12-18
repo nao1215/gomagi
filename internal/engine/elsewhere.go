@@ -382,9 +382,7 @@ func (r *runner) elsewhere(ctx context.Context, results []Package) {
 	}
 	byTester := map[string][]elsewherePair{}
 	for _, i := range targets {
-		for _, t := range linking(testers, r.byPath[results[i].ImportPath]) {
-			byTester[t.ImportPath] = append(byTester[t.ImportPath], elsewherePair{res: i, t: t})
-		}
+		r.addPairs(byTester, i, linking(testers, r.byPath[results[i].ImportPath]))
 	}
 	groups := slices.Sorted(maps.Keys(byTester))
 	if err := r.runPairs(ctx, results, groups, byTester); err != nil {
@@ -414,6 +412,24 @@ type elsewherePair struct {
 	t     gotool.TestDeps
 	kills map[int][]string
 	err   error
+	// Testers of the same package hand off its confirmed kills in import
+	// path order. The first has no before, the last no after.
+	before, after chan map[int]bool
+}
+
+// addPairs links the testers of results[i] in import path order. Each can
+// leave its kills for the next even if that tester is busy with another
+// package, or the context ends before it starts.
+func (r *runner) addPairs(byTester map[string][]elsewherePair, i int, linked []gotool.TestDeps) {
+	var before chan map[int]bool
+	for k, t := range linked {
+		var after chan map[int]bool
+		if !r.opts.allTesters && k+1 < len(linked) {
+			after = make(chan map[int]bool, 1)
+		}
+		byTester[t.ImportPath] = append(byTester[t.ImportPath], elsewherePair{res: i, t: t, before: before, after: after})
+		before = after
+	}
 }
 
 // runPairs runs the pairs of byTester, a group per package whose tests
@@ -428,25 +444,51 @@ func (r *runner) runPairs(ctx context.Context, results []Package, groups []strin
 		// goes when the group is done, from the runs that measure them on.
 		t := pairs[0].t
 		guard, err := r.guardDir(filepath.Join(r.tmp, "tester"+strconv.Itoa(g)), t.Dir, t.ImportPath)
-		if err != nil {
-			for k := range pairs {
-				pairs[k].err = err
-			}
-			return nil
+		if err == nil {
+			r.measureTester(ctx, groups[g])
 		}
-		r.measureTester(ctx, groups[g])
 		for k := range pairs {
 			pr := &pairs[k]
-			pr.kills, pr.err = r.cachedElsewhere(ctx, r.byPath[results[pr.res].ImportPath], results[pr.res], pr.t)
+			pr.err = err
+			r.runPair(ctx, results[pr.res], pr)
 			if ctx.Err() != nil {
 				break
 			}
+		}
+		if err != nil {
+			return ctx.Err()
 		}
 		if _, err := guard.undo(); err != nil {
 			r.opts.Observer.Note(fmt.Sprintf("%s: could not undo what its tests wrote into its directory: %v", t.ImportPath, err))
 		}
 		return ctx.Err()
 	})
+}
+
+// runPair waits only for earlier testers of res, holding no worker. Every
+// wait is for a smaller import path, so there is no cycle. Even a tester
+// whose guard failed passes the earlier kills on to the next one.
+func (r *runner) runPair(ctx context.Context, res Package, pr *elsewherePair) {
+	var killed map[int]bool
+	if pr.before != nil {
+		select {
+		case killed = <-pr.before:
+		case <-ctx.Done():
+			return
+		}
+	}
+	if pr.err == nil {
+		pr.kills, pr.err = r.cachedElsewhere(ctx, r.byPath[res.ImportPath], res, pr.t, killed)
+	}
+	if pr.after != nil {
+		if killed == nil {
+			killed = make(map[int]bool)
+		}
+		for id := range pr.kills {
+			killed[id] = true
+		}
+		pr.after <- killed
+	}
 }
 
 // markKills marks the mutants of res that pr killed and no other tests
@@ -496,7 +538,7 @@ var elsewhereSeq atomic.Int64
 
 // killElsewhere runs the survivors of res, the result of p, with the tests
 // of t and returns the tests that killed each it killed, by mutant ID.
-func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps, only []int) (elsewhereOutcome, error) {
+func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps, only []int, killed map[int]bool) (elsewhereOutcome, error) {
 	ids := survivors(res)
 	if only != nil {
 		ids = slices.DeleteFunc(ids, func(id int) bool { return !slices.Contains(only, id) })
@@ -513,8 +555,20 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 	} else if jobs, err = r.suiteJobs(ctx, u, t); err != nil {
 		return elsewhereOutcome{}, err
 	}
+	// Keep the switched sources unchanged. Only the runs are redundant,
+	// and only while an earlier tester still kills these mutants. A later
+	// run reading this pair from the cache must reconsider them.
+	if len(killed) > 0 {
+		jobs = slices.DeleteFunc(jobs, func(j elsewhereJob) bool {
+			if !killed[j.id] {
+				return false
+			}
+			u.again = append(u.again, j.id)
+			return true
+		})
+	}
 	if len(jobs) == 0 {
-		return elsewhereOutcome{complete: true}, nil
+		return elsewhereOutcome{again: u.again, complete: true}, nil
 	}
 	bin, err := r.buildElsewhere(ctx, u, t)
 	if err != nil {
