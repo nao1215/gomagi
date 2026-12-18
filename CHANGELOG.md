@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-18
+
 ### Added
 
 - Eight kinds of mutant that only `--include-mutators` turns on, which bring gomagi to 42. Like the others, each switches at run time in the shared test binary.
