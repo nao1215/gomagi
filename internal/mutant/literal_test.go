@@ -128,15 +128,5 @@ func TestApplyLiteralMutants(t *testing.T) {
 		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + (15 - 1), true\n}\n",
 		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + 15, ((true) && false)\n}\n",
 	}
-	var got []string
-	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers, InvertBooleans) {
-		for _, m := range s.Mutants {
-			if m.Kind == ChangeNumbers || m.Kind == InvertBooleans {
-				got = append(got, string(Apply([]byte(src), &s, m)))
-			}
-		}
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("Apply:\n got %q\nwant %q", got, want)
-	}
+	checkApplied(t, src, want, ChangeNumbers, InvertBooleans)
 }

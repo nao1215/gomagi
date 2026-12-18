@@ -98,7 +98,7 @@ func Sync(root, rel string) (string, error) {
 // for sections kept in a file of their own.
 func section(root, name string) (string, error) {
 	switch name {
-	case "features", "speed", "gomu", "features-brief", "speed-brief":
+	case "features", "speed", "gomu", "kinds", "speed-table", "speed-conditions", "features-brief", "speed-brief", "kinds-brief":
 		// The tables are kept next to the scripts that measure them. The
 		// website shows them whole; the README takes the brief form.
 		base, brief := strings.CutSuffix(name, "-brief")
@@ -134,30 +134,54 @@ var footnoteRE = regexp.MustCompile(` \[\^[a-z]+\]`)
 
 // briefly shortens a comparison for the README.
 func briefly(name, text string) string {
-	if name == "speed" {
+	switch name {
+	case "speed":
 		return speedBrief(text)
+	case "kinds":
+		return kindsBrief(text)
 	}
 	return featuresBrief(text)
 }
 
-// goTools are the column headings, up to the first space, of the tools
-// for Go in the features table.
-var goTools = []string{"gomagi", "gremlins", "go-mutesting", "ooze"}
+// kindsBrief keeps from the table of kinds the Go tools, after a table of
+// how many kinds each makes in full, opt-in included, and in part.
+func kindsBrief(text string) string {
+	rows, keep := goColumns(text)
+	if rows == nil {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("| Tool | Kinds it makes in full | Kinds it makes in part |\n|---|---:|---:|\n")
+	for _, i := range keep[1:] {
+		whole, part := countKinds(rows[2:], i)
+		fmt.Fprintf(&b, "| %s | %d | %d |\n", strings.TrimSpace(rows[0][i]), whole, part)
+	}
+	b.WriteString("\n")
+	for _, r := range rows {
+		b.WriteString("|")
+		for _, i := range keep {
+			if i < len(r) {
+				b.WriteString(r[i])
+			}
+			b.WriteString("|")
+		}
+		b.WriteString("\n")
+	}
+	return b.String()
+}
 
-// featuresBrief keeps from the features table the Go tools and, without
-// the footnotes, first the rows where gomagi does what none of the others
-// does in full, then those where another of them does in full what gomagi
-// does not.
-func featuresBrief(text string) string {
+// goColumns returns the rows of the table in text, without footnotes, and
+// the columns of the first cell and of the Go tools; no rows when the text
+// holds no table.
+func goColumns(text string) ([][]string, []int) {
 	var rows [][]string
 	for line := range strings.SplitSeq(text, "\n") {
 		if strings.HasPrefix(line, "|") {
-			line = footnoteRE.ReplaceAllString(line, "")
-			rows = append(rows, strings.Split(strings.Trim(line, "|"), "|"))
+			rows = append(rows, cells(footnoteRE.ReplaceAllString(line, "")))
 		}
 	}
 	if len(rows) < 2 {
-		return ""
+		return nil, nil
 	}
 	keep := []int{0}
 	for i, cell := range rows[0] {
@@ -165,6 +189,63 @@ func featuresBrief(text string) string {
 		if i > 0 && slices.Contains(goTools, tool) {
 			keep = append(keep, i)
 		}
+	}
+	return rows, keep
+}
+
+// countKinds returns how many of rows column col says the tool makes in
+// full, opt-in included, and in part.
+func countKinds(rows [][]string, col int) (whole, part int) {
+	for _, r := range rows {
+		if col >= len(r) {
+			continue
+		}
+		switch c := strings.TrimSpace(r[col]); {
+		case c == "yes" || c == "opt-in":
+			whole++
+		case strings.HasPrefix(c, "partial"):
+			part++
+		}
+	}
+	return whole, part
+}
+
+// cells splits a row of a Markdown table at its unescaped bars, keeping
+// the spaces around each cell and an escaped bar inside one.
+func cells(line string) []string {
+	var out []string
+	var cur strings.Builder
+	for i := 0; i < len(line); i++ {
+		switch {
+		case line[i] == '\\' && i+1 < len(line) && line[i+1] == '|':
+			cur.WriteString("\\|")
+			i++
+		case line[i] == '|':
+			out = append(out, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteByte(line[i])
+		}
+	}
+	// The text before the first bar and after the last is no cell.
+	if len(out) > 0 {
+		out = out[1:]
+	}
+	return out
+}
+
+// goTools are the column headings, up to the first space, of the tools
+// for Go that the README compares gomagi with.
+var goTools = []string{"gomagi", "gomu", "gremlins", "go-mutesting"}
+
+// featuresBrief keeps from the features table the Go tools and, without
+// the footnotes, first the rows where gomagi does what none of the others
+// does in full, then those where another of them does in full what gomagi
+// does not.
+func featuresBrief(text string) string {
+	rows, keep := goColumns(text)
+	if rows == nil {
+		return ""
 	}
 	var b strings.Builder
 	line := func(cells []string) {

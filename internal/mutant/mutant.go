@@ -112,6 +112,31 @@ const (
 	// RemoveSelectCases keeps a case of a select from being chosen, and
 	// removes its default. It is one of the Optional kinds.
 	RemoveSelectCases Kind = "REMOVE_SELECT_CASES"
+	// NegateConditions makes the condition of an if, a for or a case of a
+	// switch without a tag its negation. It is one of the Optional kinds.
+	NegateConditions Kind = "NEGATE_CONDITIONS"
+	// TrueReturns makes a returned boolean true. It is one of the Optional
+	// kinds.
+	TrueReturns Kind = "TRUE_RETURNS"
+	// DetachContexts passes context.Background() for a context.Context
+	// argument. It is one of the Optional kinds.
+	DetachContexts Kind = "DETACH_CONTEXTS"
+	// RemoveLoopCtrl removes a break or a continue of a loop. It is one of
+	// the Optional kinds.
+	RemoveLoopCtrl Kind = "REMOVE_LOOPCTRL"
+	// SwapMinMax turns min into max and max into min, the builtins and
+	// those of package math. It is one of the Optional kinds.
+	SwapMinMax Kind = "SWAP_MIN_MAX"
+	// SwapCalls calls a function of the standard library in place of
+	// another of the same signature, such as strings.Contains in place of
+	// strings.HasPrefix. It is one of the Optional kinds.
+	SwapCalls Kind = "SWAP_CALLS"
+	// BufferChannels gives an unbuffered channel a buffer of one. It is one
+	// of the Optional kinds.
+	BufferChannels Kind = "BUFFER_CHANNELS"
+	// EmptyReturns makes a returned slice or map empty and not nil. It is
+	// one of the Optional kinds.
+	EmptyReturns Kind = "EMPTY_RETURNS"
 )
 
 // StatementKinds lists the Optional kinds that remove or replace whole
@@ -123,7 +148,7 @@ var StatementKinds = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssign
 // Optional lists the kinds a run makes only when asked to, at the cost of
 // more mutants: the StatementKinds, and the kinds that change a condition
 // as a whole, such as a check no test makes fail.
-var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings, RemoveStatements, NilErrors, ReplaceArithmetic, ReplaceComparisons, ReplaceBitwise, ForceLoops, RunNow, BreakRanges, ZeroFields, NilContexts, UnwrapErrors, IgnoreRecovers, RemoveSelectCases}
+var Optional = []Kind{RemoveCalls, ZeroReturns, RemoveBlocks, RemoveAssignments, RemoveOperands, ForceConditions, RemoveNot, InvertBooleans, ChangeNumbers, ChangeStrings, RemoveStatements, NilErrors, ReplaceArithmetic, ReplaceComparisons, ReplaceBitwise, ForceLoops, RunNow, BreakRanges, ZeroFields, NilContexts, UnwrapErrors, IgnoreRecovers, RemoveSelectCases, NegateConditions, TrueReturns, DetachContexts, RemoveLoopCtrl, SwapMinMax, SwapCalls, BufferChannels, EmptyReturns}
 
 // KindChange is a kind and the change its mutants make, in Markdown.
 type KindChange struct {
@@ -169,6 +194,14 @@ var Kinds = []KindChange{
 	{UnwrapErrors, "`%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors`"},
 	{IgnoreRecovers, "`recover()` panics again with what it recovered, so the panic goes on; only with `--include-mutators ignore-recovers`"},
 	{RemoveSelectCases, "a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases`"},
+	{NegateConditions, "the condition of an `if` or a case of a `switch` without a tag, and that of a `for`, becomes its negation, `c` becoming `!(c)`; only with `--include-mutators negate-conditions`"},
+	{TrueReturns, "`return x` of a function that returns one `bool` becomes `return true`, after `x` runs, unless `x` is `true` already; only with `--include-mutators true-returns`"},
+	{DetachContexts, "an argument of type `context.Context` becomes `context.Background()`, so canceling the caller's context no longer reaches the call, unless the argument is `context.Background()` already; only with `--include-mutators detach-contexts`"},
+	{RemoveLoopCtrl, "a `break` or a `continue` of a loop, without a label, is removed, unless nothing runs after the `continue` before the next iteration; only with `--include-mutators remove-loopctrl`"},
+	{SwapMinMax, "`min` and `max` swap, the builtins with two arguments and `math.Min` and `math.Max`; only with `--include-mutators swap-min-max`"},
+	{SwapCalls, "a call of the standard library calls another of the same signature. `strings.HasPrefix` and `strings.HasSuffix` become `strings.Contains`. In `strings` and `bytes`, each `Prefix` function swaps with its `Suffix` one (`TrimPrefix`, `CutPrefix`), and each `Index` function with its `LastIndex` one (`Index`, `IndexByte`, `IndexAny`). `strings.ToUpper` swaps with `strings.ToLower`, and `math.Floor` with `math.Ceil`; only with `--include-mutators swap-calls`"},
+	{BufferChannels, "`make(chan T)` becomes `make(chan T, 1)`, so a send no longer waits for its receiver; only with `--include-mutators buffer-channels`"},
+	{EmptyReturns, "a returned slice or map becomes an empty one that is not `nil`, unless it is empty and not `nil` already: an empty literal, a `make` of a map, or a `make` of a slice of length 0 without a capacity; only with `--include-mutators empty-returns`"},
 }
 
 // Shape is how a site is rewritten so that one compiled binary can switch
@@ -232,6 +265,21 @@ const (
 	// ShapeDefault labels a select and makes its default start with a jump
 	// back to the select, so the select waits for another case.
 	ShapeDefault
+	// ShapeContext rewrites a context argument as a call that returns it,
+	// nil or context.Background() with a mutant active.
+	ShapeContext
+	// ShapeMinMax rewrites min(a, b) or max(a, b) as a call that computes
+	// one or the other.
+	ShapeMinMax
+	// ShapeCall rewrites the function f of a call f(...) as a call that
+	// returns f, or the function of the active mutant.
+	ShapeCall
+	// ShapeBuffer gives make(chan T) a capacity after T that is 1 with its
+	// mutant active and 0 without it.
+	ShapeBuffer
+	// ShapeEmpty rewrites a returned slice or map as a call that returns
+	// it, or an empty one with its mutant active.
+	ShapeEmpty
 )
 
 // Mutant is one replacement of one operator.
@@ -334,9 +382,10 @@ type Site struct {
 // Change returns how a report shows m, a mutant of s: what the source has
 // and what the mutant makes of it.
 func (s *Site) Change(m Mutant) (from, to string) {
+	if to, ok := s.valueChange(m); ok {
+		return s.Text, to
+	}
 	switch {
-	case s.Shape == ShapeForce && s.Replacement == "":
-		return s.Text, m.Forced
 	case s.Shape == ShapeString:
 		return s.Text, shorten(m.Forced)
 	case s.Shape == ShapeRemove || s.Shape == ShapeReturn || s.Shape == ShapeForce || s.Shape == ShapeNot || s.Shape == ShapeNilError || s.Shape >= ShapeZero:
@@ -347,6 +396,22 @@ func (s *Site) Change(m Mutant) (from, to string) {
 		return s.Text, s.Text + " " + m.To.String() + " 1"
 	}
 	return m.From.String(), m.To.String()
+}
+
+// valueChange returns what a report shows m, a mutant of s that replaces a
+// value whose source s.Text holds, gives, and false for other mutants.
+func (s *Site) valueChange(m Mutant) (string, bool) {
+	switch {
+	case s.Shape == ShapeContext && m.Kind == NilContexts:
+		return "nil", true
+	case s.Shape == ShapeContext:
+		return "context.Background()", true
+	case s.Shape == ShapeForce && m.Forced == Negated:
+		return "!(" + s.Text + ")", true
+	case s.Shape == ShapeForce && s.Replacement == "":
+		return m.Forced, true
+	}
+	return "", false
 }
 
 // Wanted selects the kinds Find makes besides the ones it always makes.
@@ -555,6 +620,8 @@ func (f *finder) optionalSite(n ast.Node, stack []ast.Node) (Site, bool) {
 		return f.identSite(n, stack)
 	case *ast.BasicLit:
 		return f.literalSite(n, stack)
+	case *ast.CallExpr:
+		return f.callSite(n)
 	case ast.Stmt:
 		return f.statementSite(n, stack)
 	}
@@ -1070,6 +1137,10 @@ func (f *finder) spelled(obj *types.TypeName, same func(string, func(types.Objec
 		return same(obj.Name(), func(o types.Object) bool { return o == obj })
 	case obj.Pkg() == f.pkg:
 		return same(obj.Name(), func(o types.Object) bool { return o == obj })
+	case !obj.Exported():
+		// A type another package does not export, which a result of its
+		// function can have, has no name here.
+		return false
 	}
 	local, imported := f.names[obj.Pkg().Path()]
 	if !imported {
@@ -1843,6 +1914,9 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	if s.Shape == ShapeForce {
 		// The condition still runs, as it does in the switched binary, and
 		// what it declares stays used.
+		if m.Forced == Negated {
+			return slices.Concat(source[:s.Start], []byte("(!("), source[s.Start:s.End], []byte("))"), source[s.End:])
+		}
 		op := " && false)"
 		if m.Forced == "true" {
 			op = " || true)"
@@ -1852,21 +1926,8 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	if s.Shape == ShapeNot {
 		return slices.Concat(source[:s.OpOffset], []byte(" "), source[s.OpOffset+1:])
 	}
-	switch s.Shape {
-	case ShapeString, ShapeNilError, ShapeZero, ShapeRepanic:
-		replacement := s.Replacement
-		if m.Forced != "" {
-			replacement = strings.Replace(m.Forced, Operand, string(source[s.Start:s.End]), 1)
-		}
-		return slices.Concat(source[:s.Start], []byte(replacement), source[s.End:])
-	case ShapeRunNow:
-		return slices.Concat(source[:s.Start], bytes.Repeat([]byte(" "), s.OpOffset-s.Start), source[s.OpOffset:])
-	case ShapeBreak:
-		return slices.Concat(source[:s.Split], []byte("break; "), source[s.Split:])
-	case ShapeDefault:
-		return slices.Concat(source[:s.OpOffset], blank(source[s.OpOffset:s.End]), source[s.End:])
-	default:
-		// The shapes that change a number or an operator follow.
+	if out, ok := applyReplaced(source, s, m); ok {
+		return out
 	}
 	if s.Shape == ShapeNumber && m.To == token.ILLEGAL {
 		return slices.Concat(source[:s.Start], []byte("0.0"), source[s.End:])
@@ -1891,6 +1952,39 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 	return append(out, source[s.End:]...)
 }
 
+// applyReplaced returns source with m, a mutant of s, applied when s is of
+// a shape that replaces a value, a call or a statement, and false for the
+// shapes that change a number or an operator.
+func applyReplaced(source []byte, s *Site, m Mutant) ([]byte, bool) {
+	switch s.Shape {
+	case ShapeString, ShapeNilError, ShapeZero, ShapeRepanic, ShapeContext, ShapeCall, ShapeEmpty:
+		replacement := s.Replacement
+		if m.Forced != "" {
+			replacement = strings.Replace(m.Forced, Operand, string(source[s.Start:s.End]), 1)
+		}
+		// return(x) keeps a space between return and the func that
+		// replaces (x).
+		if s.Start > 0 && identByte(source[s.Start-1]) && replacement != "" && identByte(replacement[0]) {
+			replacement = " " + replacement
+		}
+		return slices.Concat(source[:s.Start], []byte(replacement), source[s.End:]), true
+	case ShapeRunNow:
+		return slices.Concat(source[:s.Start], bytes.Repeat([]byte(" "), s.OpOffset-s.Start), source[s.OpOffset:]), true
+	case ShapeBreak:
+		return slices.Concat(source[:s.Split], []byte("break; "), source[s.Split:]), true
+	case ShapeDefault:
+		return slices.Concat(source[:s.OpOffset], blank(source[s.OpOffset:s.End]), source[s.End:]), true
+	case ShapeMinMax:
+		// min and max have the same length.
+		return slices.Concat(source[:s.Start], []byte(m.Forced), source[s.Start+len(m.Forced):]), true
+	case ShapeBuffer:
+		return slices.Concat(source[:s.Split], []byte(", 1"), source[s.Split:]), true
+	default:
+		// Apply changes the shapes of numbers and operators itself.
+		return nil, false
+	}
+}
+
 // binary reports whether sites of shape are binary expressions.
 func binary(shape Shape) bool {
 	return slices.Contains([]Shape{ShapeOrdered, ShapeEquality, ShapeArithmetic, ShapeLogical, ShapeBitwise}, shape)
@@ -1899,4 +1993,10 @@ func binary(shape Shape) bool {
 // isComparison reports whether op compares its operands.
 func isComparison(op token.Token) bool {
 	return slices.Contains([]token.Token{token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ}, op)
+}
+
+// identByte reports whether b can be part of an identifier or a keyword,
+// so two such bytes side by side join into one token.
+func identByte(b byte) bool {
+	return b == '_' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }

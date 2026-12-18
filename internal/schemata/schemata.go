@@ -341,6 +341,48 @@ func flowEdits(s *mutant.Site, span int) []edit {
 			{offset: s.Split, class: prefix, span: span, text: " if _gomagiOn(" + ids + ") { _gomagiYield(); goto " + label + " };"},
 		}
 	default:
+		return callEdits(s, span)
+	}
+}
+
+// callEdits returns the edits of a site s of a shape that changes a call or
+// what a call or a return gives, spanning span bytes.
+func callEdits(s *mutant.Site, span int) []edit {
+	ids := idList(s.Mutants)
+	wrap := func(open, shut string) []edit {
+		// A site of the same span lies inside.
+		return []edit{{offset: s.Start, class: prefix, span: span + 1, text: open}, {offset: s.End, class: closer, span: span + 1, text: shut}}
+	}
+	switch s.Shape {
+	case mutant.ShapeContext:
+		z, b := 0, 0
+		for _, m := range s.Mutants {
+			if m.Kind == mutant.NilContexts {
+				z = m.ID
+			} else {
+				b = m.ID
+			}
+		}
+		return wrap("_gomagiCtx("+strconv.Itoa(z)+", "+strconv.Itoa(b)+", ", ")")
+	case mutant.ShapeCall:
+		return wrap("_gomagiCall("+ids+", ", ", "+s.Mutants[0].Forced+")")
+	case mutant.ShapeEmpty:
+		// The type argument is the result's, which a value of another type
+		// with the same underlying type is assigned to.
+		return wrap(helper("_gomagiEmpty", s.TypeArg)+"("+ids+", ", ", func() "+s.TypeArg+" { return "+s.TypeArg+"{} })")
+	case mutant.ShapeBuffer:
+		return []edit{{offset: s.Split, class: prefix, span: span, text: ", _gomagiBuf(" + ids + ")"}}
+	case mutant.ShapeMinMax:
+		// The arguments run once, in their order, as the parameters of a
+		// function that computes min or max of them.
+		to := s.Mutants[0].Forced
+		from := "min"
+		if to == "min" {
+			from = "max"
+		}
+		t := s.TypeArg
+		return []edit{{offset: s.Start, class: replace, span: span, cut: s.Split - s.Start, text: "func(_gomagiA, _gomagiB " + t + ") " + t + " { if _gomagiOn(" + ids + ") { return " + to + "(_gomagiA, _gomagiB) }; return " + from + "(_gomagiA, _gomagiB) }("}}
+	default:
 		// edits handles the other shapes.
 		return nil
 	}
@@ -404,15 +446,22 @@ func valueEdits(s *mutant.Site, op edit, span int) []edit {
 	}
 	// The site of the operator that makes the value, such as a < b or
 	// a && b, has the same span: one more byte puts the call around it.
-	t, f := 0, 0
+	t, f, n := 0, 0, 0
 	for _, m := range s.Mutants {
-		if m.Forced == "true" {
+		switch m.Forced {
+		case "true":
 			t = m.ID
-		} else {
+		case mutant.Negated:
+			n = m.ID
+		default:
 			f = m.ID
 		}
 	}
-	return []edit{{offset: s.Start, class: prefix, span: span + 1, text: "_gomagiForce(" + strconv.Itoa(t) + ", " + strconv.Itoa(f) + ", "}, {offset: s.End, class: closer, span: span + 1, text: ")"}}
+	open, shut := "_gomagiForce("+strconv.Itoa(t)+", "+strconv.Itoa(f)+", ", ")"
+	if n != 0 {
+		open, shut = open+"_gomagiNegate("+strconv.Itoa(n)+", ", "))"
+	}
+	return []edit{{offset: s.Start, class: prefix, span: span + 1, text: open}, {offset: s.End, class: closer, span: span + 1, text: shut}}
 }
 
 // wideEdits returns the edits of a site s that holds mutants of the

@@ -755,6 +755,23 @@ func statementMutants(t *testing.T, src string) []string {
 	return optionalMutants(t, src, RemoveCalls, ZeroReturns)
 }
 
+// checkApplied checks that Apply makes of src, for each mutant of kinds
+// that Find makes in turn, the sources want lists.
+func checkApplied(t *testing.T, src string, want []string, kinds ...Kind) {
+	t.Helper()
+	var got []string
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, kinds...) {
+		for _, m := range s.Mutants {
+			if slices.Contains(kinds, m.Kind) {
+				got = append(got, string(Apply([]byte(src), &s, m)))
+			}
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Apply:\n got %q\nwant %q", got, want)
+	}
+}
+
 // optionalMutants lists the mutants of kinds, all Optional, that Find makes
 // of src when asked for them.
 func optionalMutants(t *testing.T, src string, kinds ...Kind) []string {

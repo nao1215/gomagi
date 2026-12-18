@@ -96,7 +96,7 @@ func Clamp(v, lo, hi int) int {
 
 ## Make more mutants
 
-A run makes 11 kinds of mutant, which change operators. `--include-mutators all` makes all 34, which also remove calls and blocks, force conditions and change literals:
+A run makes 11 kinds of mutant, which change operators. `--include-mutators all` makes all 42, which also remove calls and blocks, force conditions and change literals:
 
 ```sh
 gomagi run --include-mutators all ./...

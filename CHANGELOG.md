@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Eight kinds of mutant that only `--include-mutators` turns on, which bring gomagi to 42. Like the others, each switches at run time in the shared test binary.
+  - `negate-conditions` negates the condition of an `if`, a `for` or a case of a `switch` without a tag.
+  - `true-returns` returns `true` in place of a returned `bool`.
+  - `detach-contexts` passes `context.Background()` for a `context.Context` argument, so canceling the caller's context no longer reaches the call.
+  - `remove-loopctrl` removes the `break` or `continue` of a loop.
+  - `swap-min-max` swaps `min` and `max`, both the builtins of two arguments and `math.Min` and `math.Max`.
+  - `swap-calls` calls another function of the standard library with the same signature, such as `strings.Contains` for `strings.HasPrefix` or `math.Ceil` for `math.Floor`.
+  - `buffer-channels` gives `make(chan T)` a capacity of one, so a send no longer waits for a receiver.
+  - `empty-returns` returns an empty slice or map where the function returned `nil` or a filled one.
+
 ## [0.8.0] - 2026-12-18
 
 ### Added

@@ -1,4 +1,4 @@
-# Package dependency rules; see AGENTS.md. Dependencies point downward.
+# Package dependency rules. Dependencies point downward.
 version: 3
 workdir: .
 allow:

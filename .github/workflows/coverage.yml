@@ -28,12 +28,19 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      # A pull request that changes only documentation skips the measurement.
+      - id: changed
+        uses: ./.github/actions/code-changed
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.changed.outputs.code == 'true'
         with:
           go-version: stable
           check-latest: true
       - name: Install atago
+        if: steps.changed.outputs.code == 'true'
         uses: nao1215/setup-atago@952c21b9196bfa87f3b457b0cd8d0c7de3cc459d # v0.1.7
       - name: Measure the unit tests and the E2E specs together
+        if: steps.changed.outputs.code == 'true'
         run: make coverage
       - uses: k1LoW/octocov-action@a167dc0dee441b7ffc45e1b862ab55ec0d87f278 # v1.5.2
+        if: steps.changed.outputs.code == 'true'

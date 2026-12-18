@@ -107,7 +107,7 @@ func TestWithRuntimeKeepsEveryLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiRuntime \"runtime\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"; var (_gomagiActive = int(_gomagiEnv(\"GOMAGI_ACTIVE\")); _gomagiLimit = _gomagiNoLimit(_gomagiEnv(\"GOMAGI_HIT_LIMIT\")); _gomagiMemory = _gomagiEnv(\"GOMAGI_MEMORY_LIMIT\"); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(\"GOMAGI_LOOP_LIMIT\")); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)\n\nvar _ = os.Args\n"
+	wantStart := "// Copyright header.\n\n//go:build linux || !linux\n\n// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiContext \"context\"; _gomagiOS \"os\"; _gomagiMetrics \"runtime/metrics\"; _gomagiStrconv \"strconv\"; _gomagiRuntime \"runtime\"; _gomagiAtomic \"sync/atomic\") // a comment after the name\n\nimport \"os\"; var (_gomagiActive = int(_gomagiEnv(\"GOMAGI_ACTIVE\")); _gomagiLimit = _gomagiNoLimit(_gomagiEnv(\"GOMAGI_HIT_LIMIT\")); _gomagiMemory = _gomagiEnv(\"GOMAGI_MEMORY_LIMIT\"); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(\"GOMAGI_LOOP_LIMIT\")); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)\n\nvar _ = os.Args\n"
 	if !strings.HasPrefix(string(got), wantStart) {
 		t.Errorf("WithRuntime starts with\n%s\nwant\n%s", got[:min(len(got), len(wantStart))], wantStart)
 	}
@@ -122,7 +122,7 @@ func TestWithRuntimeKeepsEveryLine(t *testing.T) {
 func TestWithRuntimePutsTheSwitchAfterTheImports(t *testing.T) {
 	t.Parallel()
 	const switchDecl = `var (_gomagiActive = int(_gomagiEnv("GOMAGI_ACTIVE")); _gomagiLimit = _gomagiNoLimit(_gomagiEnv("GOMAGI_HIT_LIMIT")); _gomagiMemory = _gomagiEnv("GOMAGI_MEMORY_LIMIT"); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv("GOMAGI_LOOP_LIMIT")); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)`
-	const ours = `; import (_gomagiCmp "cmp"; _gomagiOS "os"; _gomagiMetrics "runtime/metrics"; _gomagiStrconv "strconv"; _gomagiRuntime "runtime"; _gomagiAtomic "sync/atomic")`
+	const ours = `; import (_gomagiCmp "cmp"; _gomagiContext "context"; _gomagiOS "os"; _gomagiMetrics "runtime/metrics"; _gomagiStrconv "strconv"; _gomagiRuntime "runtime"; _gomagiAtomic "sync/atomic")`
 	cases := []struct {
 		name, src, wantStart string
 	}{

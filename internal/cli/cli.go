@@ -87,8 +87,9 @@ tests whose coverage reaches it.
                             remove-not, invert-booleans, change-numbers, change-strings,
                             remove-statements, nil-errors, replace-arithmetic, replace-comparisons,
                             replace-bitwise, force-loops, run-now, break-ranges, zero-fields,
-                            nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases;
-                            may repeat
+                            nil-contexts, unwrap-errors, ignore-recovers, remove-select-cases,
+                            negate-conditions, true-returns, detach-contexts, remove-loopctrl,
+                            swap-min-max, swap-calls, buffer-channels, empty-returns; may repeat
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, Markdown when it ends in .md, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants

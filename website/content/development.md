@@ -16,7 +16,7 @@ toc: true
 | `make demo` | records the demo GIF with vhs |
 | `make website` | builds this site with Hugo |
 
-`go tool harai` fails on a function no command reaches, on statements repeated elsewhere and on a test file named after no source file. [AGENTS.md](https://github.com/nao1215/gomagi/blob/main/AGENTS.md) holds the rules of the code base.
+`go tool harai` fails on a function no command reaches, on statements repeated elsewhere and on a test file named after no source file.
 
 ## Testing
 

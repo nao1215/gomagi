@@ -234,6 +234,7 @@ func spliceImports(src []byte, imports []string, first string) (*strings.Builder
 // source of the package is likely to declare.
 var runtimeImports = []string{
 	`_gomagiCmp "cmp"`,
+	`_gomagiContext "context"`,
 	`_gomagiOS "os"`,
 	`_gomagiMetrics "runtime/metrics"`,
 	`_gomagiStrconv "strconv"`,
@@ -459,6 +460,11 @@ func _gomagiForce(t, f int, x bool) bool {
 	return x
 }
 
+// _gomagiNegate is x, or !x with id active.
+func _gomagiNegate(id int, x bool) bool {
+	return x != _gomagiOn(id)
+}
+
 // _gomagiNum is the literal x, or more with up active, less with down and
 // zero with zero.
 func _gomagiNum[T _gomagiNumber](up, down, zero int, x, more, less T) T {
@@ -547,6 +553,44 @@ func _gomagiZero[T any](id int, x T) T {
 		return zero
 	}
 	return x
+}
+
+// _gomagiCtx is x, or nil with z active and context.Background() with b
+// active.
+func _gomagiCtx(z, b int, x _gomagiContext.Context) _gomagiContext.Context {
+	switch _gomagiPick(z, b) {
+	case 1:
+		return nil
+	case 2:
+		return _gomagiContext.Background()
+	}
+	return x
+}
+
+// _gomagiCall is f, or g with id active.
+func _gomagiCall[F any](id int, f, g F) F {
+	if _gomagiOn(id) {
+		return g
+	}
+	return f
+}
+
+// _gomagiEmpty is x, or what empty makes, an empty slice or map that is not
+// nil, with id active.
+func _gomagiEmpty[T any](id int, x T, empty func() T) T {
+	if _gomagiOn(id) {
+		return empty()
+	}
+	return x
+}
+
+// _gomagiBuf is the capacity of a channel made without one: 0, or 1 with id
+// active.
+func _gomagiBuf(id int) int {
+	if _gomagiOn(id) {
+		return 1
+	}
+	return 0
 }
 
 // _gomagiRepanic is r, what recover returned; with id active a panic goes

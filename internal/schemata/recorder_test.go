@@ -23,7 +23,7 @@ func TestWithRecorderKeepsEveryLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantStart := "// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiOS \"os\"; _gomagiStrconv \"strconv\"; _gomagiSync \"sync\"; _gomagiAtomic \"sync/atomic\"; _gomagiUnsafe \"unsafe\")\n\nimport \"os\"; var (_gomagiRecord = _gomagiOS.Getenv(\"GOMAGI_RECORD\"); _gomagiSeen [4]_gomagiAtomic.Bool; _gomagiNoted [4]bool; _gomagiOnce _gomagiSync.Once; _gomagiOut *_gomagiOS.File)\n\nvar _ = os.Args\n"
+	wantStart := "// Package p does little.\npackage p; import (_gomagiCmp \"cmp\"; _gomagiContext \"context\"; _gomagiOS \"os\"; _gomagiStrconv \"strconv\"; _gomagiSync \"sync\"; _gomagiAtomic \"sync/atomic\"; _gomagiUnsafe \"unsafe\")\n\nimport \"os\"; var (_gomagiRecord = _gomagiOS.Getenv(\"GOMAGI_RECORD\"); _gomagiSeen [4]_gomagiAtomic.Bool; _gomagiNoted [4]bool; _gomagiOnce _gomagiSync.Once; _gomagiOut *_gomagiOS.File)\n\nvar _ = os.Args\n"
 	if !strings.HasPrefix(string(got), wantStart) {
 		t.Errorf("WithRecorder starts with\n%s\nwant\n%s", got[:min(len(got), len(wantStart))], wantStart)
 	}
