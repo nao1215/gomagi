@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- A survivor that the tests of one other package killed no longer runs with the tests of the packages that come after it in import path order. Those packages already ran in that order, and the first kill was the one reported, so every outcome stays the same; only the runs that could not change it are left out. The skipped runs go into the cache's list of runs to repeat, so a later run with `--cache` runs them if the earlier kill goes away. On mpyw/declscope this left out 29 of 431 such runs, and the whole run took 1553s instead of 1581s, the medians of two runs each.
+
 ## [0.9.0] - 2026-12-18
 
 ### Added
