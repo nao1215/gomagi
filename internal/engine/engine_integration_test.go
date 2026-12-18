@@ -750,33 +750,33 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 		}
 	}
 	// Each fixture builds its mutants one by one, so they run side by
-	// side; the group returns once all four have.
+	// side. Cleanup runs once all four have.
 	var mu sync.Mutex
 	seen := map[mutant.Kind]bool{}
-	t.Run("fixtures", func(t *testing.T) {
-		for _, fixture := range []string{"ops", "statements", "flows", "calls"} {
-			t.Run(fixture, func(t *testing.T) {
-				t.Parallel()
-				mutants, err := runMutants(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
-				if err != nil {
-					t.Fatalf("%s: %v", fixture, err)
-				}
-				mu.Lock()
-				for _, m := range mutants {
-					seen[m.Kind] = true
-				}
-				mu.Unlock()
-				// --verify compares the outcomes only, so it cannot see a
-				// rewrite that did not compile and sent its mutants to
-				// separate builds.
-				checkSwitched(t, fixture, mutants)
-			})
+	t.Cleanup(func() {
+		for _, k := range mutant.Optional {
+			if !seen[k] {
+				t.Errorf("no fixture has a mutant of %s", k)
+			}
 		}
 	})
-	for _, k := range mutant.Optional {
-		if !seen[k] {
-			t.Errorf("no fixture has a mutant of %s", k)
-		}
+	for _, fixture := range []string{"ops", "statements", "flows", "calls"} {
+		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
+			mutants, err := runMutants(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
+			if err != nil {
+				t.Fatalf("%s: %v", fixture, err)
+			}
+			mu.Lock()
+			for _, m := range mutants {
+				seen[m.Kind] = true
+			}
+			mu.Unlock()
+			// --verify compares the outcomes only, so it cannot see a
+			// rewrite that did not compile and sent its mutants to
+			// separate builds.
+			checkSwitched(t, fixture, mutants)
+		})
 	}
 }
 
