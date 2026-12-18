@@ -82,7 +82,8 @@ func endsBody(n ast.Stmt, stack []ast.Node) bool {
 		case *ast.IfStmt:
 			// The if ends where its body or its else does.
 			last = p
-		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.LabeledStmt:
+			// Each ends where the case or the statement it holds ends.
 			last = p
 		case *ast.ForStmt:
 			return p.Body == last
