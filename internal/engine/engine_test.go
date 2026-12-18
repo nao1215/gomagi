@@ -198,6 +198,14 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 			t.Parallel()
 			got := map[string]Status{}
 			o := Options{Verify: 100, WholeSuite: c.whole}
+			// The copy of a colliding suite starts late, as on a loaded
+			// Windows runner, where it started after the colliding test
+			// had ended and the mutants that collided were reported as
+			// killed; the two copies of checkCollisions find it all the
+			// same.
+			if colliding[c.fixture] {
+				o.copyDelay = 2 * time.Second
+			}
 			if c.noVerify {
 				o.Verify = 0
 			}
@@ -233,6 +241,7 @@ func runFixture(t *testing.T, name string, o Options) Package {
 	t.Helper()
 	dir := copyFixture(t, name)
 	o.Dir, o.Patterns, o.Workers, o.MemoryLimit = dir, []string{"."}, 2, 1<<30
+	o.checkCollisions = colliding[name]
 	pkgs, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +274,7 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 	t.Parallel()
 	dir := copyFixture(t, "collide")
 	var progress notes
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress, copyDelay: 2 * time.Second, checkCollisions: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +304,7 @@ func TestRunKeepsTestsThatCollideApart(t *testing.T) {
 func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	dir := copyFixture(t, "partcollide")
 	var progress notes
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress, copyDelay: 2 * time.Second, checkCollisions: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -330,7 +339,7 @@ func TestRunKeepsOnlyTheCollidingTestApart(t *testing.T) {
 	// --covering-only runs only the colliding tests that cover a mutant;
 	// --verify compiles a lived mutant again before its colliding tests run.
 	var again notes
-	pkgs, err = Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, SkipSuite: true, Verify: 1, Observer: &again})
+	pkgs, err = Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, SkipSuite: true, Verify: 1, Observer: &again, copyDelay: 2 * time.Second, checkCollisions: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +361,7 @@ func TestRunFindsACollisionThatOnlyAStaggeredStartShows(t *testing.T) {
 	}
 	dir := copyFixture(t, "skewcollide")
 	var progress notes
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress, copyDelay: 2 * time.Second, checkCollisions: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3589,3 +3598,10 @@ func TestRunMovesAGoFileWrittenWhenTheTestsFailBeforeAnyMutant(t *testing.T) {
 		t.Errorf("no note names the moved file:\n%s", progress.String())
 	}
 }
+
+// colliding names the fixtures whose tests collide when two copies of the
+// suite run at once. Their runs check for the collision with two copies
+// even when the copy beside the first run passed, so a loaded runner, on
+// which that copy can start after the colliding test ended, does not turn
+// their mutants into kills.
+var colliding = map[string]bool{"selfcollide": true, "golist": true, "apartdep": true, "apartstate": true, "partcollide": true}

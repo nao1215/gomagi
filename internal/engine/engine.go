@@ -140,6 +140,15 @@ type Options struct {
 	// costs, so the tests that count the processes a run starts do not
 	// depend on the machine.
 	serveAlways bool
+	// copyDelay holds back the start of the copy of the suite beside its
+	// first run, as a loaded machine or a scan of a new executable does on
+	// Windows, so the tests can show what a late copy misses.
+	copyDelay time.Duration
+	// checkCollisions runs the two copies of the suite even when the copy
+	// beside the first run passed, which a late copy can do though the
+	// suite collides. The tests whose fixtures collide set it, so a loaded
+	// runner does not decide their outcomes; runs leave it off for speed.
+	checkCollisions bool
 	// Verify is how many switched mutants per package are compiled again on
 	// their own to check that the shared binary gave the same outcome.
 	Verify int
@@ -2322,6 +2331,11 @@ func (r *runner) withCopy(ctx context.Context, u *unit, run gotool.Run, copied *
 		default:
 		}
 		copied.overlapped = true
+		select {
+		case <-time.After(r.opts.copyDelay):
+		case <-ctx.Done():
+			return
+		}
 		copied.res, copied.err = u.launch(ctx, gotool.Run{
 			Bin: u.bin, Dir: u.pkg.Dir, Env: overlayEnv(u.bin), Args: gotool.Selection{Timeout: suiteLimit}.Args(),
 			Timeout: startTimeout, Memory: r.opts.MemoryLimit, TempRoot: r.tests,
@@ -2340,7 +2354,10 @@ func (r *runner) collide(ctx context.Context, u *unit, copied collision) error {
 	if copied.err != nil {
 		return copied.err
 	}
-	if copied.overlapped {
+	// A copy that failed beside the first run settles it. One that passed
+	// may have started after the colliding test ended, so checkCollisions
+	// runs the two copies anyway.
+	if copied.overlapped && (!r.opts.checkCollisions || !copied.res.Passed) {
 		return r.collided(u, []gotool.Result{copied.res, {Passed: true}})
 	}
 	runs := make([]gotool.Result, 2)
