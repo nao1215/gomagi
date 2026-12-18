@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -70,6 +71,130 @@ func TestRunKillsSurvivorsWithTheTestsOfAnImporter(t *testing.T) {
 	note := "2 mutants that the tests of their own package let live or never reached were killed by the tests of another package"
 	if !slices.Contains(progress, note) {
 		t.Errorf("the progress lacks %q:\n%s", note, strings.Join(progress, "\n"))
+	}
+}
+
+// Both audit and price kill Sum, but only price kills a mutant of Floor.
+// Count the actual mutants price sees, including when audit stops killing
+// Sum and the cached result of price must no longer leave it out.
+func TestRunSkipsSurvivorsKilledByAnEarlierImporter(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	audit := filepath.Join(dir, "audit")
+	if err := os.Mkdir(audit, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	check := func(b int) {
+		t.Helper()
+		src := fmt.Sprintf(`package audit
+
+import (
+	"testing"
+	"example.com/elsewhere/limit"
+)
+
+func TestSum(t *testing.T) {
+	if limit.Sum(1, %d) != %d {
+		t.Error("wrong sum")
+	}
+}
+`, b, 1+b)
+		if err := os.WriteFile(filepath.Join(audit, "audit_test.go"), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(2)
+	log := t.TempDir()
+	src := fmt.Sprintf(`package price
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"example.com/elsewhere/limit"
+)
+
+func TestCount(t *testing.T) {
+	_ = limit.Floor(limit.Sum(10, -3), 0)
+	if id := os.Getenv("GOMAGI_ACTIVE"); id != "" {
+		if err := os.WriteFile(filepath.Join(%q, id), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+`, log)
+	if err := os.WriteFile(filepath.Join(dir, "price", "count_test.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(opts Options, want int) map[string]string {
+		t.Helper()
+		got, progress := runElsewhereIn(t, dir, opts)
+		files, err := os.ReadDir(log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(files) != want {
+			t.Errorf("price ran %d distinct mutants, want %d\n%s", len(files), want, strings.Join(progress, "\n"))
+		}
+		for _, f := range files {
+			if err := os.Remove(filepath.Join(log, f.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return got
+	}
+	want := maps.Clone(elsewhereWant)
+	want["8:11 ARITHMETIC_BASE -"] = "KILLED example.com/elsewhere/audit TestSum"
+	slow := run(Options{allTesters: true}, 3)
+	if !maps.Equal(slow, want) {
+		t.Fatalf("all testers: got %v, want %v", slow, want)
+	}
+	if fast := run(Options{}, 2); !maps.Equal(fast, slow) {
+		t.Errorf("got %v, all testers gave %v", fast, slow)
+	}
+	cached := Options{CacheDir: t.TempDir()}
+	for _, n := range []int{2, 0} {
+		if fast := run(cached, n); !maps.Equal(fast, slow) {
+			t.Errorf("with cache: got %v, all testers gave %v", fast, slow)
+		}
+	}
+	check(0)
+	if again := run(cached, 1); !maps.Equal(again, elsewhereWant) {
+		t.Errorf("after audit changed: got %v, want %v", again, elsewhereWant)
+	}
+}
+
+// A tester that could not guard its directory still has to let the next
+// tester proceed. A canceled run need not wait for a tester that never ran.
+func TestRunPairWithMissingTester(t *testing.T) {
+	t.Parallel()
+	r := &runner{}
+	pairs := map[string][]elsewherePair{}
+	r.addPairs(pairs, 0, []gotool.TestDeps{{ImportPath: "a"}, {ImportPath: "b"}, {ImportPath: "c"}})
+	pr := &pairs["b"][0]
+	pr.err = errors.New("cannot guard b")
+	pairs["a"][0].after <- map[int]bool{7: true}
+	r.runPair(t.Context(), Package{}, pr)
+	select {
+	case killed := <-pairs["c"][0].before:
+		if !maps.Equal(killed, map[int]bool{7: true}) {
+			t.Errorf("c received %v, want a's kill", killed)
+		}
+	default:
+		t.Fatal("b did not pass the kills on to c")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.runPair(ctx, Package{}, &pairs["c"][0])
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a canceled run waited for an earlier tester")
 	}
 }
 

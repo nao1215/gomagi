@@ -18,7 +18,9 @@ func TestMix(t *testing.T) {
 // TestInlining fails when the compiler no longer inlines Mix, as a test of
 // a hash function that must not cost a call may check.
 func TestInlining(t *testing.T) {
-	out, err := exec.Command("go", "test", "-gcflags=-m", "-run", "none").CombinedOutput()
+	// Mix and count are both in the library. Ask the compiler about the
+	// same sources and overlay without linking another copy of this test.
+	out, err := exec.Command("go", "build", "-gcflags=-m", ".").CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

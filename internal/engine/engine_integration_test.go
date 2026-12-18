@@ -16,6 +16,23 @@ import (
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
+// Each fixture runs in a fresh directory. Let the go command reuse compiled
+// packages across copies and omit the debug information when it links each
+// test binary. Keep inherited flags, including gomagi's own overlay, last.
+func TestMain(m *testing.M) {
+	if err := os.Setenv("GOFLAGS", "-trimpath -ldflags=-s "+os.Getenv("GOFLAGS")); err != nil {
+		panic(err)
+	}
+	// The short-lived go commands and linkers can finish with fewer
+	// garbage collections. Leave an explicit setting alone.
+	if _, set := os.LookupEnv("GOGC"); !set {
+		if err := os.Setenv("GOGC", "400"); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 // Changing how gomagi runs, such as its number of workers, must not change
 // the outcome of any mutant. These metamorphic relations run each fixture
 // with and without an option and compare the outcomes mutant by mutant.
@@ -749,23 +766,34 @@ func TestRunSwitchesEveryOptionalKindAsSeparateBuildsDo(t *testing.T) {
 			always = append(always, k.Kind)
 		}
 	}
+	// Each fixture builds its mutants one by one, so they run side by
+	// side. Cleanup runs once all four have.
+	var mu sync.Mutex
 	seen := map[mutant.Kind]bool{}
+	t.Cleanup(func() {
+		for _, k := range mutant.Optional {
+			if !seen[k] {
+				t.Errorf("no fixture has a mutant of %s", k)
+			}
+		}
+	})
 	for _, fixture := range []string{"ops", "statements", "flows", "calls"} {
-		mutants, err := runMutants(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
-		if err != nil {
-			t.Fatalf("%s: %v", fixture, err)
-		}
-		for _, m := range mutants {
-			seen[m.Kind] = true
-		}
-		// --verify compares the outcomes only, so it cannot see a rewrite
-		// that did not compile and sent its mutants to separate builds.
-		checkSwitched(t, fixture, mutants)
-	}
-	for _, k := range mutant.Optional {
-		if !seen[k] {
-			t.Errorf("no fixture has a mutant of %s", k)
-		}
+		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
+			mutants, err := runMutants(t, fixture, Options{Verify: 10000, Enable: mutant.Optional, Disable: always})
+			if err != nil {
+				t.Fatalf("%s: %v", fixture, err)
+			}
+			mu.Lock()
+			for _, m := range mutants {
+				seen[m.Kind] = true
+			}
+			mu.Unlock()
+			// --verify compares the outcomes only, so it cannot see a
+			// rewrite that did not compile and sent its mutants to
+			// separate builds.
+			checkSwitched(t, fixture, mutants)
+		})
 	}
 }
 

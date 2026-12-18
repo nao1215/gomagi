@@ -293,7 +293,7 @@ func (r *runner) readElsewhere(key string, readable bool, results, moduleDir str
 // when it is stored there and what its runs read is unchanged, and storing
 // one whose runs' reads are all known without an error. Only the mutants a
 // stored outcome names to run again run again.
-func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps) (map[int][]string, error) {
+func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps, killed map[int]bool) (map[int][]string, error) {
 	ids := survivors(res)
 	key, readable, results := "", false, ""
 	if len(ids) > 0 && r.opts.CacheDir != "" {
@@ -307,7 +307,7 @@ func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Packa
 		}
 		only = stored.Again
 	}
-	out, err := r.killElsewhere(ctx, p, res, t, only)
+	out, err := r.killElsewhere(ctx, p, res, t, only, killed)
 	if stored != nil {
 		if out.kills == nil {
 			out.kills = map[int][]string{}
