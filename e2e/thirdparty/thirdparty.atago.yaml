@@ -366,7 +366,10 @@ scenarios:
           # with Go 1.27.5 and passes with go1.27.0, the go line of the
           # module, at this commit and at its latest.
           env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp", GOTOOLCHAIN: go1.27.0}
-          timeout: 2400s
+          # The run took 29 to 30 minutes on the Linux runner up to v0.8.0
+          # and 33 to 40 on 2026-12-18; the time before the first mutant,
+          # which runs each of its slow tests on its own, is being cut.
+          timeout: 3300s
       - assert: *done
       - run: *status
       - assert: *clean
