@@ -724,14 +724,14 @@ scenarios:
           exit_code: 0
           stdout:
             contains: |
-              Killed: 21, Lived: 4, Not covered: 0
+              Killed: 24, Lived: 4, Not covered: 0
               Timed out: 0, Not viable: 0
       - assert:
           file:
             path: ops/report.json
             json:
               path: "$.files['ops.go'].mutants"
-              length: 25
+              length: 28
 
   - name: --exclude-mutators leaves out the kinds it names
     steps:
@@ -753,7 +753,7 @@ scenarios:
             path: ops/report.json
             json:
               path: "$.files['ops.go'].mutants"
-              length: 15
+              length: 18
       - assert:
           file:
             path: ops/report.json

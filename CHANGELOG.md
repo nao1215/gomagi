@@ -18,6 +18,11 @@ All notable changes to this project are documented in this file. The format is b
   - `buffer-channels` gives `make(chan T)` a capacity of one, so a send no longer waits for a receiver.
   - `empty-returns` returns an empty slice or map where the function returned `nil` or a filled one.
 
+### Fixed
+
+- A type parameter whose constraint allows floating-point types, such as `~int | ~float64`, no longer gets the mutants that only an integer allows, `%` and the bitwise operators. Their rewrite did not compile, so `--include-mutators all` sent every mutant of the line to separate builds, as in samber/lo's math functions.
+
+
 ## [0.8.0] - 2026-12-18
 
 ### Added

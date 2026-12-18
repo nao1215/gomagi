@@ -64,3 +64,20 @@ func TestShift(t *testing.T) {
 		t.Errorf("Shift = %d", got)
 	}
 }
+
+func TestMean(t *testing.T) {
+	t.Parallel()
+	if got := Mean(1.0, 2.0); got != 1.5 {
+		t.Errorf("Mean(1, 2) = %v, want 1.5", got)
+	}
+	if got := Mean(3, 5); got != 4 {
+		t.Errorf("Mean(3, 5) = %v, want 4", got)
+	}
+}
+
+func TestStep(t *testing.T) {
+	t.Parallel()
+	if got := Step(6, 4); got != 10 {
+		t.Errorf("Step(6, 4) = %d, want 10", got)
+	}
+}

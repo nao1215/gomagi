@@ -1186,3 +1186,37 @@ func TestFindNumbersAsBeforeWhenTheCriticalKindsAreLeftOut(t *testing.T) {
 		t.Errorf("with --critical and no optional kind:\n%v\nwithout --critical:\n%v", with, without)
 	}
 }
+
+// TestFindMakesRemainderOnlyForIntegerTypeParameters: % and the bitwise
+// operators apply to a type parameter only when its constraint holds
+// integer types only, as samber/lo's math functions show, whose ~int |
+// ~float64 made the rewritten files fail to compile.
+func TestFindMakesRemainderOnlyForIntegerTypeParameters(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		constraint string
+		remainder  bool
+	}{
+		{name: "integers in a union", constraint: "~int | ~uint8", remainder: true},
+		{name: "an interface of integers", constraint: "interface{ ~int | ~int64 }", remainder: true},
+		{name: "integers in a named constraint", constraint: "Ints", remainder: true},
+		{name: "integers and floats", constraint: "~int | ~float64", remainder: false},
+		{name: "a named constraint with floats", constraint: "Numbers", remainder: false},
+		{name: "integers intersected with numbers", constraint: "interface{ Numbers; Ints }", remainder: true},
+		{name: "any", constraint: "any", remainder: false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package p\n\ntype Ints interface{ ~int | ~int32 }\n\ntype Numbers interface{ ~int | ~float64 }\n\nfunc f[T " + c.constraint + "](a, b T) T {\n\treturn a * b\n}\n"
+			if c.constraint == "any" {
+				src = "package p\n\nfunc f[T any](a T) T {\n\treturn a\n}\n"
+			}
+			got := slices.ContainsFunc(optionalMutants(t, src, ReplaceArithmetic), func(m string) bool { return strings.HasSuffix(m, "-> %") })
+			if got != c.remainder {
+				t.Errorf("a %% mutant: %v, want %v", got, c.remainder)
+			}
+		})
+	}
+}
