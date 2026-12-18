@@ -1331,15 +1331,48 @@ func arithmetic(t types.Type) bool {
 	return false
 }
 
-// integer reports whether t supports the bitwise operators; type parameters
-// are accepted as in arithmetic.
+// integer reports whether t supports % and the bitwise operators: an
+// integer type, or a type parameter whose constraint holds integer types
+// only, which ~int | ~float64 does not.
 func integer(t types.Type) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
 		return u.Info()&types.IsInteger != 0
 	case *types.Interface:
 		_, isParam := t.(*types.TypeParam)
-		return isParam
+		return isParam && integersOnly(u)
+	}
+	return false
+}
+
+// integersOnly reports whether the type set of the constraint iface holds
+// integer types only. The set is the intersection of the embedded elements,
+// so one element of integer types only is enough.
+func integersOnly(iface *types.Interface) bool {
+	for e := range iface.EmbeddedTypes() {
+		if integerTerms(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// integerTerms reports whether every type an element of a constraint
+// allows, a union, a type or an interface, is an integer type.
+func integerTerms(t types.Type) bool {
+	if union, ok := t.(*types.Union); ok {
+		for term := range union.Terms() {
+			if !integerTerms(term.Type()) {
+				return false
+			}
+		}
+		return union.Len() > 0
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Basic:
+		return u.Info()&types.IsInteger != 0
+	case *types.Interface:
+		return integersOnly(u)
 	}
 	return false
 }

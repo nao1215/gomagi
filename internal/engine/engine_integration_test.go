@@ -280,10 +280,13 @@ func TestRunDoesNoMoreWorkThanItDid(t *testing.T) {
 		// 2026-12-13 a package that serves also runs its coverage build once
 		// with no test, to keep the mutants its initialization reaches from
 		// serving: one start more each, measured calc 23 to 27, grouped 25
-		// to 29 and ops 25.
+		// to 29 and ops 25. On 2026-12-18 ops gained Mean and Step, generic
+		// functions over integers and floats, and three mutants: it starts
+		// 27 times served, and 71 times in five runs out of five with a
+		// process for every run.
 		{"calc", 3, 32, 72},
 		{"grouped", 3, 29, 28},
-		{"ops", 3, 28, 70},
+		{"ops", 3, 31, 78},
 	}
 	for _, c := range cases {
 		t.Run(c.fixture, func(t *testing.T) {

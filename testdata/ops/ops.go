@@ -75,3 +75,21 @@ func Mask(v uint, n uint) uint {
 func Shift(v uint64, n uint) uint64 {
 	return v << n
 }
+
+// Number is any integer or floating-point type, as samber/lo's math
+// functions take.
+type Number interface {
+	~int | ~int64 | ~float64
+}
+
+// Mean is the mean of a and b, of a type that may hold fractions, so % and
+// the bitwise operators do not apply to it.
+func Mean[T Number](a, b T) T {
+	return (a + b) / 2
+}
+
+// Step adds by to v, of an integer type of a type parameter, which % and
+// the bitwise operators apply to.
+func Step[T ~int | ~uint](v, by T) T {
+	return v + by
+}
