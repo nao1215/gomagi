@@ -207,8 +207,15 @@ func (f *finder) contextSite(n ast.Expr) (Site, bool) {
 	if slices.Contains(f.optional, NilContexts) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: NilContexts, Forced: nilOf(name)})
 	}
-	if pkg, ok := strings.CutSuffix(name, ".Context"); ok && slices.Contains(f.optional, DetachContexts) && !f.callsPackage(n, "context", "Background") {
-		s.Mutants = append(s.Mutants, Mutant{Kind: DetachContexts, Forced: "func(" + name + ") " + name + " { return " + pkg + ".Background() }(" + Operand + ")"})
+	// The Background of the mutant is package context's, spelled through
+	// context.Context itself, as an alias such as aux.Context names a
+	// package whose Background, if it has one, may be another function.
+	if slices.Contains(f.optional, DetachContexts) && !f.callsPackage(n, "context", "Background") {
+		if plain, ok := f.typeName(types.Unalias(f.info.TypeOf(n)), n.Pos()); ok {
+			if pkg, ok := strings.CutSuffix(plain, ".Context"); ok {
+				s.Mutants = append(s.Mutants, Mutant{Kind: DetachContexts, Forced: "func(" + plain + ") " + plain + " { return " + pkg + ".Background() }(" + Operand + ")"})
+			}
+		}
 	}
 	return s, len(s.Mutants) > 0
 }

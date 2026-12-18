@@ -94,3 +94,11 @@ func TestLowest(t *testing.T) {
 		t.Errorf("Lowest = %d, want 1", got)
 	}
 }
+
+func TestCheckInner(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := CheckInner(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("CheckInner = %v, want context.Canceled", err)
+	}
+}

@@ -68,20 +68,21 @@ func endsBody(n ast.Stmt, stack []ast.Node) bool {
 	for _, p := range slices.Backward(stack) {
 		switch p := p.(type) {
 		case *ast.BlockStmt:
-			// A case ends its switch wherever it stands among the cases.
-			if _, isCase := last.(*ast.CaseClause); !isCase && (len(p.List) == 0 || p.List[len(p.List)-1] != last) {
+			// A case ends its switch or select wherever it stands among the
+			// cases.
+			if !isCase(last) && (len(p.List) == 0 || p.List[len(p.List)-1] != last) {
 				return false
 			}
 			last = p
-		case *ast.CaseClause:
-			if len(p.Body) == 0 || p.Body[len(p.Body)-1] != last {
+		case *ast.CaseClause, *ast.CommClause:
+			if body := caseBody(p); len(body) == 0 || body[len(body)-1] != last {
 				return false
 			}
 			last = p
 		case *ast.IfStmt:
 			// The if ends where its body or its else does.
 			last = p
-		case *ast.SwitchStmt, *ast.TypeSwitchStmt:
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 			last = p
 		case *ast.ForStmt:
 			return p.Body == last
@@ -134,4 +135,21 @@ func (f *finder) identSite(n *ast.Ident, stack []ast.Node) (Site, bool) {
 		}
 	}
 	return f.literalSite(n, stack)
+}
+
+// isCase reports whether n is a case of a switch or a select.
+func isCase(n ast.Node) bool {
+	return caseBody(n) != nil
+}
+
+// caseBody returns the statements of n, a case of a switch or a select,
+// and nil for another node or an empty case.
+func caseBody(n ast.Node) []ast.Stmt {
+	switch c := n.(type) {
+	case *ast.CaseClause:
+		return c.Body
+	case *ast.CommClause:
+		return c.Body
+	}
+	return nil
 }

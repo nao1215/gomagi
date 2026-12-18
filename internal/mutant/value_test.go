@@ -165,6 +165,12 @@ func TestFindContextAndEmptyMutants(t *testing.T) {
 			want:  []string{"EMPTY_RETURNS 4:47 make([]int, 0, n) -> []int{}", "EMPTY_RETURNS 4:66 make([]int, n) -> []int{}"},
 		},
 		{
+			name:  "a context passed as an alias of context.Context is detached with the Background of package context",
+			src:   "package p\n\nimport \"context\"\n\ntype Context = context.Context\n\nfunc Background() Context { return nil }\n\nfunc f(c Context) {\n\tg(c)\n}\n\nfunc g(Context) {}\n",
+			kinds: []Kind{DetachContexts},
+			want:  []string{"DETACH_CONTEXTS 10:4 c -> context.Background()"},
+		},
+		{
 			name:  "no detached context for context.Background() itself, and no context mutant of the type new takes, but one of a value append takes",
 			src:   "package p\n\nimport \"context\"\n\nfunc f(ctx context.Context) (*context.Context, []context.Context) {\n\tg(context.Background())\n\tg(context.TODO())\n\treturn new(context.Context), append([]context.Context{}, ctx)\n}\n\nfunc g(context.Context) {}\n",
 			kinds: []Kind{DetachContexts},

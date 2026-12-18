@@ -112,3 +112,9 @@ func Lowest() int {
 	a, b := inner.Pair()
 	return int(min(a, b))
 }
+
+// CheckInner returns why c, a context.Context spelled inner.Context, ended,
+// if it did.
+func CheckInner(c inner.Context) error {
+	return status(c)
+}
