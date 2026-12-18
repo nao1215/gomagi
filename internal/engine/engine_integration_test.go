@@ -16,6 +16,23 @@ import (
 	"github.com/nao1215/gomagi/internal/mutant"
 )
 
+// Each fixture runs in a fresh directory. Let the go command reuse compiled
+// packages across copies and omit the debug information when it links each
+// test binary. Keep inherited flags, including gomagi's own overlay, last.
+func TestMain(m *testing.M) {
+	if err := os.Setenv("GOFLAGS", "-trimpath -ldflags=-s "+os.Getenv("GOFLAGS")); err != nil {
+		panic(err)
+	}
+	// The short-lived go commands and linkers can finish with fewer
+	// garbage collections. Leave an explicit setting alone.
+	if _, set := os.LookupEnv("GOGC"); !set {
+		if err := os.Setenv("GOGC", "400"); err != nil {
+			panic(err)
+		}
+	}
+	os.Exit(m.Run())
+}
+
 // Changing how gomagi runs, such as its number of workers, must not change
 // the outcome of any mutant. These metamorphic relations run each fixture
 // with and without an option and compare the outcomes mutant by mutant.
