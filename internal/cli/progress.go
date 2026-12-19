@@ -42,9 +42,13 @@ func terminal(w io.Writer) bool {
 }
 
 // colored reports whether output to w gets terminal colors: w is a terminal
-// and NO_COLOR is not set.
+// that shows them and NO_COLOR is not set.
 func colored(w io.Writer) bool {
-	return terminal(w) && os.Getenv("NO_COLOR") == ""
+	if !terminal(w) || os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	f, ok := w.(*os.File)
+	return ok && escapes(f)
 }
 
 // columns is the terminal width from COLUMNS, or 80.

@@ -6,7 +6,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- Before the mutants run, gomagi warns of a test that may take most of the run. It names a test that takes four times as long as the package's median test when running it for every mutant it can reach would take at least a minute and a fifth of all the test time. Those mutants are the ones it covers, every mutant when survivors run the whole suite, and the mutants of other packages it reached. The warning gives that time as the most the test can add and suggests `--diff`, `--cache` or `--shard`. It appears as a `warning:` line on stderr, as a `::warning` command in GitHub Actions, where the run shows it at once, and under the verdict in the Markdown report. On go-chi/chi with every kind of mutant, it named TestThrottleTriggerGatewayTimeout about a minute into a run that took 54 minutes and spent a third of its mutant time in that test.
+- Before any mutant runs, gomagi warns of a test that may take most of the run. The warning gives the worst-case time and tells you to speed the test up or pass `--diff`. It goes to stderr, to the GitHub Actions run as an annotation, and to the Markdown report. On go-chi/chi it came a minute into a 54-minute run and named the test that took a third of it.
+
+### Fixed
+
+- On Windows, gomagi now asks the console to show colors before it writes them, and writes none when the console can't. Before, a console that had not been asked showed the progress marks and the LIVED lines with escape codes such as `←[32m`.
 
 ### Changed
 
