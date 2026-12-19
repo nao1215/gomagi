@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -201,5 +202,23 @@ func TestTerminal(t *testing.T) {
 		if terminal(f) {
 			t.Errorf("%s is reported as a terminal", name)
 		}
+	}
+}
+
+func TestEscapesOnAFileThatIsNoConsole(t *testing.T) {
+	t.Parallel()
+	f, err := os.Create(filepath.Join(t.TempDir(), "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	// A Windows console shows escape sequences only once asked to, and a
+	// file is no console. Elsewhere terminals take them as they are.
+	if got, want := escapes(f), runtime.GOOS != "windows"; got != want {
+		t.Errorf("escapes(file) = %t, want %t", got, want)
 	}
 }

@@ -52,13 +52,13 @@ Before the totals, `HINT` lines name what a change to the tests would improve, a
 | `TestX: failed without a mutant, then passed` | It is flaky |
 | `TestX: failed without a mutant after other tests` | It depends on what an earlier test leaves behind |
 
-A slow test is also named before the mutants run, once gomagi has timed each test, so you need not wait for the end to learn the run will be long:
+Before any mutant runs, gomagi warns of a test that may take most of the run:
 
 ```text
-warning: example.com/m/middleware: TestThrottle takes 10s alone and may run for 199 mutants of its package and 492 of others, up to 1.9h of test runs; --diff, --cache or --shard can cut it
+warning: example.com/m/middleware: TestThrottle takes 10s and may run for 691 mutants, up to 1.9h. Speed it up, or pass --diff origin/main to mutate only changed lines.
 ```
 
-The time is the most the test can add: it runs for a mutant only when the faster tests let it live. Stop the run there and narrow it, or shorten the wait in the test.
+The time is the worst case, because the test runs for a mutant only when faster tests let it live.
 
 `--output report.json` lists the same hints under `hints`, each with its kind, tests, mutant ids and the milliseconds it accounts for, for a program or an assistant to act on.
 

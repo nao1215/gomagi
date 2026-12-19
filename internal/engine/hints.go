@@ -278,12 +278,8 @@ func (u *unit) slowWarnings(elsewhere []int) []string {
 	})
 	var out []string
 	for _, f := range found[:min(len(found), hintSlowTests)] {
-		many := fmt.Sprintf("%d mutants", mutants[f.test])
-		if n := others[f.test]; n > 0 {
-			many += fmt.Sprintf(" of its package and %d of others", n)
-		}
-		out = append(out, fmt.Sprintf("%s takes %s alone and may run for %s, up to %s of test runs; --diff, --cache or --shard can cut it",
-			u.tests[f.test], u.duration[f.test].Round(10*time.Millisecond), many, roughly(f.upTo)))
+		out = append(out, fmt.Sprintf("%s takes %s and may run for %d mutants, up to %s. Speed it up, or pass --diff origin/main to mutate only changed lines.",
+			u.tests[f.test], roughly(u.duration[f.test]), mutants[f.test]+others[f.test], roughly(f.upTo)))
 	}
 	return out
 }

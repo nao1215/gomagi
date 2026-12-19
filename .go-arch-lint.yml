@@ -33,6 +33,8 @@ deps:
     mayDependOn: [cli]
   cli:
     mayDependOn: [engine, report, diff, mutant]
+    # The Windows console shows colors only once asked to.
+    canUse: [xsys]
   report:
     mayDependOn: [engine]
   engine:

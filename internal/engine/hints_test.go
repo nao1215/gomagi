@@ -173,7 +173,7 @@ func TestSlowWarningsNameTestsThatMayRunLong(t *testing.T) {
 		covering: [][]int{{0, 2}, {1, 2}, {0, 3}},
 	}
 	got := u.slowWarnings(nil)
-	want := []string{"TestSlow takes 10s alone and may run for 6 mutants, up to 1m of test runs; --diff, --cache or --shard can cut it"}
+	want := []string{"TestSlow takes 10s and may run for 6 mutants, up to 1m. Speed it up, or pass --diff origin/main to mutate only changed lines."}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings\n%q\nwant\n%q", got, want)
 	}
@@ -224,7 +224,7 @@ func TestSlowWarningsCountTheSuiteThatSurvivorsRun(t *testing.T) {
 	tests := []string{"TestA", "TestB", "TestSlow"}
 	duration := []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Second}
 	covering := [][]int{{0, 2}, {1}}
-	want := "TestSlow takes 10s alone and may run for 20 mutants, up to 3m of test runs; --diff, --cache or --shard can cut it"
+	want := "TestSlow takes 10s and may run for 20 mutants, up to 3m. Speed it up, or pass --diff origin/main to mutate only changed lines."
 	cases := []struct {
 		name string
 		u    *unit
@@ -274,7 +274,7 @@ func TestSlowWarningsCountTheRunsForOtherPackages(t *testing.T) {
 		covering: [][]int{{0, 2}},
 	}
 	got := u.slowWarnings([]int{0, 3, 197})
-	want := []string{"TestSlow takes 10s alone and may run for 2 mutants of its package and 197 of others, up to 33m of test runs; --diff, --cache or --shard can cut it"}
+	want := []string{"TestSlow takes 10s and may run for 199 mutants, up to 33m. Speed it up, or pass --diff origin/main to mutate only changed lines."}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings\n%q\nwant\n%q", got, want)
 	}
