@@ -136,3 +136,38 @@ func TestWriteMarkdownWarnsOfSlowTests(t *testing.T) {
 		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
 	}
 }
+
+// TestWriteMarkdownKeepsWarningsWithinTheLimit: the warnings come under the
+// verdict, at most markdownWarnings of them, and count toward the size of
+// the comment, so a long list of lived mutants still fits.
+func TestWriteMarkdownKeepsWarningsWithinTheLimit(t *testing.T) {
+	t.Parallel()
+	var pkgs []engine.Package
+	for i := range 60 {
+		p := engine.Package{ImportPath: fmt.Sprintf("example.com/m/p%d", i), Module: "example.com/m"}
+		for j := range 3 {
+			p.Warnings = append(p.Warnings, fmt.Sprintf("Test%d takes 10s %s", j, strings.Repeat("w", 300)))
+		}
+		for j := range 8 {
+			p.Mutants = append(p.Mutants, engine.Mutant{File: "/m/a.go", Line: i*10 + j + 1, From: strings.Repeat("z", 500), To: "x", Status: engine.Lived})
+		}
+		pkgs = append(pkgs, p)
+	}
+	var b strings.Builder
+	if err := WriteMarkdown(&b, Markdown{Root: "/m"}, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	got := b.String()
+	if len(got) > 65536 {
+		t.Errorf("%d characters, over the limit of a comment", len(got))
+	}
+	if n := strings.Count(got, "\n> - "); n != markdownWarnings {
+		t.Errorf("%d warnings shown, want %d", n, markdownWarnings)
+	}
+	if !strings.Contains(got, "> 170 more in the log of the run.\n") {
+		t.Errorf("the warnings left out are not counted:\n%s", got[:min(len(got), 3000)])
+	}
+	if strings.Index(got, "[!WARNING]") > strings.Index(got, "\n- ") {
+		t.Error("the warnings do not come before the lived mutants")
+	}
+}

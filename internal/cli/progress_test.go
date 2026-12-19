@@ -60,19 +60,30 @@ func TestDots(t *testing.T) {
 			run: func(o *dots) {
 				o.Started(engine.Start{ImportPath: "example.com/m/a", Module: "example.com/m", Mutants: 1})
 				o.Finished("", killed)
-				o.Started(engine.Start{ImportPath: "example.com/m/p", Module: "example.com/m", Mutants: 2, Warnings: []string{"TestSlow takes 10s alone"}})
+				o.Warned("example.com/m/p", "TestSlow takes 10s")
+				o.Started(engine.Start{ImportPath: "example.com/m/p", Module: "example.com/m", Mutants: 2})
 				o.Finished("", killed)
 				o.Finished("", lived)
 			},
-			want: "a .\nwarning: example.com/m/p: TestSlow takes 10s alone\np .L\n",
+			want: "a .\nwarning: example.com/m/p: TestSlow takes 10s\np .L\n",
+		},
+		{
+			name: "a warning amid a row closes it and the marks go on below it",
+			run: func(o *dots) {
+				o.Started(engine.Start{ImportPath: "example.com/m/a", Module: "example.com/m", Mutants: 2})
+				o.Finished("", killed)
+				o.Warned("example.com/m/p", "TestSlow takes 10s")
+				o.Finished("", lived)
+			},
+			want: "a .\nwarning: example.com/m/p: TestSlow takes 10s\n  L\n",
 		},
 		{
 			name:  "color paints the warning label yellow",
 			color: true,
 			run: func(o *dots) {
-				o.Started(engine.Start{ImportPath: "example.com/m/p", Module: "example.com/m", Mutants: 1, Warnings: []string{"TestSlow takes 10s alone"}})
+				o.Warned("example.com/m/p", "TestSlow takes 10s")
 			},
-			want: "\x1b[33mwarning:\x1b[0m example.com/m/p: TestSlow takes 10s alone\np \n",
+			want: "\x1b[33mwarning:\x1b[0m example.com/m/p: TestSlow takes 10s\n",
 		},
 		{
 			name:  "color marks killed green, lived red and timed out yellow",
@@ -106,7 +117,8 @@ func TestLines(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
 	o := &lines{writer: writer{w: &b}}
-	o.Started(engine.Start{ImportPath: "example.com/calc", Mutants: 27, Rebuilt: 1, Tests: 9, Build: 208 * time.Millisecond, Coverage: 11 * time.Millisecond, Warnings: []string{"TestSlow takes 10s alone"}})
+	o.Started(engine.Start{ImportPath: "example.com/calc", Mutants: 27, Rebuilt: 1, Tests: 9, Build: 208 * time.Millisecond, Coverage: 11 * time.Millisecond})
+	o.Warned("example.com/calc", "TestSlow takes 10s alone")
 	o.Finished("example.com/calc", engine.Mutant{Status: engine.Lived})
 	o.Note("example.com/calc: verified 5 mutants against separate builds, 0 disagree")
 	o.Started(engine.Start{ImportPath: "example.com/calc/none"})
@@ -126,12 +138,11 @@ func TestLinesInGitHubActionsWarnWithAWorkflowCommand(t *testing.T) {
 	t.Parallel()
 	var b bytes.Buffer
 	o := &lines{writer: writer{w: &b}, actions: true}
-	o.Started(engine.Start{ImportPath: "example.com/calc", Mutants: 1, Warnings: []string{"TestSlow takes 10s alone, 50% of it"}})
+	o.Warned("example.com/calc", "TestSlow takes 10s alone, 50% of it")
 	if err := o.end(); err != nil {
 		t.Fatal(err)
 	}
-	want := "example.com/calc: 1 mutants (0 rebuilt one at a time), 0 tests, build 0s, coverage 0s\n" +
-		"::warning title=gomagi slow test::example.com/calc: TestSlow takes 10s alone, 50%25 of it\n"
+	want := "::warning title=gomagi slow test::example.com/calc: TestSlow takes 10s alone, 50%25 of it\n"
 	if b.String() != want {
 		t.Errorf("got\n%q\nwant\n%q", b.String(), want)
 	}

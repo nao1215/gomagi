@@ -55,10 +55,10 @@ Before the totals, `HINT` lines name what a change to the tests would improve, a
 Before any mutant runs, gomagi warns of a test that may take most of the run:
 
 ```text
-warning: example.com/m/middleware: TestThrottle takes 10s and may run for 691 mutants, up to 1.9h. Speed it up, or pass --diff origin/main to mutate only changed lines.
+warning: example.com/m/middleware: TestThrottle takes 10s and may run for 691 mutants, about 1.9h. Speed it up, or pass --diff origin/main to mutate only changed lines.
 ```
 
-The time is the worst case, because the test runs for a mutant only when faster tests let it live.
+The time assumes the test runs at its usual speed for every one of those mutants. Faster tests often kill a mutant first, and a mutant that makes the test hang costs more.
 
 `--output report.json` lists the same hints under `hints`, each with its kind, tests, mutant ids and the milliseconds it accounts for, for a program or an assistant to act on.
 

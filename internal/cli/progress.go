@@ -74,13 +74,6 @@ func (o *writer) print(s string) {
 	}
 }
 
-// warn writes a line for each warning of s, after label and the package.
-func (o *writer) warn(s engine.Start, label string) {
-	for _, w := range s.Warnings {
-		o.print(label + " " + s.ImportPath + ": " + w + "\n")
-	}
-}
-
 // lines writes one line per package and per note, and one per warning: a
 // workflow command when actions is set.
 type lines struct {
@@ -97,13 +90,14 @@ func (o *lines) Started(s engine.Start) {
 	}
 	o.print(fmt.Sprintf("%s: %d mutants (%d rebuilt one at a time), %d tests, build %s, coverage %s\n",
 		s.ImportPath, s.Mutants, s.Rebuilt, s.Tests, s.Build.Round(time.Millisecond), s.Coverage.Round(time.Millisecond)))
-	if !o.actions {
-		o.warn(s, "warning:")
+}
+
+func (o *lines) Warned(importPath, text string) {
+	if o.actions {
+		o.print("::warning title=gomagi slow test::" + report.CommandData(importPath+": "+text) + "\n")
 		return
 	}
-	for _, w := range s.Warnings {
-		o.print("::warning title=gomagi slow test::" + report.CommandData(s.ImportPath+": "+w) + "\n")
-	}
+	o.print("warning: " + importPath + ": " + text + "\n")
 }
 
 func (o *lines) Finished(string, engine.Mutant) {}
@@ -136,16 +130,22 @@ func (o *dots) Note(line string) {
 	o.print(line + "\n")
 }
 
-func (o *dots) Started(s engine.Start) {
-	if s.Mutants == 0 {
-		return
-	}
+// Warned closes the open row, as a note does, so a warning that comes
+// while another package's marks are drawn leaves them whole below it.
+func (o *dots) Warned(importPath, text string) {
 	o.close()
 	label := "warning:"
 	if o.color {
 		label = "\x1b[33m" + label + "\x1b[0m"
 	}
-	o.warn(s, label)
+	o.print(label + " " + importPath + ": " + text + "\n")
+}
+
+func (o *dots) Started(s engine.Start) {
+	if s.Mutants == 0 {
+		return
+	}
+	o.close()
 	name := strings.TrimPrefix(strings.TrimPrefix(s.ImportPath, s.Module), "/")
 	if name == "" {
 		name = "."

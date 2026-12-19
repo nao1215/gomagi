@@ -261,6 +261,7 @@ func (r *runner) measureTester(ctx context.Context, path string) {
 		u.full += u.duration[i]
 	}
 	r.finishReach(u)
+	r.warn(u, u.slowWarnings(r.reachedElsewhere(u)))
 }
 
 // cachedReach is a testerReach as the cache keeps it. Which sites a package

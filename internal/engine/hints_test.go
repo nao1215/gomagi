@@ -173,7 +173,7 @@ func TestSlowWarningsNameTestsThatMayRunLong(t *testing.T) {
 		covering: [][]int{{0, 2}, {1, 2}, {0, 3}},
 	}
 	got := u.slowWarnings(nil)
-	want := []string{"TestSlow takes 10s and may run for 6 mutants, up to 1m. Speed it up, or pass --diff origin/main to mutate only changed lines."}
+	want := []string{"TestSlow takes 10s and may run for 6 mutants, about 1m. Speed it up, or pass --diff origin/main to mutate only changed lines."}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings\n%q\nwant\n%q", got, want)
 	}
@@ -219,12 +219,13 @@ func TestSlowWarningsCountTheSuiteThatSurvivorsRun(t *testing.T) {
 	t.Parallel()
 	// TestSlow covers three of twenty mutants: 30s alone, but when every
 	// survivor runs the whole suite, or TestSlow with it as a test that
-	// starts a process, it may run for all twenty.
+	// starts a process, it may run for all twenty, and again for the three
+	// it covers.
 	sites := []mutant.Site{{Mutants: make([]mutant.Mutant, 3)}, {Mutants: make([]mutant.Mutant, 17)}}
 	tests := []string{"TestA", "TestB", "TestSlow"}
 	duration := []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Second}
 	covering := [][]int{{0, 2}, {1}}
-	want := "TestSlow takes 10s and may run for 20 mutants, up to 3m. Speed it up, or pass --diff origin/main to mutate only changed lines."
+	want := "TestSlow takes 10s and may run for 23 mutants, about 4m. Speed it up, or pass --diff origin/main to mutate only changed lines."
 	cases := []struct {
 		name string
 		u    *unit
@@ -249,6 +250,7 @@ func TestReachedElsewhereCountsTheMutantsOfOtherPackages(t *testing.T) {
 	two := []mutant.Mutant{{ID: 1}, {ID: 2}}
 	p := &load.Package{ImportPath: "m/p", Sites: []mutant.Site{{Mutants: two}, {Mutants: two}, {Mutants: []mutant.Mutant{{ID: 5}}}, {Mutants: two}}}
 	r := &runner{byPath: map[string]*load.Package{"m/p": p}, reach: map[string]*testerReach{"m/q": {
+		usable: true,
 		// Test 1 ran the first two sites alone; only the whole suite, so
 		// every test, ran the third and the site of m/r; no test ran the
 		// fourth.
@@ -259,6 +261,12 @@ func TestReachedElsewhereCountsTheMutantsOfOtherPackages(t *testing.T) {
 	u := &unit{pkg: &load.Package{ImportPath: "m/q"}, tests: []string{"TestA", "TestB", "TestC"}}
 	if got, want := r.reachedElsewhere(u), []int{5, 7, 3}; !slices.Equal(got, want) {
 		t.Errorf("reachedElsewhere = %v, want %v", got, want)
+	}
+	// When what the tests reached alone cannot be used, survivors run the
+	// whole suite: every test counts the seven mutants reached at all.
+	r.reach["m/q"].usable = false
+	if got, want := r.reachedElsewhere(u), []int{7, 7, 7}; !slices.Equal(got, want) {
+		t.Errorf("reachedElsewhere of an unusable reach = %v, want %v", got, want)
 	}
 	if got := r.reachedElsewhere(&unit{pkg: &load.Package{ImportPath: "m/none"}, tests: []string{"TestA"}}); !slices.Equal(got, []int{0}) {
 		t.Errorf("reachedElsewhere of a package that links none = %v", got)
@@ -274,8 +282,34 @@ func TestSlowWarningsCountTheRunsForOtherPackages(t *testing.T) {
 		covering: [][]int{{0, 2}},
 	}
 	got := u.slowWarnings([]int{0, 3, 197})
-	want := []string{"TestSlow takes 10s and may run for 199 mutants, up to 33m. Speed it up, or pass --diff origin/main to mutate only changed lines."}
+	want := []string{"TestSlow takes 10s and may run for 199 mutants, about 33m. Speed it up, or pass --diff origin/main to mutate only changed lines."}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings\n%q\nwant\n%q", got, want)
+	}
+}
+
+// warnings records what reaches the observer, in order.
+type warnings struct{ got []string }
+
+func (w *warnings) Note(string)              {}
+func (w *warnings) Started(s Start)          { w.got = append(w.got, "started "+s.ImportPath) }
+func (w *warnings) Warned(path, text string) { w.got = append(w.got, "warned "+path+": "+text) }
+func (w *warnings) Finished(string, Mutant)  {}
+
+func TestWarnReachesTheObserverBeforeThePackagesAhead(t *testing.T) {
+	t.Parallel()
+	var w warnings
+	r := &runner{seq: newSequence(&w, 2)}
+	u := &unit{rank: 1, pkg: &load.Package{ImportPath: "m/later"}}
+	// Package 0 is still running, so the start of package 1 waits, but its
+	// warning does not.
+	r.warn(u, []string{"TestSlow takes 10s"})
+	r.started(u, Start{ImportPath: "m/later"})
+	if want := []string{"warned m/later: TestSlow takes 10s"}; !slices.Equal(w.got, want) {
+		t.Fatalf("before package 0 ends got %q, want %q", w.got, want)
+	}
+	r.seq.finish(0)
+	if want := []string{"warned m/later: TestSlow takes 10s", "started m/later"}; !slices.Equal(w.got, want) {
+		t.Errorf("after package 0 ends got %q, want %q", w.got, want)
 	}
 }
