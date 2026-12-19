@@ -2,6 +2,7 @@ package mutant
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -133,6 +134,9 @@ func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) 
 	case *types.Map:
 		t = u.Elem()
 	default:
+		return Site{}, false
+	}
+	if f.literalZeroes(kv.Value, t, stack) {
 		return Site{}, false
 	}
 	name, ok := f.typeName(t, kv.Pos())
@@ -295,4 +299,30 @@ func nilOf(name string) string {
 func named(t types.Type, path, name string) bool {
 	n, ok := types.Unalias(t).(*types.Named)
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == path && n.Obj().Name() == name
+}
+
+// literalZeroes reports whether a mutant of the literal n, the value of a
+// field of type t with parents stack, already makes it t's zero value:
+// CHANGE_STRINGS making a string empty, INVERT_BOOLEANS making true false,
+// or CHANGE_NUMBERS making 1 one less or a float zero. A ZERO_FIELDS mutant
+// there would be the same program. A field of an interface type holds the
+// literal's default type, whose zero is not the field's.
+func (f *finder) literalZeroes(n ast.Expr, t types.Type, stack []ast.Node) bool {
+	if _, basic := t.Underlying().(*types.Basic); !basic || !types.Identical(f.info.TypeOf(n), t) {
+		return false
+	}
+	lit, ok := f.literalSite(n, stack)
+	if !ok {
+		return false
+	}
+	for _, m := range lit.Mutants {
+		switch {
+		case m.Kind == ChangeStrings && m.Forced == `""`,
+			m.Kind == InvertBooleans && lit.Text == "true",
+			m.Kind == ChangeNumbers && m.To == token.ILLEGAL,
+			m.Kind == ChangeNumbers && m.To == token.SUB && constant.Compare(f.info.Types[n].Value, token.EQL, constant.MakeInt64(1)):
+			return true
+		}
+	}
+	return false
 }
