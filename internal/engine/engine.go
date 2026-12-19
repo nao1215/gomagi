@@ -75,6 +75,9 @@ type Start struct {
 	// Build and Coverage are the times the package took to compile and to
 	// have each test's coverage measured.
 	Build, Coverage time.Duration
+	// Warnings name the tests that may take most of the mutants' time,
+	// known once the tests are measured.
+	Warnings []string
 }
 
 type discard struct{}
@@ -280,6 +283,9 @@ type Package struct {
 	Builds, Runs int
 	// Hints are what a change to the package's tests would improve.
 	Hints []Hint
+	// Warnings name the tests that may take most of the mutants' time, as
+	// Start gave them before the mutants ran.
+	Warnings []string `json:",omitempty"`
 }
 
 // startTimeout bounds runs whose length is not yet known.
@@ -950,9 +956,10 @@ func (r *runner) measureAndMutate(ctx context.Context, u *unit, g *guard, res Pa
 			rebuilt += len(u.sites[i].Mutants)
 		}
 	}
+	res.Warnings = u.slowWarnings(r.reachedElsewhere(u))
 	r.started(u, Start{
 		ImportPath: p.ImportPath, Module: p.ModulePath, Mutants: mutant.Count(u.sites), Rebuilt: rebuilt,
-		Tests: len(u.tests), Build: res.Build, Coverage: res.Coverage,
+		Tests: len(u.tests), Build: res.Build, Coverage: res.Coverage, Warnings: res.Warnings,
 	})
 
 	start = time.Now()

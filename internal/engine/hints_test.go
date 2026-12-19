@@ -1,11 +1,14 @@
 package engine
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nao1215/gomagi/internal/gotool"
+	"github.com/nao1215/gomagi/internal/load"
+	"github.com/nao1215/gomagi/internal/mutant"
 )
 
 func TestHintsNameWhatTookTheTimeAndTheTestsTraits(t *testing.T) {
@@ -155,5 +158,124 @@ func TestChargeDistributesElapsedTime(t *testing.T) {
 		if len(u.costs.tests) != 0 || u.costs.mutants[1] != u.costs.total || u.costs.total < time.Second {
 			t.Errorf("unattributed run = %+v", &u.costs)
 		}
+	}
+}
+
+func TestSlowWarningsNameTestsThatMayRunLong(t *testing.T) {
+	t.Parallel()
+	three := mutant.Site{Mutants: make([]mutant.Mutant, 3)}
+	u := &unit{
+		tests:    []string{"TestFast", "TestMiddle", "TestSlow", "TestAlsoSlow", "TestQuick"},
+		duration: []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 10 * time.Second, 5 * time.Second, 30 * time.Millisecond},
+		sites:    []mutant.Site{three, three, {Mutants: make([]mutant.Mutant, 1)}},
+		// TestSlow may run for all six mutants of the first two sites;
+		// TestAlsoSlow is slow too, but may run for one mutant only.
+		covering: [][]int{{0, 2}, {1, 2}, {0, 3}},
+	}
+	got := u.slowWarnings(nil)
+	want := []string{"TestSlow takes 10s alone and may run for 6 mutants, up to 1m of test runs; --diff, --cache or --shard can cut it"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestSlowWarningsAreQuietWhenNothingStandsOut(t *testing.T) {
+	t.Parallel()
+	many := mutant.Site{Mutants: make([]mutant.Mutant, 100)}
+	cases := []struct {
+		name     string
+		duration []time.Duration
+	}{
+		{"tests that all take as long", []time.Duration{10 * time.Second, 10 * time.Second, 10 * time.Second}},
+		{"a slow test that adds up to little", []time.Duration{time.Millisecond, time.Millisecond, 500 * time.Millisecond}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			u := &unit{tests: []string{"TestA", "TestB", "TestC"}, duration: c.duration, sites: []mutant.Site{many}, covering: [][]int{{0, 1, 2}}}
+			if got := u.slowWarnings(nil); len(got) != 0 {
+				t.Errorf("warnings %q, want none", got)
+			}
+		})
+	}
+}
+
+func TestRoughly(t *testing.T) {
+	t.Parallel()
+	for d, want := range map[time.Duration]string{
+		1500 * time.Millisecond: "2s",
+		59 * time.Second:        "59s",
+		90 * time.Second:        "2m",
+		33 * time.Minute:        "33m",
+		150 * time.Minute:       "2.5h",
+	} {
+		if got := roughly(d); got != want {
+			t.Errorf("roughly(%s) = %q, want %q", d, got, want)
+		}
+	}
+}
+
+func TestSlowWarningsCountTheSuiteThatSurvivorsRun(t *testing.T) {
+	t.Parallel()
+	// TestSlow covers three of twenty mutants: 30s alone, but when every
+	// survivor runs the whole suite, or TestSlow with it as a test that
+	// starts a process, it may run for all twenty.
+	sites := []mutant.Site{{Mutants: make([]mutant.Mutant, 3)}, {Mutants: make([]mutant.Mutant, 17)}}
+	tests := []string{"TestA", "TestB", "TestSlow"}
+	duration := []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Second}
+	covering := [][]int{{0, 2}, {1}}
+	want := "TestSlow takes 10s alone and may run for 20 mutants, up to 3m of test runs; --diff, --cache or --shard can cut it"
+	cases := []struct {
+		name string
+		u    *unit
+		want []string
+	}{
+		{"covering tests only", &unit{tests: tests, duration: duration, sites: sites, covering: covering}, nil},
+		{"whole suite", &unit{tests: tests, duration: duration, sites: sites, covering: covering, wholeSuite: true}, []string{want}},
+		{"a test that starts a process", &unit{tests: tests, duration: duration, sites: sites, covering: covering, starter: []bool{false, false, true}}, []string{want}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if got := c.u.slowWarnings(nil); strings.Join(got, "\n") != strings.Join(c.want, "\n") {
+				t.Errorf("warnings %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestReachedElsewhereCountsTheMutantsOfOtherPackages(t *testing.T) {
+	t.Parallel()
+	two := []mutant.Mutant{{ID: 1}, {ID: 2}}
+	p := &load.Package{ImportPath: "m/p", Sites: []mutant.Site{{Mutants: two}, {Mutants: two}, {Mutants: []mutant.Mutant{{ID: 5}}}, {Mutants: two}}}
+	r := &runner{byPath: map[string]*load.Package{"m/p": p}, reach: map[string]*testerReach{"m/q": {
+		// Test 1 ran the first two sites alone; only the whole suite, so
+		// every test, ran the third and the site of m/r; no test ran the
+		// fourth.
+		sites: map[string][][]testRun{"m/p": {{{test: 1, runs: 3}}, {{test: 1, runs: 1}, {test: 0, runs: 2}}, nil, nil}},
+		suite: map[string][]testRun{"m/p": {{}, {}, {runs: 4}, {}}, "m/r": {{runs: 1}}},
+	}}}
+	r.byPath["m/r"] = &load.Package{ImportPath: "m/r", Sites: []mutant.Site{{Mutants: two}}}
+	u := &unit{pkg: &load.Package{ImportPath: "m/q"}, tests: []string{"TestA", "TestB", "TestC"}}
+	if got, want := r.reachedElsewhere(u), []int{5, 7, 3}; !slices.Equal(got, want) {
+		t.Errorf("reachedElsewhere = %v, want %v", got, want)
+	}
+	if got := r.reachedElsewhere(&unit{pkg: &load.Package{ImportPath: "m/none"}, tests: []string{"TestA"}}); !slices.Equal(got, []int{0}) {
+		t.Errorf("reachedElsewhere of a package that links none = %v", got)
+	}
+}
+
+func TestSlowWarningsCountTheRunsForOtherPackages(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		tests:    []string{"TestA", "TestB", "TestSlow"},
+		duration: []time.Duration{10 * time.Millisecond, 10 * time.Millisecond, 10 * time.Second},
+		sites:    []mutant.Site{{Mutants: make([]mutant.Mutant, 2)}},
+		covering: [][]int{{0, 2}},
+	}
+	got := u.slowWarnings([]int{0, 3, 197})
+	want := []string{"TestSlow takes 10s alone and may run for 2 mutants of its package and 197 of others, up to 33m of test runs; --diff, --cache or --shard can cut it"}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings\n%q\nwant\n%q", got, want)
 	}
 }

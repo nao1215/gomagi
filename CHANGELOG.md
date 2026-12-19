@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- Before the mutants run, gomagi warns of a test that may take most of the run. It names a test that takes four times as long as the package's median test when running it for every mutant it can reach would take at least a minute and a fifth of all the test time. Those mutants are the ones it covers, every mutant when survivors run the whole suite, and the mutants of other packages it reached. The warning gives that time as the most the test can add and suggests `--diff`, `--cache` or `--shard`. It appears as a `warning:` line on stderr, as a `::warning` command in GitHub Actions, where the run shows it at once, and under the verdict in the Markdown report. On go-chi/chi with every kind of mutant, it named TestThrottleTriggerGatewayTimeout about a minute into a run that took 54 minutes and spent a third of its mutant time in that test.
+
 ### Changed
 
 - A survivor that the tests of one other package killed no longer runs with the tests of the packages that come after it in import path order. Those packages already ran in that order, and the first kill was the one reported, so every outcome stays the same; only the runs that could not change it are left out. The skipped runs go into the cache's list of runs to repeat, so a later run with `--cache` runs them if the earlier kill goes away. On mpyw/declscope this left out 29 of 431 such runs, and the whole run took 1553s instead of 1581s, the medians of two runs each.

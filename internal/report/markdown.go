@@ -69,6 +69,7 @@ func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 	if len(items) > markdownShown {
 		b.WriteString("\n</details>\n")
 	}
+	writeWarnings(&b, pkgs)
 	b.WriteString("\n---\n\nReported by [gomagi](https://github.com/nao1215/gomagi) " + o.Version + "\n")
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return fmt.Errorf("write Markdown report: %w", err)
@@ -229,4 +230,20 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// writeWarnings writes, in a GitHub alert, the tests that may take most of
+// the run, each after its package's path within the module.
+func writeWarnings(b *strings.Builder, pkgs []engine.Package) {
+	var items []string
+	for _, p := range pkgs {
+		name := cmp.Or(strings.TrimPrefix(strings.TrimPrefix(p.ImportPath, p.Module), "/"), ".")
+		for _, w := range p.Warnings {
+			items = append(items, "> - "+code(name)+": "+w)
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+	b.WriteString("\n> [!WARNING]\n> These tests may take most of the run:\n>\n" + strings.Join(items, "\n") + "\n")
 }

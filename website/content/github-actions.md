@@ -35,7 +35,7 @@ jobs:
           path: gomagi.html
 ```
 
-In a workflow, gomagi also writes each lived mutant as a warning on its line, which the pull request shows in its changed files, with the change and the tests that let it live. It reads `GITHUB_ACTIONS` and `GITHUB_WORKSPACE`, which every step has, so nothing needs to be set. GitHub shows the first ten warnings of a step.
+In a workflow, gomagi also writes each lived mutant as a warning on its line, which the pull request shows in its changed files, with the change and the tests that let it live. It reads `GITHUB_ACTIONS` and `GITHUB_WORKSPACE`, which every step has, so nothing needs to be set. GitHub shows the first ten warnings of a step. A test that may take most of the run gets a warning on the run as soon as gomagi has timed the tests, and the job summary and the comment repeat it under the verdict.
 
 gomagi writes a short Markdown report to the summary of the job as well: one sentence with how many mutants lived and whether the score meets `--min-score`, then a line for each lived mutant with its place, linked to the line at the head of the pull request, the change and the first test that ran it. Mutants of the packages `--critical` names come first, and past twenty the rest fold away. `--output report.md` writes the same report to a file, for a later step to post as a pull request comment; it starts with `<!-- gomagi -->`, so that step can find and rewrite its earlier comment. The step outputs `score`, `coverage`, `killed`, `lived`, `not-covered`, `timed-out` and `not-viable` give the counts to later steps of a step with an `id`. A summary or output gomagi cannot write is noted and fails nothing; below `--min-score` the run still exits 3 after writing them.
 

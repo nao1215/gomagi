@@ -187,7 +187,7 @@ func Annotations(w io.Writer, workspace string, pkgs []engine.Package) error {
 			if r := effectReason(m); r != "" {
 				why += ": " + r
 			}
-			text := commandData(m.From + " -> " + m.To + why + coveredBy(m.CoveredBy))
+			text := CommandData(m.From + " -> " + m.To + why + coveredBy(m.CoveredBy))
 			if _, err := fmt.Fprintf(w, "::warning file=%s,line=%d,col=%d,title=%s::%s\n", file, m.Line, m.Column, title, text); err != nil {
 				return fmt.Errorf("write annotations: %w", err)
 			}
@@ -209,8 +209,8 @@ func resolved(path string) string {
 	return path
 }
 
-// commandData escapes the message of a workflow command.
-func commandData(s string) string {
+// CommandData escapes the message of a workflow command.
+func CommandData(s string) string {
 	return strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A").Replace(s)
 }
 
