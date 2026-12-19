@@ -78,6 +78,21 @@ jobs:
       - name: Install atago
         if: steps.changed.outputs.code == 'true'
         uses: nao1215/setup-atago@952c21b9196bfa87f3b457b0cd8d0c7de3cc459d # v0.1.7
+      # Two specs switch to go1.26.11, which the go command downloads and
+      # checks against sum.golang.org. The macOS runner once had no route to
+      # it and both specs failed, so the toolchain is fetched here first,
+      # with retries, and the specs find it in the module cache.
+      - name: Fetch the Go toolchain the specs switch to
+        if: steps.changed.outputs.code == 'true'
+        shell: bash
+        run: |
+          for wait in 10 30 60 120; do
+            if GOTOOLCHAIN=go1.26.11 go version; then
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          GOTOOLCHAIN=go1.26.11 go version
       # make is not on the Windows runner image; this is the e2e target spelled out.
       - name: Run atago specs against the built command
         if: steps.changed.outputs.code == 'true'
