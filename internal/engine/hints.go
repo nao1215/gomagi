@@ -12,7 +12,6 @@ import (
 
 	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/load"
-	"github.com/nao1215/gomagi/internal/mutant"
 )
 
 // HintKind names what a hint is about.
@@ -245,32 +244,14 @@ func (u *unit) slowWarnings(elsewhere []int) []string {
 		excluded = make([]bool, len(u.duration))
 	}
 	median := medianRun(u.duration, excluded)
-	mutants := make([]int, len(u.tests))
-	for s, tests := range u.covering {
-		for _, i := range tests {
-			mutants[i] += len(u.sites[s].Mutants)
-		}
-	}
-	// A survivor of the covering tests runs the whole suite, or the tests
-	// that start a process, so those may run for every mutant, and a second
-	// time for the mutants they cover.
-	all := mutant.Count(u.sites)
-	others := make([]int, len(u.tests))
-	copy(others, elsewhere)
-	var total time.Duration
-	for i := range mutants {
-		if u.wholeSuite || i < len(u.starter) && u.starter[i] {
-			mutants[i] += all
-		}
-		total += time.Duration(mutants[i]+others[i]) * u.duration[i]
-	}
+	runs, total := u.runsByTest(elsewhere)
 	type slow struct {
 		test int
 		cost time.Duration
 	}
 	var found []slow
 	for i, d := range u.duration {
-		cost := time.Duration(mutants[i]+others[i]) * d
+		cost := time.Duration(runs[i]) * d
 		if d < hintSlower*median || cost < warnMinimum || float64(cost) < hintShare*float64(total) {
 			continue
 		}
@@ -282,9 +263,35 @@ func (u *unit) slowWarnings(elsewhere []int) []string {
 	var out []string
 	for _, f := range found[:min(len(found), hintSlowTests)] {
 		out = append(out, fmt.Sprintf("%s takes %s and may run for %d mutants, about %s. Speed it up, or pass --diff origin/main to mutate only changed lines.",
-			u.tests[f.test], roughly(u.duration[f.test]), mutants[f.test]+others[f.test], roughly(f.cost)))
+			u.tests[f.test], roughly(u.duration[f.test]), runs[f.test], roughly(f.cost)))
 	}
 	return out
+}
+
+// runsByTest counts, by test of u, the mutants it may run for: those it
+// covers, the mutants of other packages it reached, elsewhere, and when a
+// survivor of the covering tests runs the whole suite, or the tests that
+// start a process, every mutant some test reaches, once more. total is
+// what all those runs take at the tests' usual speed.
+func (u *unit) runsByTest(elsewhere []int) (runs []int, total time.Duration) {
+	runs = make([]int, len(u.tests))
+	copy(runs, elsewhere)
+	reached := 0
+	for s, tests := range u.covering {
+		if len(tests) > 0 || s < len(u.reach) && u.reach[s] {
+			reached += len(u.sites[s].Mutants)
+		}
+		for _, i := range tests {
+			runs[i] += len(u.sites[s].Mutants)
+		}
+	}
+	for i := range runs {
+		if u.wholeSuite || i < len(u.starter) && u.starter[i] {
+			runs[i] += reached
+		}
+		total += time.Duration(runs[i]) * u.duration[i]
+	}
+	return runs, total
 }
 
 // roughly writes d in seconds under a minute, in whole minutes under an

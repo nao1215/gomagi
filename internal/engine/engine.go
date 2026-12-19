@@ -580,6 +580,9 @@ type runner struct {
 	// tests reached of the other packages they link, under reachMu.
 	reachMu sync.Mutex
 	reach   map[string]*testerReach
+	// testerWarnings holds, under reachMu and by import path, the warnings
+	// of the packages measured only for the tests of others.
+	testerWarnings map[string][]string
 	// elsewhereTimedOut counts the runs of survivors with the tests of
 	// another package that hit the time limit.
 	elsewhereTimedOut atomic.Int64

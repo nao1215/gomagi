@@ -181,10 +181,17 @@ func forcedText(to bool) string {
 // negatedComparison reports whether CONDITIONALS_NEGATION makes of e the
 // program !(e) is: e is a comparison it negates, of values that are not
 // floats unless it is == or !=, as !(a < b) holds for NaN and a >= b does
-// not, and the run does not leave CONDITIONALS_NEGATION out.
+// not, its operator is on the line it starts on, and the run does not
+// leave CONDITIONALS_NEGATION out.
 func (f *finder) negatedComparison(e ast.Expr) bool {
 	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
 	if !ok || slices.Contains(f.disabled, ConditionalsNegation) {
+		return false
+	}
+	// The site of the negation is on the line e starts on, and the other
+	// on the line of the operator; --diff keeps them together only when
+	// the two lines are one.
+	if f.fset.Position(e.Pos()).Line != f.fset.Position(b.OpPos).Line {
 		return false
 	}
 	if _, negated := negationSwap[b.Op]; !negated {
