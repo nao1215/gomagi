@@ -11,6 +11,9 @@
 [![License](https://img.shields.io/github/license/nao1215/gomagi)](./LICENSE)
 [![GitHub Downloads (all assets, all releases)](https://img.shields.io/github/downloads/nao1215/gomagi/total)](https://github.com/nao1215/gomagi/releases)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/nao1215/gomagi/badge)](https://scorecard.dev/viewer/?uri=github.com/nao1215/gomagi)
+<!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
+[![All Contributors](https://img.shields.io/badge/all_contributors-2-orange.svg?style=flat-square)](#contributors-)
+<!-- ALL-CONTRIBUTORS-BADGE:END -->
 
 <p align="center">
   <img src="doc/images/logo-small.png" alt="Go gopher holding goma-gi sticks over the gomagi title, with mutants marked killed and lived" width="320">
@@ -28,6 +31,8 @@ Documentation: https://nao1215.github.io/gomagi/
 go install github.com/nao1215/gomagi/cmd/gomagi@latest
 gomagi run ./...
 ```
+
+gomagi is also in Homebrew, Scoop and the aqua standard registry (`aqua g -i nao1215/gomagi`). The [Install](https://nao1215.github.io/gomagi/install/) page has the commands for each.
 
 On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/main/testdata/calc), written to a pipe:
 
@@ -242,3 +247,24 @@ What each tool gives a CI job, checked against each tool's source at the version
 [MIT](./LICENSE)
 
 The [Go gopher](https://go.dev/blog/gopher) was designed by [Renee French](https://reneefrench.blogspot.com/) and is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Artwork details are in [image attribution](doc/images/ATTRIBUTION.md).
+
+## Contributors ✨
+
+Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/docs/en/emoji-key)):
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://debimate.jp/"><img src="https://avatars.githubusercontent.com/u/22737008?v=4?s=75" width="75px;" alt="CHIKAMATSU Naohiro"/><br /><sub><b>CHIKAMATSU Naohiro</b></sub></a><br /><a href="https://github.com/nao1215/gomagi/commits?author=nao1215" title="Code">💻</a> <a href="https://github.com/nao1215/gomagi/commits?author=nao1215" title="Documentation">📖</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/frozenbonito"><img src="https://avatars.githubusercontent.com/u/26363256?v=4?s=75" width="75px;" alt="frozenbonito"/><br /><sub><b>frozenbonito</b></sub></a><br /><a href="#platform-frozenbonito" title="Packaging/porting to new platform">📦</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
