@@ -105,7 +105,7 @@ func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, 
 	}
 	// A case of a switch without a tag can compare a value of any type
 	// with true, which ! does not take.
-	if v == nil && isBool(f.info.TypeOf(e)) && slices.Contains(f.optional, NegateConditions) {
+	if v == nil && isBool(f.info.TypeOf(e)) && slices.Contains(f.optional, NegateConditions) && !f.negatedComparison(e) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: NegateConditions, Forced: Negated})
 	}
 	return s, len(s.Mutants) > 0
@@ -176,4 +176,23 @@ func forcedText(to bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// negatedComparison reports whether CONDITIONALS_NEGATION makes of e the
+// program !(e) is: e is a comparison it negates, of values that are not
+// floats unless it is == or !=, as !(a < b) holds for NaN and a >= b does
+// not, and the run does not leave CONDITIONALS_NEGATION out.
+func (f *finder) negatedComparison(e ast.Expr) bool {
+	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	if !ok || slices.Contains(f.disabled, ConditionalsNegation) {
+		return false
+	}
+	if _, negated := negationSwap[b.Op]; !negated {
+		return false
+	}
+	if b.Op == token.EQL || b.Op == token.NEQ {
+		return true
+	}
+	t, ok := f.info.TypeOf(b.X).Underlying().(*types.Basic)
+	return ok && t.Info()&types.IsFloat == 0
 }

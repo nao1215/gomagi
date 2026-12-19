@@ -310,3 +310,35 @@ func TestNewerGoNamesTheModuleAndTheGoToInstallWith(t *testing.T) {
 		})
 	}
 }
+
+// TestPackagesTellsFindTheKindsLeftOut: with CONDITIONALS_NEGATION left
+// out, NEGATE_CONDITIONS negates the integer comparisons of testdata/calc
+// that it otherwise leaves to CONDITIONALS_NEGATION.
+func TestPackagesTellsFindTheKindsLeftOut(t *testing.T) {
+	t.Parallel()
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "calc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	negated := func(f Filter) int {
+		pkgs, err := Packages(context.Background(), dir, []string{"."}, "", f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, s := range pkgs[0].Sites {
+			for _, m := range s.Mutants {
+				if m.Kind == mutant.NegateConditions {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	optional := []mutant.Kind{mutant.NegateConditions}
+	with := negated(Filter{Optional: optional})
+	without := negated(Filter{Optional: optional, Kinds: func(k mutant.Kind) bool { return k != mutant.ConditionalsNegation }, Disabled: []mutant.Kind{mutant.ConditionalsNegation}})
+	if without <= with {
+		t.Errorf("NEGATE_CONDITIONS made %d mutants with CONDITIONALS_NEGATION and %d without, want more without", with, without)
+	}
+}

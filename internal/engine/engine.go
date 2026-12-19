@@ -334,6 +334,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	}
 	if len(o.Disable) > 0 {
 		keep.Kinds = func(k mutant.Kind) bool { return !slices.Contains(o.Disable, k) }
+		keep.Disabled = o.Disable
 	}
 	// An optional kind left out is not made at all, so another kind that
 	// would make the same mutant makes it instead.

@@ -48,6 +48,9 @@ type Filter struct {
 	// Kinds keeps the mutants of the kinds it accepts; a site left with no
 	// mutant goes.
 	Kinds func(mutant.Kind) bool
+	// Disabled lists the kinds Kinds turns away, so that mutant.Find does
+	// not leave a mutant to one of them.
+	Disabled []mutant.Kind
 	// Optional names the mutant.Optional kinds to make; the others are not.
 	Optional []mutant.Kind
 	// Critical, when not nil, accepts the critical files, by absolute
@@ -209,7 +212,7 @@ func convert(p *packages.Package, keep Filter) (Package, error) {
 	}
 	// Before the viability checks, which type-check the package once per
 	// mutant they look at.
-	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, mutant.Wanted{Optional: keep.Optional, Critical: keep.Critical, CriticalKinds: keep.CriticalKinds}))
+	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, mutant.Wanted{Optional: keep.Optional, Critical: keep.Critical, CriticalKinds: keep.CriticalKinds, Disabled: keep.Disabled}))
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,

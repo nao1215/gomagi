@@ -11,6 +11,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - `zero-fields` no longer makes a mutant that another kind already makes. `Short: ""` used to appear next to `CHANGE_STRINGS` turning the same `"..."` into `""`, so one program ran twice and took two lines of the report. The same goes for `true` made `false`, `1` made `0` and a float made `0`. In the last report of nao1215/jose, 38 of its 3209 mutants were such pairs.
+- `negate-conditions` no longer turns `err == nil` into `!(err == nil)`, which is the `err != nil` that `CONDITIONALS_NEGATION` already makes. The same goes for `<`, `<=`, `>` and `>=`, except between floats, where NaN makes the two programs differ. With `--exclude-mutators conditionals-negation`, `negate-conditions` negates them again.
 - On Windows, gomagi now asks the console to show colors before it writes them, and writes none when the console can't. Before, a console that had not been asked showed the progress marks and the LIVED lines with escape codes such as `←[32m`.
 
 ### Changed

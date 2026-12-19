@@ -1285,7 +1285,7 @@ scenarios:
           stdout:
             contains: "LIVED REMOVE_OPERANDS conditions.go:10:18 owner && !locked -> owner (covered by TestAllowed)"
           stderr:
-            contains: "example.com/conditions: 36 mutants"
+            contains: "example.com/conditions: 34 mutants"
 
   # The helpers make Mix too large to inline, so TestInlining fails in the
   # shared binary with no mutant active, and gomagi stopped. It now compiles
