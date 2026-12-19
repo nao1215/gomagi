@@ -150,6 +150,8 @@ func TestApplyNegatedAndTrueMutants(t *testing.T) {
 // holds for an ordered comparison of integers. NEGATE_CONDITIONS leaves
 // such a condition to it, unless a run leaves CONDITIONALS_NEGATION out. A
 // comparison of floats keeps both: !(a < b) holds for NaN, a >= b does not.
+// So does a comparison whose operator is on another line than its start:
+// --diff can keep one of the two sites and drop the other.
 func TestFindNoNegatedConditionThatConditionalsNegationMakes(t *testing.T) {
 	t.Parallel()
 	src := `package p
@@ -167,6 +169,10 @@ func f(err error, n int, x float64, ok bool) int {
 	if ok && n > 1 {
 		return 4
 	}
+	if n+
+		1 == 7 {
+		return 5
+	}
 	return 0
 }
 `
@@ -181,10 +187,10 @@ func f(err error, n int, x float64, ok bool) int {
 		}
 		return got
 	}
-	if got, want := negated(Wanted{Optional: []Kind{NegateConditions}}), []string{"10:5 x < 0.5", "13:5 ok && n > 1"}; !slices.Equal(got, want) {
+	if got, want := negated(Wanted{Optional: []Kind{NegateConditions}}), []string{"10:5 x < 0.5", "13:5 ok && n > 1", "16:5 n+ 1 == 7"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	all := []string{"4:5 err == nil", "7:5 n < 3", "10:5 x < 0.5", "13:5 ok && n > 1"}
+	all := []string{"4:5 err == nil", "7:5 n < 3", "10:5 x < 0.5", "13:5 ok && n > 1", "16:5 n+ 1 == 7"}
 	if got := negated(Wanted{Optional: []Kind{NegateConditions}, Disabled: []Kind{ConditionalsNegation}}); !slices.Equal(got, all) {
 		t.Errorf("without CONDITIONALS_NEGATION got %q, want %q", got, all)
 	}

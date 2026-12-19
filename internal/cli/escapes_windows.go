@@ -17,8 +17,11 @@ func escapes(f *os.File) bool {
 	if err := windows.GetConsoleMode(h, &mode); err != nil {
 		return false
 	}
-	if mode&windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0 {
+	// The console reads escape sequences only with processed output on as
+	// well, which a parent process can turn off.
+	const both = windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
+	if mode&both == both {
 		return true
 	}
-	return windows.SetConsoleMode(h, mode|windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING) == nil
+	return windows.SetConsoleMode(h, mode|both) == nil
 }

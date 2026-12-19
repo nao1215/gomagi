@@ -234,6 +234,9 @@ func TestSlowWarningsCountTheSuiteThatSurvivorsRun(t *testing.T) {
 		{"covering tests only", &unit{tests: tests, duration: duration, sites: sites, covering: covering}, nil},
 		{"whole suite", &unit{tests: tests, duration: duration, sites: sites, covering: covering, wholeSuite: true}, []string{want}},
 		{"a test that starts a process", &unit{tests: tests, duration: duration, sites: sites, covering: covering, starter: []bool{false, false, true}}, []string{want}},
+		// No test reaches the seventeen mutants of the second site, so they
+		// run no suite: TestSlow runs for the three it covers, twice.
+		{"mutants no test reaches", &unit{tests: tests, duration: duration, sites: sites, covering: [][]int{{0, 2}, {}}, wholeSuite: true}, []string{"TestSlow takes 10s and may run for 6 mutants, about 1m. Speed it up, or pass --diff origin/main to mutate only changed lines."}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -311,5 +314,23 @@ func TestWarnReachesTheObserverBeforeThePackagesAhead(t *testing.T) {
 	r.seq.finish(0)
 	if want := []string{"warned m/later: TestSlow takes 10s", "started m/later"}; !slices.Equal(w.got, want) {
 		t.Errorf("after package 0 ends got %q, want %q", w.got, want)
+	}
+}
+
+// TestTesterWarningsReachTheResult: a package measured only for the tests
+// of others warns at once, and its warning joins its result, which has no
+// mutants, so the Markdown report shows it too.
+func TestTesterWarningsReachTheResult(t *testing.T) {
+	t.Parallel()
+	var w warnings
+	r := &runner{seq: newSequence(&w, 1)}
+	r.warnTester(&unit{pkg: &load.Package{ImportPath: "m/tester"}}, []string{"TestSlow takes 10s"})
+	if want := []string{"warned m/tester: TestSlow takes 10s"}; !slices.Equal(w.got, want) {
+		t.Fatalf("observer got %q, want %q", w.got, want)
+	}
+	results := []Package{{ImportPath: "m/target"}, {ImportPath: "m/tester"}}
+	r.addTesterWarnings(results)
+	if results[0].Warnings != nil || !slices.Equal(results[1].Warnings, []string{"TestSlow takes 10s"}) {
+		t.Errorf("warnings %q and %q, want none and the tester's", results[0].Warnings, results[1].Warnings)
 	}
 }

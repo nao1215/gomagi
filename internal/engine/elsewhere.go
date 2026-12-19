@@ -261,7 +261,33 @@ func (r *runner) measureTester(ctx context.Context, path string) {
 		u.full += u.duration[i]
 	}
 	r.finishReach(u)
-	r.warn(u, u.slowWarnings(r.reachedElsewhere(u)))
+	r.warnTester(u, u.slowWarnings(r.reachedElsewhere(u)))
+}
+
+// warnTester sends the warnings of u, a package measured only for the
+// tests of others, and keeps them for its result.
+func (r *runner) warnTester(u *unit, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	r.warn(u, warnings)
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	if r.testerWarnings == nil {
+		r.testerWarnings = map[string][]string{}
+	}
+	r.testerWarnings[u.pkg.ImportPath] = warnings
+}
+
+// addTesterWarnings adds to results the warnings of the packages measured
+// only for the tests of others. It runs once those runs end, as they read
+// results.
+func (r *runner) addTesterWarnings(results []Package) {
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	for i := range results {
+		results[i].Warnings = append(results[i].Warnings, r.testerWarnings[results[i].ImportPath]...)
+	}
 }
 
 // cachedReach is a testerReach as the cache keeps it. Which sites a package
@@ -386,7 +412,9 @@ func (r *runner) elsewhere(ctx context.Context, results []Package) {
 		r.addPairs(byTester, i, linking(testers, r.byPath[results[i].ImportPath]))
 	}
 	groups := slices.Sorted(maps.Keys(byTester))
-	if err := r.runPairs(ctx, results, groups, byTester); err != nil {
+	err = r.runPairs(ctx, results, groups, byTester)
+	r.addTesterWarnings(results)
+	if err != nil {
 		return
 	}
 	// A mutant that the tests of several packages kill counts once, for
