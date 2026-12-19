@@ -189,7 +189,7 @@ var Kinds = []KindChange{
 	{ForceLoops, "the condition of a `for` becomes `true`; a loop that then does not end stops as an endless loop; only with `--include-mutators force-loops`"},
 	{RunNow, "`defer f()` and `go f()` call `f` at once, when the statement is on one line or calls a function literal with no arguments; only with `--include-mutators run-now`"},
 	{BreakRanges, "a `range` loop stops before the body of its first iteration; only with `--include-mutators break-ranges`"},
-	{ZeroFields, "the value of a keyed field of a struct or map literal becomes the zero value, unless it is one already or a mutant of `change-strings`, `invert-booleans` or `change-numbers` makes the literal zero; only with `--include-mutators zero-fields`"},
+	{ZeroFields, "the value of a keyed field of a struct or map literal becomes the zero value, unless it is one already or a mutant of `change-strings`, `invert-booleans` or `change-numbers` makes the field its zero value; only with `--include-mutators zero-fields`"},
 	{NilContexts, "an argument of type `context.Context` becomes `nil`; only with `--include-mutators nil-contexts`"},
 	{UnwrapErrors, "`%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors`"},
 	{IgnoreRecovers, "`recover()` panics again with what it recovered, so the panic goes on; only with `--include-mutators ignore-recovers`"},
