@@ -332,7 +332,8 @@ type order struct {
 	started []string
 }
 
-func (o *order) Started(s Start) { o.started = append(o.started, s.ImportPath) }
+func (o *order) Started(s Start)       { o.started = append(o.started, s.ImportPath) }
+func (o *order) Warned(string, string) {}
 
 // TestRunKeepsCollidingRunsAloneAcrossPackages: the tests of overlap/a and
 // overlap/c take one lock file, and each package's lived mutant would be

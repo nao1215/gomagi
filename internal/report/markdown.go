@@ -40,6 +40,8 @@ type Markdown struct {
 const (
 	markdownShown = 20
 	markdownLimit = 60000
+	// markdownWarnings is the most slow-test warnings the report shows.
+	markdownWarnings = 10
 )
 
 // WriteMarkdown writes the report of pkgs in Markdown, for a pull request
@@ -51,11 +53,12 @@ const (
 func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 	var b strings.Builder
 	b.WriteString(MarkdownMarker + "\n## Mutation testing\n\n" + verdict(o, Count(pkgs)) + "\n")
+	warnings := writeWarnings(&b, pkgs)
 	items := livedItems(o, pkgs)
 	if len(items) > 0 {
 		b.WriteString("\n")
 	}
-	room := markdownLimit
+	room := markdownLimit - warnings
 	for i, item := range items {
 		if i == markdownShown {
 			fmt.Fprintf(&b, "\n<details><summary>%d more lived %s</summary>\n\n", len(items)-markdownShown, plural(len(items)-markdownShown, "mutant", "mutants"))
@@ -69,7 +72,6 @@ func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 	if len(items) > markdownShown {
 		b.WriteString("\n</details>\n")
 	}
-	writeWarnings(&b, pkgs)
 	b.WriteString("\n---\n\nReported by [gomagi](https://github.com/nao1215/gomagi) " + o.Version + "\n")
 	if _, err := io.WriteString(w, b.String()); err != nil {
 		return fmt.Errorf("write Markdown report: %w", err)
@@ -232,9 +234,10 @@ func plural(n int, one, many string) string {
 	return many
 }
 
-// writeWarnings writes, in a GitHub alert, the tests that may take most of
-// the run, each after its package's path within the module.
-func writeWarnings(b *strings.Builder, pkgs []engine.Package) {
+// writeWarnings writes, in a GitHub alert under the verdict, the tests
+// that may take most of the run, each after its package's path within the
+// module, the first markdownWarnings of them, and returns how long it is.
+func writeWarnings(b *strings.Builder, pkgs []engine.Package) int {
 	var items []string
 	for _, p := range pkgs {
 		name := cmp.Or(strings.TrimPrefix(strings.TrimPrefix(p.ImportPath, p.Module), "/"), ".")
@@ -243,7 +246,12 @@ func writeWarnings(b *strings.Builder, pkgs []engine.Package) {
 		}
 	}
 	if len(items) == 0 {
-		return
+		return 0
 	}
-	b.WriteString("\n> [!WARNING]\n> These tests may take most of the run:\n>\n" + strings.Join(items, "\n") + "\n")
+	start := b.Len()
+	b.WriteString("\n> [!WARNING]\n> These tests may take most of the run:\n>\n" + strings.Join(items[:min(len(items), markdownWarnings)], "\n") + "\n")
+	if n := len(items) - markdownWarnings; n > 0 {
+		fmt.Fprintf(b, ">\n> %d more in the log of the run.\n", n)
+	}
+	return b.Len() - start
 }

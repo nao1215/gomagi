@@ -57,6 +57,10 @@ type Observer interface {
 	Note(line string)
 	// Started reports that the mutants of a package start to run.
 	Started(s Start)
+	// Warned names a test of the package importPath that may take most of
+	// the run. It comes as soon as the tests are timed, before the calls
+	// of the packages ahead in order.
+	Warned(importPath, text string)
 	// Finished reports a mutant that ran, in the order the runs end. A
 	// mutant that is not covered or does not compile is not run and only
 	// appears in the result.
@@ -75,15 +79,13 @@ type Start struct {
 	// Build and Coverage are the times the package took to compile and to
 	// have each test's coverage measured.
 	Build, Coverage time.Duration
-	// Warnings name the tests that may take most of the mutants' time,
-	// known once the tests are measured.
-	Warnings []string
 }
 
 type discard struct{}
 
 func (discard) Note(string)             {}
 func (discard) Started(Start)           {}
+func (discard) Warned(string, string)   {}
 func (discard) Finished(string, Mutant) {}
 
 // Shard selects one of Count equal parts of the mutants, numbered from 1.
@@ -284,7 +286,7 @@ type Package struct {
 	// Hints are what a change to the package's tests would improve.
 	Hints []Hint
 	// Warnings name the tests that may take most of the mutants' time, as
-	// Start gave them before the mutants ran.
+	// the observer got them before the mutants ran.
 	Warnings []string `json:",omitempty"`
 }
 
@@ -625,6 +627,15 @@ func (r *runner) note(u *unit, format string, args ...any) {
 	r.seq.call(u.rank, func(o Observer) { o.Note(line) })
 }
 
+// warn sends the warnings of u's package to the observer at once: a
+// package that waits for those ahead of it in order would warn only when
+// they end.
+func (r *runner) warn(u *unit, warnings []string) {
+	for _, w := range warnings {
+		r.seq.direct(func(o Observer) { o.Warned(u.pkg.ImportPath, w) })
+	}
+}
+
 // started tells the observer that a package's mutants start to run.
 func (r *runner) started(u *unit, st Start) {
 	r.seq.call(u.rank, func(o Observer) { o.Started(st) })
@@ -958,9 +969,10 @@ func (r *runner) measureAndMutate(ctx context.Context, u *unit, g *guard, res Pa
 		}
 	}
 	res.Warnings = u.slowWarnings(r.reachedElsewhere(u))
+	r.warn(u, res.Warnings)
 	r.started(u, Start{
 		ImportPath: p.ImportPath, Module: p.ModulePath, Mutants: mutant.Count(u.sites), Rebuilt: rebuilt,
-		Tests: len(u.tests), Build: res.Build, Coverage: res.Coverage, Warnings: res.Warnings,
+		Tests: len(u.tests), Build: res.Build, Coverage: res.Coverage,
 	})
 
 	start = time.Now()

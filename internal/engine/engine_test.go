@@ -95,6 +95,7 @@ type notes struct{ lines []string }
 
 func (n *notes) Note(line string)        { n.lines = append(n.lines, line) }
 func (n *notes) Started(Start)           {}
+func (n *notes) Warned(string, string)   {}
 func (n *notes) Finished(string, Mutant) {}
 func (n *notes) String() string          { return strings.Join(n.lines, "\n") }
 
@@ -1611,6 +1612,7 @@ type record struct {
 }
 
 func (r *record) Started(s Start)             { r.starts = append(r.starts, s) }
+func (r *record) Warned(string, string)       {}
 func (r *record) Finished(_ string, m Mutant) { r.ids = append(r.ids, m.ID) }
 
 func TestStartOrderPutsTheMostMutantsFirst(t *testing.T) {
