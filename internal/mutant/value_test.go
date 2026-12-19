@@ -2,6 +2,7 @@ package mutant
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -198,4 +199,48 @@ func TestApplyContextAndEmptyMutants(t *testing.T) {
 	}
 	kinds := []Kind{DetachContexts, EmptyReturns}
 	checkApplied(t, src, want, kinds...)
+}
+
+// TestFindNoZeroFieldThatALiteralMutantMakes: a field whose literal value
+// another kind already makes the zero value gets no ZERO_FIELDS mutant,
+// which would be the same program: "a" made "", true made false, 1 made 0
+// by one less, and a float made 0. A field of an interface type keeps it,
+// as its zero is nil, and so does a field the literal kind leaves alone.
+func TestFindNoZeroFieldThatALiteralMutantMakes(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type c struct {
+	name  string
+	on    bool
+	n     int
+	f     float64
+	two   int
+	value any
+	hex   int
+	unit  float64
+}
+
+func f() c {
+	return c{name: "a", on: true, n: 1, f: 0.5, two: 2, value: "b", hex: 0x1, unit: 1.0}
+}
+`
+	got := optionalMutants(t, src, ZeroFields, ChangeStrings, InvertBooleans, ChangeNumbers)
+	var zero []string
+	for _, m := range got {
+		if strings.HasPrefix(m, "ZERO_FIELDS") {
+			zero = append(zero, m)
+		}
+	}
+	want := []string{
+		"ZERO_FIELDS 15:51 two: 2 -> two: 0",
+		"ZERO_FIELDS 15:61 value: \"b\" -> value: nil",
+	}
+	if !slices.Equal(zero, want) {
+		t.Errorf("got %q\nwant %q", zero, want)
+	}
+	// Without the literal kinds, every field gets its ZERO_FIELDS mutant.
+	if got := optionalMutants(t, src, ZeroFields); len(got) != 8 {
+		t.Errorf("ZERO_FIELDS alone made %q, want 8", got)
+	}
 }
