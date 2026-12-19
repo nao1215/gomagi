@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-19
+
 ### Added
 
 - Before any mutant runs, gomagi warns of a test that may take most of the run. The warning estimates the time and tells you to speed the test up or pass `--diff`. It goes to stderr as soon as the tests are timed, to the GitHub Actions run as an annotation, and under the verdict of the Markdown report. On go-chi/chi it came a minute into a 54-minute run and named the test that took a third of it.
