@@ -194,7 +194,7 @@ var Kinds = []KindChange{
 	{UnwrapErrors, "`%w` becomes `%v` in the format of a function named `Errorf`, so the error no longer wraps its cause; only with `--include-mutators unwrap-errors`"},
 	{IgnoreRecovers, "`recover()` panics again with what it recovered, so the panic goes on; only with `--include-mutators ignore-recovers`"},
 	{RemoveSelectCases, "a case of a `select` with two or more clauses is never chosen, and its `default` is removed, so the `select` waits; only with `--include-mutators remove-select-cases`"},
-	{NegateConditions, "the condition of an `if` or a case of a `switch` without a tag, and that of a `for`, becomes its negation, `c` becoming `!(c)`; only with `--include-mutators negate-conditions`"},
+	{NegateConditions, "the condition of an `if` or a case of a `switch` without a tag, and that of a `for`, becomes its negation, `c` becoming `!(c)`, unless it is a comparison that `CONDITIONALS_NEGATION` already negates, such as `err == nil` or `n < 3` of integers; only with `--include-mutators negate-conditions`"},
 	{TrueReturns, "`return x` of a function that returns one `bool` becomes `return true`, after `x` runs, unless `x` is `true` already; only with `--include-mutators true-returns`"},
 	{DetachContexts, "an argument of type `context.Context` becomes `context.Background()`, so canceling the caller's context no longer reaches the call, unless the argument is `context.Background()` already; only with `--include-mutators detach-contexts`"},
 	{RemoveLoopCtrl, "a `break` or a `continue` of a loop, without a label, is removed, unless nothing runs after the `continue` before the next iteration; only with `--include-mutators remove-loopctrl`"},
@@ -425,6 +425,10 @@ type Wanted struct {
 	// CriticalKinds lists the Optional kinds to make in a critical file:
 	// those a run does not leave out.
 	CriticalKinds []Kind
+	// Disabled lists the kinds a run leaves out. Find still makes them, as
+	// the caller drops them, but no longer leaves a mutant to them that
+	// another kind would make the same.
+	Disabled []Kind
 }
 
 // forFile returns the Optional kinds to make in file and whether it is
@@ -453,7 +457,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 			continue
 		}
 		optional, critical := kinds.forFile(fset.Position(file.Package).Filename)
-		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional}
+		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional, disabled: kinds.Disabled}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			// An assignment is a site of its operator and a site of its
@@ -579,8 +583,9 @@ type finder struct {
 	pkg   *types.Package
 	names map[string]string
 	loops map[*ast.FuncDecl][][4]int
-	// optional holds the Optional kinds to make.
-	optional []Kind
+	// optional holds the Optional kinds to make, and disabled the kinds
+	// the run leaves out.
+	optional, disabled []Kind
 }
 
 func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
