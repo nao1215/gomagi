@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nao1215/gomagi/internal/engine"
+	"github.com/nao1215/gomagi/internal/report"
 )
 
 // progress is an engine.Observer that writes to a stream and keeps the first
@@ -24,7 +25,8 @@ type progress interface {
 // CI log keeps one line per event.
 func newProgress(w io.Writer) progress {
 	if !terminal(w) {
-		return &lines{writer{w: w}}
+		// GitHub Actions shows a warning command on the run as it comes.
+		return &lines{writer: writer{w: w}, actions: os.Getenv("GITHUB_ACTIONS") == "true"}
 	}
 	return &dots{writer: writer{w: w}, width: columns(), color: colored(w)}
 }
@@ -68,8 +70,19 @@ func (o *writer) print(s string) {
 	}
 }
 
-// lines writes one line per package and per note.
-type lines struct{ writer }
+// warn writes a line for each warning of s, after label and the package.
+func (o *writer) warn(s engine.Start, label string) {
+	for _, w := range s.Warnings {
+		o.print(label + " " + s.ImportPath + ": " + w + "\n")
+	}
+}
+
+// lines writes one line per package and per note, and one per warning: a
+// workflow command when actions is set.
+type lines struct {
+	writer
+	actions bool
+}
 
 func (o *lines) Note(line string) { o.print(line + "\n") }
 
@@ -80,6 +93,13 @@ func (o *lines) Started(s engine.Start) {
 	}
 	o.print(fmt.Sprintf("%s: %d mutants (%d rebuilt one at a time), %d tests, build %s, coverage %s\n",
 		s.ImportPath, s.Mutants, s.Rebuilt, s.Tests, s.Build.Round(time.Millisecond), s.Coverage.Round(time.Millisecond)))
+	if !o.actions {
+		o.warn(s, "warning:")
+		return
+	}
+	for _, w := range s.Warnings {
+		o.print("::warning title=gomagi slow test::" + report.CommandData(s.ImportPath+": "+w) + "\n")
+	}
 }
 
 func (o *lines) Finished(string, engine.Mutant) {}
@@ -117,6 +137,11 @@ func (o *dots) Started(s engine.Start) {
 		return
 	}
 	o.close()
+	label := "warning:"
+	if o.color {
+		label = "\x1b[33m" + label + "\x1b[0m"
+	}
+	o.warn(s, label)
 	name := strings.TrimPrefix(strings.TrimPrefix(s.ImportPath, s.Module), "/")
 	if name == "" {
 		name = "."

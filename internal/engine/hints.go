@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -10,6 +11,8 @@ import (
 	"time"
 
 	"github.com/nao1215/gomagi/internal/gotool"
+	"github.com/nao1215/gomagi/internal/load"
+	"github.com/nao1215/gomagi/internal/mutant"
 )
 
 // HintKind names what a hint is about.
@@ -219,4 +222,125 @@ func plural(names []string, one, many string) string {
 		return one
 	}
 	return many
+}
+
+// warnMinimum is the least test time a slow test may add up to, run for
+// every mutant it covers, to be warned of before the mutants run.
+const warnMinimum = time.Minute
+
+// slowWarnings names, before u's mutants run, the tests that may take most
+// of their time: each is slow next to the package's median test, as a slow
+// test hint requires, and run alone for every mutant it covers it would
+// take at least warnMinimum and hintShare of what all the covering tests
+// would. A covering test that fails stops the others, so this is the most
+// the test can take, but for the runs a load slowed and are run again.
+//
+// elsewhere counts, by test, the mutants of other packages the test ran,
+// whose survivors it runs for too.
+func (u *unit) slowWarnings(elsewhere []int) []string {
+	excluded := u.excluded
+	if excluded == nil {
+		excluded = make([]bool, len(u.duration))
+	}
+	median := medianRun(u.duration, excluded)
+	mutants := make([]int, len(u.tests))
+	for s, tests := range u.covering {
+		for _, i := range tests {
+			mutants[i] += len(u.sites[s].Mutants)
+		}
+	}
+	// A survivor of the covering tests runs the whole suite, or the tests
+	// that start a process, so those may run for every mutant.
+	all := mutant.Count(u.sites)
+	others := make([]int, len(u.tests))
+	copy(others, elsewhere)
+	var total time.Duration
+	for i := range mutants {
+		if u.wholeSuite || i < len(u.starter) && u.starter[i] {
+			mutants[i] = all
+		}
+		total += time.Duration(mutants[i]+others[i]) * u.duration[i]
+	}
+	type slow struct {
+		test int
+		upTo time.Duration
+	}
+	var found []slow
+	for i, d := range u.duration {
+		upTo := time.Duration(mutants[i]+others[i]) * d
+		if d < hintSlower*median || upTo < warnMinimum || float64(upTo) < hintShare*float64(total) {
+			continue
+		}
+		found = append(found, slow{i, upTo})
+	}
+	slices.SortFunc(found, func(a, b slow) int {
+		return cmp.Or(cmp.Compare(b.upTo, a.upTo), strings.Compare(u.tests[a.test], u.tests[b.test]))
+	})
+	var out []string
+	for _, f := range found[:min(len(found), hintSlowTests)] {
+		many := fmt.Sprintf("%d mutants", mutants[f.test])
+		if n := others[f.test]; n > 0 {
+			many += fmt.Sprintf(" of its package and %d of others", n)
+		}
+		out = append(out, fmt.Sprintf("%s takes %s alone and may run for %s, up to %s of test runs; --diff, --cache or --shard can cut it",
+			u.tests[f.test], u.duration[f.test].Round(10*time.Millisecond), many, roughly(f.upTo)))
+	}
+	return out
+}
+
+// roughly writes d in seconds under a minute, in whole minutes under an
+// hour, and in hours to a tenth past that.
+func roughly(d time.Duration) string {
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Seconds()+0.5))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Minutes()+0.5))
+	default:
+		return fmt.Sprintf("%.1fh", d.Hours())
+	}
+}
+
+// reachedElsewhere counts, by test of u, the mutants of other packages at
+// the sites the test ran alone, and at those only the whole suite ran.
+func (r *runner) reachedElsewhere(u *unit) []int {
+	out := make([]int, len(u.tests))
+	r.reachMu.Lock()
+	defer r.reachMu.Unlock()
+	t := r.reach[u.pkg.ImportPath]
+	if t == nil {
+		return out
+	}
+	paths := slices.Collect(maps.Keys(t.sites))
+	for path := range t.suite {
+		if t.sites[path] == nil {
+			paths = append(paths, path)
+		}
+	}
+	for _, path := range paths {
+		if p := r.byPath[path]; p != nil {
+			addReached(out, p, t.sites[path], t.suite[path])
+		}
+	}
+	return out
+}
+
+// addReached adds to out, by test, the mutants of p at the sites the test
+// ran alone, sites, and at those only the whole suite ran, suite.
+func addReached(out []int, p *load.Package, sites [][]testRun, suite []testRun) {
+	for s := range p.Sites {
+		n := len(p.Sites[s].Mutants)
+		switch {
+		case s < len(sites) && len(sites[s]) > 0:
+			for _, tr := range sites[s] {
+				if tr.test < len(out) {
+					out[tr.test] += n
+				}
+			}
+		case s < len(suite) && suite[s].runs > 0:
+			for i := range out {
+				out[i] += n
+			}
+		}
+	}
 }

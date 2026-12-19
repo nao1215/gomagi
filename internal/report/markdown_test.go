@@ -117,3 +117,22 @@ func TestCode(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteMarkdownWarnsOfSlowTests(t *testing.T) {
+	t.Parallel()
+	pkgs := []engine.Package{
+		{ImportPath: "example.com/m/p", Module: "example.com/m", Warnings: []string{"TestSlow takes 10s alone", "TestWait takes 6s alone"}, Mutants: []engine.Mutant{{Status: engine.Killed}}},
+		{ImportPath: "example.com/m", Module: "example.com/m", Warnings: []string{"TestRoot takes 8s alone"}},
+	}
+	var b strings.Builder
+	if err := WriteMarkdown(&b, Markdown{Version: "v0.10.0"}, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	want := "<!-- gomagi -->\n## Mutation testing\n\nNone of 1 mutant lived (score 100.0%).\n\n" +
+		"> [!WARNING]\n> These tests may take most of the run:\n>\n" +
+		"> - `p`: TestSlow takes 10s alone\n> - `p`: TestWait takes 6s alone\n> - `.`: TestRoot takes 8s alone\n" +
+		"\n---\n\nReported by [gomagi](https://github.com/nao1215/gomagi) v0.10.0\n"
+	if b.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", b.String(), want)
+	}
+}
