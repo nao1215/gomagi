@@ -230,7 +230,8 @@ func parseRun(args []string) (*runFlags, error) {
 		f.optional = append(f.optional, kinds...)
 		return nil
 	})
-	if err := singleDash(fs, args); err != nil {
+	args, trailing, err := splitRunArgs(fs, args)
+	if err != nil {
 		return nil, err
 	}
 	for {
@@ -244,13 +245,10 @@ func parseRun(args []string) (*runFlags, error) {
 		if len(rest) == 0 {
 			break
 		}
-		if len(rest) < len(args) && args[len(args)-len(rest)-1] == "--" {
-			f.patterns = append(f.patterns, rest...)
-			break
-		}
 		f.patterns = append(f.patterns, rest[0])
 		args = rest[1:]
 	}
+	f.patterns = append(f.patterns, trailing...)
 	if err := f.conflict(); err != nil {
 		return nil, err
 	}
@@ -265,14 +263,14 @@ func (f *runFlags) conflict() error {
 	return nil
 }
 
-// singleDash rejects a flag written with one dash, which the flag package
-// would accept, so that only the two-dash spelling of the help works.
-func singleDash(fs *flag.FlagSet, args []string) error {
+// splitRunArgs checks the two-dash flag spelling and splits off the packages
+// following a standalone --, skipping values consumed by flags.
+func splitRunArgs(fs *flag.FlagSet, args []string) (before, after []string, err error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
 		case arg == "--":
-			return nil
+			return args[:i], args[i+1:], nil
 		case arg == "-h":
 			continue
 		case strings.HasPrefix(arg, "--"):
@@ -282,10 +280,10 @@ func singleDash(fs *flag.FlagSet, args []string) error {
 			}
 		case len(arg) > 1 && arg[0] == '-':
 			name, _, _ := strings.Cut(arg[1:], "=")
-			return usageError(fmt.Sprintf("unknown flag %s; flags start with --, as in --%s%s", arg, name, seeHelp))
+			return nil, nil, usageError(fmt.Sprintf("unknown flag %s; flags start with --, as in --%s%s", arg, name, seeHelp))
 		}
 	}
-	return nil
+	return args, nil, nil
 }
 
 func isSwitch(fl *flag.Flag) bool {
@@ -301,7 +299,7 @@ func flagError(err error) error {
 	}
 	text := err.Error()
 	if name, ok := strings.CutPrefix(text, "flag provided but not defined: -"); ok {
-		// singleDash already rejected the one-dash spelling.
+		// splitRunArgs already rejected the one-dash spelling.
 		return usageError("unknown flag --" + name + seeHelp)
 	}
 	if name, ok := strings.CutPrefix(text, "flag needs an argument: -"); ok {
