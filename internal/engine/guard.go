@@ -215,7 +215,9 @@ func (g *guard) moveSources(rel string) error {
 		if err != nil {
 			return err
 		}
-		if d.Type().IsRegular() && gotool.IsSource(path) {
+		// A link to a Go file is a source too; it moves as a link, and
+		// WalkDir does not follow a link to a directory.
+		if (d.Type().IsRegular() || d.Type()&fs.ModeSymlink != 0) && gotool.IsSource(path) {
 			r, err := filepath.Rel(g.root, path)
 			if err != nil {
 				return err

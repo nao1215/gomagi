@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -516,5 +517,40 @@ func TestGuardRestoresFixtureReplacedByDirectory(t *testing.T) {
 	}
 	if read(t, filepath.Join(moved, "data", "gen.go")) != "package gen\n" {
 		t.Error("restoring the fixture discarded the new Go source")
+	}
+}
+
+// TestGuardMovesLinkedSourcesOfANewDirectory: a Go file in a new directory
+// that is a symbolic link is moved like any other, not removed with the
+// directory, and the file it points at stays.
+func TestGuardMovesLinkedSourcesOfANewDirectory(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	root, moved := filepath.Join(base, "p"), t.TempDir()
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	write(t, filepath.Join(root, "fixtures", "data"), "original")
+	target := filepath.Join(base, "target.go")
+	write(t, target, "package target\n")
+	g, err := snapshot(root, t.TempDir(), moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "fixtures", "gen.go"), "package gen\n")
+	if err := os.MkdirAll(filepath.Join(root, "fixtures", "new"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "fixtures", "new", "linked.go")); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	u, err := g.undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(filepath.Join(moved, "fixtures", "new", "linked.go"))
+	if err != nil || info.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("the linked source was not moved as a link: %v, %v (moved %v)", info, err, u.Moved)
+	}
+	if read(t, target) != "package target\n" {
+		t.Error("the file the link points at changed")
 	}
 }
