@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-21
+
 ### Fixed
 
 - `--diff` skipped changed files in a directory whose name has a space. Git ends such a path with a tab, and gomagi read the tab as part of the name.
