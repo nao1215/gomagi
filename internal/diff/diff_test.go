@@ -162,6 +162,7 @@ func TestSinceIgnoresTheUsersDiffSettings(t *testing.T) {
 		{"mnemonic prefixes", []string{"diff.mnemonicPrefix=true"}, "a.go"},
 		{"no prefixes", []string{"diff.noprefix=true"}, "a.go"},
 		{"a quoted non-ASCII path", []string{"core.quotePath=true"}, "\u00e9t\u00e9.go"},
+		{"a directory with a space", nil, "my project/a.go"},
 		{"a path git quotes always", nil, "tab\there.go"},
 	}
 	for _, c := range cases {
@@ -177,6 +178,50 @@ func TestSinceIgnoresTheUsersDiffSettings(t *testing.T) {
 			}
 			if !lines.Contains(filepath.Join(dir, c.file), 3) {
 				t.Errorf("line 3 of %s is not reported as changed: %v", c.file, lines)
+			}
+		})
+	}
+}
+
+func TestSinceFromSubdirectoryWithRelativeDiff(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, []string{"diff.relative=true"}, "sub/a.go", "other.go")
+	lines, err := Since(context.Background(), filepath.Join(dir, "sub"), "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"sub/a.go", "other.go"} {
+		if !lines.Contains(filepath.Join(dir, filepath.FromSlash(file)), 3) {
+			t.Errorf("changed line 3 of %s missing from %v", file, lines)
+		}
+	}
+}
+
+func TestSinceKeepsSeparateHunks(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		config []string
+		header string
+	}{
+		{"inter-hunk context configured", []string{"diff.interHunkContext=10"}, "// header"},
+		{"added comment looks like a file header", nil, "/*\n++ b/other.go\n*/"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := repo(t, tc.config, "a.go")
+			file := filepath.Join(dir, "a.go")
+			src := tc.header + "\npackage a\nvar x = 1\n"
+			if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			lines, err := Since(context.Background(), dir, "HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := strings.Count(src, "\n")
+			if !lines.Contains(file, 1) || lines.Contains(file, last-1) || !lines.Contains(file, last) {
+				t.Errorf("want both changes in a.go with the package line excluded, got %v", lines)
 			}
 		})
 	}

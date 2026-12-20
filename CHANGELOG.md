@@ -4,6 +4,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- `--diff` skipped changed files in a directory whose name has a space. Git ends such a path with a tab, and gomagi read the tab as part of the name.
+- `--diff` run from a subdirectory with `diff.relative=true` missed files outside that subdirectory. gomagi now turns the setting off for its own `git diff`.
+- `--diff` mutated unchanged lines between two nearby edits when `diff.interHunkContext` was set, because git merged the edits into one hunk. gomagi now asks for no context between hunks.
+- An added line such as `++ b/other.go` in a comment no longer moves the next change to `other.go`. Git shows the line as `+++ b/other.go`, which gomagi read as the header of a new file.
+- `UNWRAP_ERRORS` no longer changes a string argument after the format, as in `fmt.Errorf(format, "%w")`. It finds the format from the signature of `Errorf`, not from the first string literal.
+- A Markdown report cut short by the size limit before the fold no longer ends with a stray `</details>`.
+
 ## [0.10.0] - 2026-12-19
 
 ### Added
