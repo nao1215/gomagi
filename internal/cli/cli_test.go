@@ -658,3 +658,23 @@ func TestResolvedThroughALinkAboveAMissingPath(t *testing.T) {
 		t.Errorf("got %s, want %s", got, want)
 	}
 }
+
+func TestDoubleDashAsFlagValue(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args     []string
+		matrix   bool
+		patterns []string
+	}{
+		{[]string{"--output", "--", ".", "--matrix"}, true, []string{"."}},
+		{[]string{"--output", "--", ".", "--", "--matrix"}, false, []string{".", "--matrix"}},
+	} {
+		f, err := parseRun(tc.args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.output != "--" || f.matrix != tc.matrix || !reflect.DeepEqual(f.patterns, tc.patterns) {
+			t.Errorf("%q: output %q, matrix %t, packages %q", tc.args, f.output, f.matrix, f.patterns)
+		}
+	}
+}
