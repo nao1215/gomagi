@@ -118,6 +118,23 @@ func TestCode(t *testing.T) {
 	}
 }
 
+func TestWriteMarkdownTruncatesBeforeTheFold(t *testing.T) {
+	t.Parallel()
+	var p engine.Package
+	path := "/m/" + strings.Repeat("long-directory/", 230) + "a.go"
+	for i := range markdownShown + 1 {
+		p.Mutants = append(p.Mutants, engine.Mutant{File: path, Line: i + 1, From: "+", To: "-", Status: engine.Lived})
+	}
+	var b strings.Builder
+	if err := WriteMarkdown(&b, Markdown{Root: "/m"}, []engine.Package{p}); err != nil {
+		t.Fatal(err)
+	}
+	got := b.String()
+	if !strings.Contains(got, "mutants are not shown.") || strings.Contains(got, "</details>") {
+		t.Errorf("unexpected truncated report ending: %q", got[len(got)-160:])
+	}
+}
+
 func TestWriteMarkdownWarnsOfSlowTests(t *testing.T) {
 	t.Parallel()
 	pkgs := []engine.Package{
