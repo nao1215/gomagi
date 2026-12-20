@@ -279,14 +279,14 @@ func TestLocalDepsListsTheModuleDirectoriesATestBuilds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/good"})
+	got, _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/good"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{filepath.Join(dir, "good")}; !slices.Equal(got, want) {
 		t.Errorf("LocalDeps = %v, want %v", got, want)
 	}
-	if _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/none", Tags: "x"}); err == nil {
+	if _, _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/mixed/none", Tags: "x"}); err == nil {
 		t.Error("LocalDeps of a missing package returned no error")
 	}
 }
@@ -303,7 +303,7 @@ func TestLocalDepsIncludesAReplacedSiblingModule(t *testing.T) {
 		"dep/dep.go": "package dep\n\n// Input returns two.\nfunc Input() int { return 2 }\n",
 	})
 	app := filepath.Join(root, "app")
-	got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
+	got, _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +332,7 @@ func TestBuildFilesListsWhatABuildReads(t *testing.T) {
 		"dep/dep_test.go":  "package dep\n\nimport \"testing\"\n\nfunc TestInput(t *testing.T) { _ = Input() }\n",
 	})
 	app, dep := filepath.Join(root, "app"), filepath.Join(root, "dep")
-	got, err := BuildFiles(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
+	_, got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/app"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestBuildFilesListsWhatABuildReads(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("BuildFiles =\n%v\nwant\n%v", got, want)
 	}
-	if _, err := BuildFiles(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/none", Tags: "x"}); err == nil {
+	if _, _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: app, ImportPath: "example.com/none", Tags: "x"}); err == nil {
 		t.Error("BuildFiles of a missing package returned no error")
 	}
 }
@@ -769,7 +769,7 @@ func TestLocalDepsFollowsTheBuildTags(t *testing.T) {
 		{"extra", []string{filepath.Join(dir, "a"), filepath.Join(dir, "b")}},
 	}
 	for _, c := range cases {
-		got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/m/a", Tags: c.tags})
+		got, _, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/m/a", Tags: c.tags})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -837,7 +837,7 @@ func TestBuildFilesFollowsTaggedTestDependencies(t *testing.T) {
 		tags  string
 		files []string
 	}{{"", []string{"a/a.go"}}, {"extra", []string{"a/a.go", "a/a_test.go", "b/b.go"}}} {
-		got, err := BuildFiles(t.Context(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/m/a", Tags: c.tags})
+		_, got, err := LocalDeps(t.Context(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/m/a", Tags: c.tags})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -959,5 +959,57 @@ func TestTestTimeReadsWhatTheTestReported(t *testing.T) {
 		if got, ok := TestTime(out, c.name); got != c.want || ok != c.ok {
 			t.Errorf("TestTime(%s) = %v, %t; want %v, %t", c.name, got, ok, c.want, c.ok)
 		}
+	}
+}
+
+func TestCancellationDuringBuildAndExecution(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell stand-in for the go command and test binary")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "go")
+	writeExecutable(t, bin, "#!/bin/sh\ncase $1 in env) exit 0;; esac\necho started > ready\nexec sleep 30\n")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	for _, mode := range []string{"build", "test"} {
+		t.Run(mode, func(t *testing.T) {
+			work := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				if mode == "build" {
+					done <- BuildTest(ctx, BuildOptions{ModuleDir: work, ImportPath: ".", Output: filepath.Join(work, "p.test")})
+					return
+				}
+				_, err := Execute(ctx, Run{Dir: work, Bin: bin, Timeout: time.Minute})
+				done <- err
+			}()
+			for {
+				if _, err := os.Stat(filepath.Join(work, "ready")); err == nil {
+					break
+				}
+				select {
+				case err := <-done:
+					t.Fatalf("exited before cancellation: %v", err)
+				case <-ctx.Done():
+					t.Fatal("process never signaled readiness")
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			cancel()
+			if err := <-done; !errors.Is(err, context.Canceled) {
+				t.Errorf("interrupted %s returned %v, want context.Canceled", mode, err)
+			}
+		})
+	}
+	// A limit imposed by gomagi still produces a timed-out verdict.
+	res, err := Execute(t.Context(), Run{Dir: t.TempDir(), Bin: bin, Timeout: 100 * time.Millisecond})
+	if err != nil || !res.TimedOut {
+		t.Errorf("test process limit: timed out %t, error %v", res.TimedOut, err)
+	}
+	// A compiler that exits with an error still yields a build failure.
+	writeExecutable(t, bin, "#!/bin/sh\nexit 1\n")
+	if _, ok := errors.AsType[*BuildError](BuildTest(t.Context(), BuildOptions{ModuleDir: dir})); !ok {
+		t.Error("expected a build error")
 	}
 }

@@ -313,7 +313,7 @@ func TestEntryOfKeepsOnlyReusableOutcomes(t *testing.T) {
 			u := &unit{tests: []string{"TestA", "TestB"}, digests: []string{"a", "b"}, excluded: []bool{false, false}, covering: [][]int{{0, 1}}, reach: []bool{false}, mutantKeys: map[int]string{1: "key"}, mutantSites: map[int]int{1: 0}}
 			m := Mutant{ID: 1, Status: Lived}
 			c.edit(u, &m)
-			e, ok := u.entryOf(m)
+			e, ok := u.entryOf(m, false)
 			if ok != c.want {
 				t.Fatalf("entryOf = %+v, %t, want %t", e, ok, c.want)
 			}
@@ -702,4 +702,53 @@ func TestReusedMutantsSkipsTheLinesBeforeIt(t *testing.T) {
 	if _, ok := reusedMutants("example.com/ops: build for 59s\n"); ok {
 		t.Error("reusedMutants found a count in progress without one")
 	}
+}
+
+func TestMutantCacheDetectsReorderedIotaConstants(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p_test.go"), "package p\nimport \"testing\"\nfunc TestAdd(t *testing.T) { if Add(3,B)!=3+B { t.Fatal() } }\n")
+	opts := Options{Dir: dir, Patterns: []string{"."}, Workers: 1, CacheDir: t.TempDir(), CacheMutants: true}
+	for _, tc := range []struct {
+		specs string
+		want  Status
+	}{
+		{"A = iota\nB = iota", Killed},
+		{"A  =  iota\nB = iota", Killed},
+		{"B = iota\nA = iota", Lived},
+	} {
+		write(t, filepath.Join(dir, "p.go"), "package p\nconst (\n"+tc.specs+"\n)\nfunc Add(a,b int) int { return a+b }\n")
+		pkgs, err := Run(t.Context(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 || pkgs[0].Mutants[0].Status != tc.want {
+			t.Fatalf("after %q: want %s, got %+v", tc.specs, tc.want, pkgs)
+		}
+	}
+}
+
+func TestMatrixCacheIncludesNewKillingTest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p.go"), "package p\nfunc Add(a,b int) int { return a+b }\n")
+	const base = "package p\nimport \"testing\"\nfunc TestA(t *testing.T) { if Add(2,1)!=3 { t.Fatal() } }\n"
+	test := filepath.Join(dir, "p_test.go")
+	write(t, test, base)
+	opts := Options{Dir: dir, Patterns: []string{"."}, Workers: 1, CacheDir: t.TempDir(), CacheMutants: true, Matrix: true}
+	run := func(want []string) {
+		t.Helper()
+		pkgs, err := Run(t.Context(), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 || !reflect.DeepEqual(pkgs[0].Mutants[0].KilledBy, want) {
+			t.Fatalf("want kills by %v, got %+v", want, pkgs)
+		}
+	}
+	run([]string{"TestA"})
+	write(t, test, base+"func TestB(t *testing.T) { if Add(3,2)!=5 { t.Fatal() } }\n")
+	run([]string{"TestA", "TestB"})
 }

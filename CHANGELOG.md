@@ -12,6 +12,18 @@ All notable changes to this project are documented in this file. The format is b
 - An added line such as `++ b/other.go` in a comment no longer moves the next change to `other.go`. Git shows the line as `+++ b/other.go`, which gomagi read as the header of a new file.
 - `UNWRAP_ERRORS` no longer changes a string argument after the format, as in `fmt.Errorf(format, "%w")`. It finds the format from the signature of `Errorf`, not from the first string literal.
 - A Markdown report cut short by the size limit before the fold no longer ends with a stray `</details>`.
+- `--cache` no longer misses a package in a checkout whose path has a space. gomagi split the paths of local dependencies on spaces.
+- `--cache` now notices a change to a file a package embeds from below another package's directory. The walk of the package skipped that directory, so a cached KILLED could stay after the change.
+- `--cache-mutants` now notices constants of an `iota` group put in another order. Each constant was hashed by name alone.
+- `--cache-mutants` with `--matrix` now lists a test that started killing a mutant. The cache kept the old list of killing tests while one of them was unchanged.
+- A hint read from the cache in another checkout now points at that checkout's files, like the mutants it names.
+- After a run, gomagi no longer deletes a Go file a test created when it could not move the file out. It keeps the directory.
+- After a run, gomagi decides which directories belong to other packages from what they were before the tests ran. A test that added or removed a Go file could make it leave files behind or delete a neighboring package's files.
+- After a run in a checkout whose path has `[`, gomagi no longer deletes what a test wrote into a subpackage. It read the path as a glob.
+- After a test replaced a file with a directory, gomagi now moves the Go files out of the directory before it puts the file back, and the run no longer fails.
+- Canceling a run during a build no longer reports the mutant as NOT VIABLE, and canceling it during a test no longer reports TIMED OUT. The run stops with the cancellation.
+- `--output -- . --matrix` now writes to a file named `--` and still reads `--matrix` as a flag. gomagi took that `--` for the end of the flags.
+- The kills-by-test table of `--matrix` now lists a test of another package by its package and name. It credited a same-named test of the package, or left the test out.
 
 ## [0.10.0] - 2026-12-19
 

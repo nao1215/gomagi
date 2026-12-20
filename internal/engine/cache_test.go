@@ -342,3 +342,72 @@ func TestSelfHashIsTheDigestOfTheExecutable(t *testing.T) {
 		t.Errorf("selfHash = %q, %v; want %x", got, err, sum)
 	}
 }
+
+func TestCacheKeyInCheckoutWithSpaces(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"checkout", "my checkout"} {
+		dir := filepath.Join(t.TempDir(), name)
+		write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+		write(t, filepath.Join(dir, "p.go"), "package p\n")
+		p := &load.Package{ModuleDir: dir, ImportPath: "example.com/p"}
+		r := newRunner(Options{}, "", 1)
+		key, err := r.cacheKey(t.Context(), p, nil)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		write(t, filepath.Join(dir, "p_test.go"), "package p\n")
+		next, err := r.cacheKey(t.Context(), p, nil)
+		if err != nil || next == key {
+			t.Errorf("%s: adding a test file did not produce a new key: %v", name, err)
+		}
+	}
+}
+
+func TestCachedHintsFollowMutantsToAnotherCheckout(t *testing.T) {
+	t.Parallel()
+	first, second := t.TempDir(), t.TempDir()
+	r := newRunner(Options{CacheDir: t.TempDir()}, "", 1)
+	m := Mutant{ID: 1, File: filepath.Join(first, "p.go"), Status: TimedOut}
+	p := Package{Dir: first, Mutants: []Mutant{m}, Hints: []Hint{{Kind: HintBlocking, Mutants: []Mutant{m}}}}
+	if _, err := r.storeCached("key", first, p, testInputs{}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{first, second} {
+		e, ok := r.loadCached("key", dir)
+		if !ok {
+			t.Fatal("expected a cache hit")
+		}
+		want := filepath.Join(dir, "p.go")
+		if e.Result.Mutants[0].File != want || e.Result.Hints[0].Mutants[0].File != want {
+			t.Errorf("in %s: mutant file %q, hint file %q", dir, e.Result.Mutants[0].File, e.Result.Hints[0].Mutants[0].File)
+		}
+	}
+	if p.Mutants[0].File != m.File || p.Hints[0].Mutants[0].File != m.File {
+		t.Error("storing the result modified the caller's paths")
+	}
+}
+
+func TestPackageCacheTracksEmbeddedFileInAnotherPackageDirectory(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p.go"), "package p\nimport _ \"embed\"\n//go:embed assets/value.txt\nvar value string\nfunc Add(a,b int) int { return a+b }\n")
+	write(t, filepath.Join(dir, "p_test.go"), "package p\nimport \"testing\"\nfunc TestAdd(t *testing.T) { b := len(value); if Add(3,b)!=3+b { t.Fatal() } }\n")
+	write(t, filepath.Join(dir, "assets", "assets.go"), "package assets\n")
+	cache := t.TempDir()
+	for _, tc := range []struct {
+		content string
+		want    Status
+		hit     bool
+	}{{"x", Killed, false}, {"x", Killed, true}, {"", Lived, false}} {
+		write(t, filepath.Join(dir, "assets", "value.txt"), tc.content)
+		var progress notes
+		pkgs, err := Run(t.Context(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, CacheDir: cache, Observer: &progress})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(pkgs) != 1 || len(pkgs[0].Mutants) != 1 || pkgs[0].Mutants[0].Status != tc.want || strings.Contains(progress.String(), "from the cache") != tc.hit {
+			t.Fatalf("embedded %q: want %s (cache hit %t), got %+v\n%s", tc.content, tc.want, tc.hit, pkgs, progress.String())
+		}
+	}
+}

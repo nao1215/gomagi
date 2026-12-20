@@ -49,6 +49,8 @@ type entry struct {
 type guard struct {
 	root    string
 	entries map[string]entry
+	// foreign records the directory boundaries before the tests can change them.
+	foreign map[string]bool
 	// moveTo is where new Go files go, at their path within root.
 	moveTo string
 	// mu guards moved, which evict and undo append to.
@@ -70,9 +72,16 @@ type undone struct {
 // snapshot records the files under root and copies the small ones into
 // backup, a directory of gomagi's own. New Go files will go to moveTo.
 func snapshot(root, backup, moveTo string) (*guard, error) {
-	g := &guard{root: root, entries: map[string]entry{}, moveTo: moveTo}
+	g := &guard{root: root, entries: map[string]entry{}, foreign: map[string]bool{}, moveTo: moveTo}
 	var total int64
-	err := walkPackage(g.root, func(rel string, d fs.DirEntry) error {
+	skip := func(path, rel string) bool {
+		if gotool.ForeignDir(path, rel) {
+			g.foreign[rel] = true
+			return true
+		}
+		return false
+	}
+	err := walkPackage(g.root, skip, func(rel string, d fs.DirEntry) error {
 		info, err := d.Info()
 		if err != nil {
 			return err
@@ -106,7 +115,8 @@ func (g *guard) undo() (undone, error) {
 	var errs []error
 	seen := map[string]bool{}
 	var added []string
-	err := walkPackage(g.root, func(rel string, d fs.DirEntry) error {
+	skip := func(_, rel string) bool { return g.foreign[rel] }
+	err := walkPackage(g.root, skip, func(rel string, d fs.DirEntry) error {
 		seen[rel] = true
 		e, ok := g.entries[rel]
 		if !ok {
@@ -122,6 +132,10 @@ func (g *guard) undo() (undone, error) {
 			errs = append(errs, g.dirAgain(rel))
 			return nil
 		}
+		if d.IsDir() && !e.dir {
+			errs = append(errs, g.restoreOverDir(rel, e, &u))
+			return filepath.SkipDir
+		}
 		if info, err := d.Info(); err == nil && !e.dir && g.changed(rel, e, info) {
 			errs = append(errs, g.put(rel, e, &u))
 		}
@@ -129,13 +143,7 @@ func (g *guard) undo() (undone, error) {
 	})
 	errs = append(errs, err)
 	for _, rel := range added {
-		if gotool.IsSource(rel) {
-			errs = append(errs, g.move(rel))
-			continue
-		}
-		errs = append(errs, g.moveSources(rel))
-		errs = append(errs, os.RemoveAll(filepath.Join(g.root, filepath.FromSlash(rel))))
-		u.Removed = append(u.Removed, rel)
+		errs = append(errs, g.removeNew(rel, &u))
 	}
 	for rel, e := range g.entries {
 		switch {
@@ -155,6 +163,32 @@ func (g *guard) undo() (undone, error) {
 		return u, fmt.Errorf("undo what the mutants wrote in %s: %w", g.root, err)
 	}
 	return u, nil
+}
+
+// restoreOverDir moves any Go files out before restoring an original file
+// over a directory. A changed path without a restorable copy stays as it is.
+func (g *guard) restoreOverDir(rel string, e entry, u *undone) error {
+	if e.restorable(rel) {
+		if err := g.moveSources(rel); err != nil {
+			return err
+		}
+	}
+	return g.put(rel, e, u)
+}
+
+// removeNew clears a new path once its Go sources are safely moved.
+func (g *guard) removeNew(rel string, u *undone) error {
+	if gotool.IsSource(rel) {
+		return g.move(rel)
+	}
+	if err := g.moveSources(rel); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(filepath.Join(g.root, filepath.FromSlash(rel))); err != nil {
+		return err
+	}
+	u.Removed = append(u.Removed, rel)
+	return nil
 }
 
 // evict moves the Go files that appeared in the package directory itself
@@ -231,10 +265,14 @@ func (g *guard) move(rel string) error {
 	return nil
 }
 
+func (e entry) restorable(rel string) bool {
+	return (e.saved != "" || e.link != "") && !gotool.IsSource(rel)
+}
+
 // put writes the saved copy of rel back, or the link it was, or records it
 // as kept.
 func (g *guard) put(rel string, e entry, u *undone) error {
-	if (e.saved == "" && e.link == "") || gotool.IsSource(rel) {
+	if !e.restorable(rel) {
 		u.Kept = append(u.Kept, rel)
 		return nil
 	}
@@ -290,7 +328,7 @@ func (g *guard) dirAgain(rel string) error {
 // fn sees a directory before the walk decides whether it holds another
 // package, so it can skip one it does not know. A root that is a symbolic
 // link is walked where it points.
-func walkPackage(root string, fn func(rel string, d fs.DirEntry) error) error {
+func walkPackage(root string, skip func(path, rel string) bool, fn func(rel string, d fs.DirEntry) error) error {
 	dir, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return err
@@ -310,7 +348,7 @@ func walkPackage(root string, fn func(rel string, d fs.DirEntry) error) error {
 		if err := fn(rel, d); err != nil || !d.IsDir() {
 			return err
 		}
-		if gotool.ForeignDir(path, rel) {
+		if skip(path, rel) {
 			return filepath.SkipDir
 		}
 		return nil

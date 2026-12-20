@@ -422,3 +422,99 @@ func TestChanged(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardKeepsNewSourcesWhenMovingFails(t *testing.T) {
+	t.Parallel()
+	root, moved := t.TempDir(), t.TempDir()
+	g, err := snapshot(root, t.TempDir(), moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// One destination is blocked by a file. The other move can succeed.
+	write(t, filepath.Join(moved, "blocked"), "occupied")
+	for _, dir := range []string{"blocked", "ok"} {
+		write(t, filepath.Join(root, dir, "gen.go"), "package gen\n")
+	}
+	u, err := g.undo()
+	if err == nil {
+		t.Fatal("expected a move error")
+	}
+	if read(t, filepath.Join(root, "blocked", "gen.go")) != "package gen\n" || slices.Contains(u.Removed, "blocked") {
+		t.Errorf("lost the source that could not be moved: %+v", u)
+	}
+	if read(t, filepath.Join(moved, "ok", "gen.go")) != "package gen\n" || !slices.Contains(u.Removed, "ok") {
+		t.Errorf("failed to finish the independent move: %+v", u)
+	}
+}
+
+func TestGuardKeepsOriginalPackageBoundaries(t *testing.T) {
+	t.Parallel()
+	root, moved := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(root, "fixtures", "data"), "original")
+	write(t, filepath.Join(root, "sub", "sub.go"), "package sub\n")
+	write(t, filepath.Join(root, "sub", "notes"), "belongs to sub")
+	g, err := snapshot(root, t.TempDir(), moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "fixtures", "gen.go"), "package gen\n")
+	write(t, filepath.Join(root, "fixtures", "extra"), "temporary")
+	if err := os.Remove(filepath.Join(root, "sub", "sub.go")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, filepath.Join(moved, "fixtures", "gen.go")) != "package gen\n" || read(t, filepath.Join(root, "fixtures", "extra")) != "<missing>" {
+		t.Error("a generated Go file prevented cleanup of fixtures")
+	}
+	if read(t, filepath.Join(root, "sub", "notes")) != "belongs to sub" {
+		t.Error("cleanup removed a file belonging to the other package")
+	}
+}
+
+func TestGuardRecognizesSubpackagesInBracketedCheckout(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "checkout[1]")
+	write(t, filepath.Join(root, "sub", "sub.go"), "package sub\n")
+	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "sub", "output"), "other package")
+	write(t, filepath.Join(root, "output"), "this package")
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, filepath.Join(root, "sub", "output")); got != "other package" {
+		t.Errorf("file belonging to the subpackage: %q", got)
+	}
+	if got := read(t, filepath.Join(root, "output")); got != "<missing>" {
+		t.Errorf("file belonging to this package: %q", got)
+	}
+}
+
+func TestGuardRestoresFixtureReplacedByDirectory(t *testing.T) {
+	t.Parallel()
+	root, moved := t.TempDir(), t.TempDir()
+	fixture := filepath.Join(root, "data")
+	write(t, fixture, "original fixture")
+	g, err := snapshot(root, t.TempDir(), moved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(fixture); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(fixture, "gen.go"), "package gen\n")
+	u, err := g.undo()
+	if err != nil {
+		t.Error(err)
+	}
+	if read(t, fixture) != "original fixture" || !slices.Equal(u.Restored, []string{"data"}) {
+		t.Errorf("failed to restore the fixture: %+v", u)
+	}
+	if read(t, filepath.Join(moved, "data", "gen.go")) != "package gen\n" {
+		t.Error("restoring the fixture discarded the new Go source")
+	}
+}
