@@ -20,9 +20,10 @@ func TestParseCompileErrors(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "mod")
 	// An absolute path on this platform: C:\... on Windows, /... elsewhere.
-	other := filepath.Join(t.TempDir(), "p0", "src", "save.go")
+	other := filepath.Join(t.TempDir(), "work dir", "src", "save.go")
 	out := []byte("# example.com/calc [example.com/calc.test]\n" +
 		"./calc.go:12:7: invalid operation: x < y (mismatched types)\n" +
+		"./calc file.go:4:2: see other.go:9: original declaration\r\n" +
 		other + ":325:22: invalid operation: cannot take address\n" +
 		"calc.go:99999999999999999999: a line number past int\n" +
 		"calc.go:3: some error without a column\n" +
@@ -30,6 +31,7 @@ func TestParseCompileErrors(t *testing.T) {
 	got := parseCompileErrors(dir, out)
 	want := []CompileError{
 		{File: filepath.Join(dir, "calc.go"), Line: 12, Text: "invalid operation: x < y (mismatched types)"},
+		{File: filepath.Join(dir, "calc file.go"), Line: 4, Text: "see other.go:9: original declaration"},
 		{File: other, Line: 325, Text: "invalid operation: cannot take address"},
 		{File: filepath.Join(dir, "calc.go"), Line: 3, Text: "some error without a column"},
 	}

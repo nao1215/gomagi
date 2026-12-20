@@ -189,9 +189,12 @@ type Mutant struct {
 	File   string
 	Line   int
 	Column int
-	From   string
-	To     string
-	Status Status
+	// EndLine and EndColumn locate the exclusive end of a described expression
+	// or statement. For an operator, From gives the exact token instead.
+	EndLine, EndColumn int
+	From               string
+	To                 string
+	Status             Status
 	// KilledBy lists the top-level tests that failed.
 	KilledBy []string
 	// KilledIn is the import path of the package whose tests killed the
@@ -925,12 +928,18 @@ func (r *runner) run(ctx context.Context, p *load.Package, u *unit, res Package,
 	}
 	if _, err := os.Stat(u.coverBin); errors.Is(err, fs.ErrNotExist) {
 		// go test -c writes no binary for a package without test files.
-		r.note(u, "%s: no test files; %d mutants not covered", p.ImportPath, mutant.Count(u.sites))
+		uncovered := 0
 		for i := range u.sites {
 			for _, m := range u.sites[i].Mutants {
-				res.Mutants = append(res.Mutants, newResult(&u.sites[i], m, NotCovered))
+				status := NotViable
+				if !m.NotViable {
+					status = NotCovered
+					uncovered++
+				}
+				res.Mutants = append(res.Mutants, newResult(&u.sites[i], m, status))
 			}
 		}
+		r.note(u, "%s: no test files; %d mutants not covered", p.ImportPath, uncovered)
 		return res, nil
 	}
 	res.Build = time.Since(start)
@@ -1727,6 +1736,11 @@ func readProfile(ctx context.Context, profile, children string) ([]byte, error) 
 
 // siteRuns returns how many times lines ran the site.
 func siteRuns(lines coverage.Executed, site *mutant.Site) int64 {
+	// Go's coverage profile has no block for a package variable's
+	// initializer. Every test binary that links the package initializes it.
+	if site.Init {
+		return 1
+	}
 	runs := lines.Runs(site.File, coverage.Pos{Line: site.Line, Column: site.Column}, coverage.Pos{Line: site.AnchorLine, Column: site.AnchorColumn})
 	if b := site.Body; b[0] > 0 {
 		// A loop header also runs once per iteration of the body.
@@ -3881,10 +3895,14 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 
 func newResult(site *mutant.Site, m mutant.Mutant, status Status) Mutant {
 	from, to := site.Change(m)
-	return Mutant{
+	res := Mutant{
 		ID: m.ID, Kind: m.Kind, File: site.File, Line: site.Line, Column: site.Column,
 		From: from, To: to, Status: status, Rebuilt: site.Fallback, Critical: site.Critical,
 	}
+	if site.Text != "" {
+		res.EndLine, res.EndColumn = site.EndLine, site.EndColumn
+	}
+	return res
 }
 
 // parallel calls fn(worker, i) for i in [0, n) on up to workers goroutines and

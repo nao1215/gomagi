@@ -24,6 +24,12 @@ All notable changes to this project are documented in this file. The format is b
 - Canceling a run during a build no longer reports the mutant as NOT VIABLE, and canceling it during a test no longer reports TIMED OUT. The run stops with the cancellation.
 - `--output -- . --matrix` now writes to a file named `--` and still reads `--matrix` as a flag. gomagi took that `--` for the end of the flags.
 - The kills-by-test table of `--matrix` now lists a test of another package by its package and name. It credited a same-named test of the package, or left the test out.
+- A mutant in a package variable's initializer is now tried against the tests of packages that import it. Go's coverage has no block for an initializer, so gomagi skipped those tests and could report LIVED for a mutant they kill.
+- In a package without test files, a mutant that does not compile is now NOT VIABLE. gomagi reported it NOT COVERED with the rest.
+- The JSON report now ends the range of a removed call at its closing parenthesis. It added the length of the shown text, such as `b.Use(...)`, to the start, which pointed inside a call that spans lines.
+- `ZERO_RETURNS` and `ZERO_FIELDS` now mutate a zero stored in an interface, as in `return 0` from a function that returns `any`. Replacing it with nil changes the program, but gomagi took it for the zero value already.
+- A compiler error in a file whose name has a space no longer stops the run. gomagi could not read the file name from the error, so it did not rebuild the mutant on its own.
+- The help for `--min-score` now says that a positive threshold fails a run whose mutants all timed out or did not compile. The exit code table also lists `--min-coverage`.
 
 ## [0.10.0] - 2026-12-19
 

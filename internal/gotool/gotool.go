@@ -119,7 +119,7 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	return &BuildError{Output: string(out), Errors: parseCompileErrors(o.ModuleDir, out)}
 }
 
-var compileErrorLine = regexp.MustCompile(`^(\S+\.go):(\d+):(?:\d+:)? (.*)$`)
+var compileErrorLine = regexp.MustCompile(`^(.+?\.go):(\d+):(?:\d+:)? (.*)$`)
 
 func parseCompileErrors(dir string, out []byte) []CompileError {
 	var errs []CompileError

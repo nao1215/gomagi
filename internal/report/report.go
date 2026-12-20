@@ -462,12 +462,15 @@ func JSON(w io.Writer, root, version string, pkgs []engine.Package, read func(st
 			f = &jsonFile{Language: "go", Source: string(src)}
 			r.Files[name] = f
 		}
-		start, end := charColumn(f.Source, m.Line, m.Column), charColumn(f.Source, m.Line, m.Column+len(m.From))
+		endLine, endColumn := m.EndLine, m.EndColumn
+		if endLine == 0 {
+			endLine, endColumn = m.Line, m.Column+len(m.From)
+		}
 		jm := jsonMutation{
 			ID: strconv.Itoa(i + 1), MutatorName: string(m.Kind), Replacement: m.To, Status: statusNames[m.Status],
 			Location: jsonLocation{
-				Start: jsonPosition{Line: m.Line, Column: start},
-				End:   jsonPosition{Line: m.Line, Column: end},
+				Start: jsonPosition{Line: m.Line, Column: charColumn(f.Source, m.Line, m.Column)},
+				End:   jsonPosition{Line: endLine, Column: charColumn(f.Source, endLine, endColumn)},
 			},
 			KilledBy: m.KilledBy, KilledIn: m.KilledIn, CoveredBy: m.CoveredBy, Rebuilt: m.Rebuilt, SuiteOnly: m.SuiteOnly,
 		}

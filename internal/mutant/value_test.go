@@ -46,6 +46,32 @@ func use(ctx context.Context, other context.Context) {}
 	}
 }
 
+func TestZeroMutantsDistinguishBoxedZerosFromNil(t *testing.T) {
+	t.Parallel()
+	src := `package p
+type box[T any] struct{ Value T }
+func (box[T]) result() (any, int) {
+	return 0, 0
+}
+func field() {
+	_ = box[any]{Value: false}
+	_ = box[bool]{Value: false}
+	_ = map[string]any{"empty": struct{}{}, "absent": nil}
+}
+func empty() any { return nil }
+func numeric[T ~int]() T { return 0 }
+`
+	got := optionalMutants(t, src, ZeroReturns, ZeroFields)
+	want := []string{
+		"ZERO_RETURNS 4:2 return 0, 0 -> return nil, 0",
+		"ZERO_FIELDS 7:22 Value: false -> Value: nil",
+		`ZERO_FIELDS 9:30 "empty": struct{}{} -> "empty": nil`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // TestFindNoRepanicUnderALocalPanic: a separate build of IGNORE_RECOVERS
 // panics again with the builtin, so a site where a local name hides panic
 // makes no mutant.

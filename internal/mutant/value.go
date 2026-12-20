@@ -116,7 +116,7 @@ func (f *finder) zeroSite(n ast.Expr, k Kind, name, shown, forced string) Site {
 // switched binary, so the separate build reads it before it gives zero.
 func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) {
 	lit, ok := stack[len(stack)-2].(*ast.CompositeLit)
-	if !ok || f.zeroValue(kv.Value) || elided(kv.Value) {
+	if !ok || elided(kv.Value) {
 		return Site{}, false
 	}
 	var t types.Type
@@ -136,7 +136,7 @@ func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) 
 	default:
 		return Site{}, false
 	}
-	if f.literalZeroes(kv.Value, t, stack) {
+	if f.zeroValue(kv.Value, t) || f.literalZeroes(kv.Value, t, stack) {
 		return Site{}, false
 	}
 	name, ok := f.typeName(t, kv.Pos())
@@ -150,12 +150,6 @@ func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) 
 	s.Text = shorten(f.source(kv))
 	s.Replacement = shorten(f.source(kv.Key)) + ": " + zeroText(t, name)
 	return s, true
-}
-
-// zeroValue reports whether e is nil, a constant zero or an empty struct
-// or array literal.
-func (f *finder) zeroValue(e ast.Expr) bool {
-	return f.allZero([]ast.Expr{e}, 1)
 }
 
 // elided reports whether e is a composite literal, or the address of one,

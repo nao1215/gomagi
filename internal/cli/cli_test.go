@@ -36,6 +36,7 @@ func TestRunCommands(t *testing.T) {
 		{"--version", []string{"--version"}, ExitOK, "gomagi devel\n", ""},
 		{"help lists the run flags", []string{"help"}, ExitOK, "  --min-score P", ""},
 		{"--help", []string{"--help"}, ExitOK, "  --workers N", ""},
+		{"help explains the score gate when no mutant has a score", []string{"run", "--help"}, ExitOK, "with P > 0, a run with mutants but none killed or lived also exits 3", ""},
 		{"an unknown command", []string{"mutate"}, ExitUsage, "", "gomagi: unknown command \"mutate\"; see gomagi --help\n"},
 		{"an unknown flag", []string{"run", "--nope"}, ExitUsage, "", "gomagi: unknown flag --nope; see gomagi --help\n"},
 		{"a single-dash flag", []string{"run", "-workers", "2"}, ExitUsage, "", "gomagi: unknown flag -workers; flags start with --, as in --workers; see gomagi --help\n"},

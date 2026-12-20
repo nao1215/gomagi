@@ -313,6 +313,8 @@ type Site struct {
 	// Line and Column locate the operator, 1-based, in the original file.
 	Line   int
 	Column int
+	// EndLine and EndColumn locate the exclusive end of the source span.
+	EndLine, EndColumn int
 	// AnchorLine and AnchorColumn locate the start of the statement, listed
 	// directly in a block, that evaluates the site. Coverage profiles mark
 	// statements, not every expression: the condition of a case clause or
@@ -1288,15 +1290,18 @@ func (f *finder) enclosingFunc(stack []ast.Node) [2]int {
 
 func (f *finder) newSite(shape Shape, op token.Token, start, end, opPos token.Pos) Site {
 	p := f.fset.Position(opPos)
+	last := f.fset.Position(end)
 	return Site{
-		Shape:    shape,
-		Op:       op,
-		File:     p.Filename,
-		Line:     p.Line,
-		Column:   p.Column,
-		Start:    f.fset.Position(start).Offset,
-		End:      f.fset.Position(end).Offset,
-		OpOffset: p.Offset,
+		Shape:     shape,
+		Op:        op,
+		File:      p.Filename,
+		Line:      p.Line,
+		Column:    p.Column,
+		Start:     f.fset.Position(start).Offset,
+		End:       last.Offset,
+		EndLine:   last.Line,
+		EndColumn: last.Column,
+		OpOffset:  p.Offset,
 	}
 }
 
@@ -1798,7 +1803,7 @@ func lastStmt(list []ast.Stmt) ast.Stmt {
 // spell leaves the statement alone.
 func (f *finder) zeroReturn(n *ast.ReturnStmt, stack []ast.Node) (Site, bool) {
 	sig := f.signature(stack)
-	if sig == nil || sig.Results().Len() == 0 || !listed(n, stack) || f.allZero(n.Results, sig.Results().Len()) {
+	if sig == nil || sig.Results().Len() == 0 || !listed(n, stack) || f.allZero(n.Results, sig.Results()) {
 		return Site{}, false
 	}
 	code := make([]string, 0, sig.Results().Len())
@@ -1848,31 +1853,41 @@ func (f *finder) signature(stack []ast.Node) *types.Signature {
 // allZero reports whether results, one per result of the function, are
 // each the zero value: a constant zero, false or empty string, nil, or an
 // empty composite literal of a struct or array.
-func (f *finder) allZero(results []ast.Expr, want int) bool {
-	if len(results) != want {
+func (f *finder) allZero(results []ast.Expr, want *types.Tuple) bool {
+	if len(results) != want.Len() {
 		return false
 	}
-	for _, e := range results {
-		tv := f.info.Types[e]
-		switch {
-		case tv.IsNil():
-		case tv.Value != nil:
-			if !zeroConstant(tv.Value) {
-				return false
-			}
-		default:
-			lit, ok := ast.Unparen(e).(*ast.CompositeLit)
-			if !ok || len(lit.Elts) > 0 || tv.Type == nil {
-				return false
-			}
-			switch tv.Type.Underlying().(type) {
-			case *types.Struct, *types.Array:
-			default:
-				return false
-			}
+	for i, e := range results {
+		if !f.zeroValue(e, want.At(i).Type()) {
+			return false
 		}
 	}
 	return true
+}
+
+// zeroValue reports whether assigning e to a value of type dst gives its zero.
+func (f *finder) zeroValue(e ast.Expr, dst types.Type) bool {
+	tv := f.info.Types[e]
+	if tv.IsNil() {
+		return true
+	}
+	// Boxing a concrete zero gives the interface a dynamic type.
+	if _, param := types.Unalias(dst).(*types.TypeParam); !param && types.IsInterface(dst) {
+		return false
+	}
+	if tv.Value != nil {
+		return zeroConstant(tv.Value)
+	}
+	lit, ok := ast.Unparen(e).(*ast.CompositeLit)
+	if !ok || len(lit.Elts) != 0 || tv.Type == nil {
+		return false
+	}
+	switch tv.Type.Underlying().(type) {
+	case *types.Struct, *types.Array:
+		return true
+	default:
+		return false
+	}
 }
 
 // zeroConstant reports whether v is the zero value of its kind.

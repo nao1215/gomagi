@@ -32,7 +32,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
 | `--cache` | reuse the result of a package whose code, tests, go.mod and flags have not changed since a run with --cache, kept in the user cache directory |
 | `--cache-mutants` | --cache, and in a package that changed, reuse the outcome of each mutant whose function, test files and the code its tests ran have not changed |
-| `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent; a run with no killed or lived mutant passes unless some are not covered |
+| `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent; with P > 0, a run with mutants but none killed or lived also exits 3 |
 | `--min-coverage P` | exit 3 when the share of mutants some test reaches, killed, lived or timed out, is below P percent |
 | `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096) |
 | `--version` | print the version |
@@ -57,10 +57,10 @@ Most mutants run inside one shared test binary. `--verify N` compiles N of them 
 
 | Code | Meaning |
 |---|---|
-| 0 | the run finished and the score is at or above `--min-score` |
+| 0 | the run finished and passed the configured thresholds |
 | 1 | the run failed, for example a package whose tests fail without any mutant, or `--verify` found a difference |
 | 2 | the command line is invalid |
-| 3 | the mutation score is below `--min-score`, or `--min-score` is set and the run had mutants but none was killed or lived |
+| 3 | the score is below `--min-score`, coverage is below `--min-coverage`, or a positive `--min-score` was set and the run had mutants but none was killed or lived |
 
 A package that cannot be mutated is reported after the others finish; its failure sets exit code 1.
 

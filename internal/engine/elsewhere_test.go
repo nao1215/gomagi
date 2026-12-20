@@ -74,6 +74,42 @@ func TestRunKillsSurvivorsWithTheTestsOfAnImporter(t *testing.T) {
 	}
 }
 
+func TestImporterCanKillPackageInitializer(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	for name, src := range map[string]string{
+		"limit/initial.go": "package limit\nvar n = 2\nvar Price = n + 3\n",
+		"price/price_test.go": `package price_test
+import (
+	"testing"
+	"example.com/elsewhere/limit"
+)
+func TestInitialPrice(t *testing.T) {
+	if limit.Price != 5 {
+		t.Fatal(limit.Price)
+	}
+}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	include := func(file string, _ int) bool { return filepath.Base(file) == "initial.go" }
+	for _, c := range []struct {
+		coveringOnly bool
+		want         string
+	}{
+		{false, "KILLED example.com/elsewhere/price TestInitialPrice"},
+		{true, "LIVED"},
+	} {
+		got, _ := runElsewhereIn(t, dir, Options{Include: include, SkipSuite: c.coveringOnly})
+		if len(got) != 1 || got["3:15 ARITHMETIC_BASE -"] != c.want {
+			t.Errorf("covering-only %t: got %v, want %s", c.coveringOnly, got, c.want)
+		}
+	}
+}
+
 // Both audit and price kill Sum, but only price kills a mutant of Floor.
 // Count the actual mutants price sees, including when audit stops killing
 // Sum and the cached result of price must no longer leave it out.
