@@ -59,17 +59,19 @@ func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 		b.WriteString("\n")
 	}
 	room := markdownLimit - warnings
+	folded := false
 	for i, item := range items {
-		if i == markdownShown {
-			fmt.Fprintf(&b, "\n<details><summary>%d more lived %s</summary>\n\n", len(items)-markdownShown, plural(len(items)-markdownShown, "mutant", "mutants"))
-		}
 		if room -= len(item) + 1; room < 0 {
 			fmt.Fprintf(&b, "\n%d more lived %s not shown.\n", len(items)-i, plural(len(items)-i, "mutant is", "mutants are"))
 			break
 		}
+		if i == markdownShown {
+			fmt.Fprintf(&b, "\n<details><summary>%d more lived %s</summary>\n\n", len(items)-markdownShown, plural(len(items)-markdownShown, "mutant", "mutants"))
+			folded = true
+		}
 		b.WriteString(item + "\n")
 	}
-	if len(items) > markdownShown {
+	if folded {
 		b.WriteString("\n</details>\n")
 	}
 	b.WriteString("\n---\n\nReported by [gomagi](https://github.com/nao1215/gomagi) " + o.Version + "\n")
