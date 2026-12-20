@@ -314,7 +314,13 @@ scenarios:
           timeout: 300s
       - assert:
           exit_code: 0
-      - run: *gomagi
+      - run:
+          command: ${env:GOMAGI} run --include-mutators all --verify 20 --output ../report.json ./...
+          cwd: src
+          env: {TMPDIR: "${workdir}/tmp", TMP: "${workdir}/tmp", TEMP: "${workdir}/tmp"}
+          # On the macOS runner this takes 16 to 38 minutes, about three
+          # times as long as on Linux, and once passed 40.
+          timeout: 3600s
       - assert: *done
       - run: *status
       - assert: *clean
