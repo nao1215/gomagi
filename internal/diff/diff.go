@@ -46,7 +46,7 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	// The prefixes and unquoted paths Parse reads are set here, whatever the
 	// user's git configuration says, and --end-of-options keeps a revision
 	// that starts with a dash from being read as an option.
-	out, err := git(ctx, dir, "-c", "core.quotePath=false", "diff", "--unified=0", "--no-color", "--no-ext-diff",
+	out, err := git(ctx, dir, "-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff",
 		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base, "--")
 	if err != nil {
 		return nil, err
@@ -105,6 +105,9 @@ func spelledLike(dir, top string) (string, error) {
 // b/ prefix. git quotes a path with a tab, a quote or a newline in it, with
 // the escapes of a Go string literal; /dev/null names no file.
 func newPath(name string) (string, bool) {
+	// Git terminates a path containing spaces with a tab. Tabs in the
+	// path itself are escaped inside a quoted name.
+	name = strings.TrimSuffix(name, "\t")
 	if strings.HasPrefix(name, `"`) {
 		unquoted, err := strconv.Unquote(name)
 		if err != nil {
@@ -125,8 +128,9 @@ func parse(out []byte, root string) (Lines, error) {
 	for sc.Scan() {
 		text := sc.Text()
 		switch {
-		case strings.HasPrefix(text, "+++ "):
+		case strings.HasPrefix(text, "diff --git "):
 			file = ""
+		case file == "" && strings.HasPrefix(text, "+++ "):
 			if name, ok := newPath(strings.TrimPrefix(text, "+++ ")); ok {
 				file = filepath.Join(root, filepath.FromSlash(name))
 			}
