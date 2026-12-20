@@ -38,7 +38,7 @@ Elapsed: 1.166s
 | Timed out | the tests ran until their time limit, or looped far past what the line runs without the mutant |
 | Not viable | the mutated code does not compile |
 
-The mutation score is killed / (killed + lived): of the mutants some test reaches, the share a test catches. Mutant coverage is the share of all mutants some test reaches.
+The mutation score is killed / (killed + lived): of the mutants some test reaches, the share a test catches. Mutant coverage is the share of the mutants that compile that some test reaches. A NOT VIABLE mutant counts toward neither number.
 
 ## Read the hints
 
