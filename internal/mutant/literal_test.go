@@ -120,6 +120,14 @@ func TestApplyStringMutant(t *testing.T) {
 	}
 }
 
+func TestUnwrapErrorsOnlyChangesTheFormat(t *testing.T) {
+	t.Parallel()
+	src := "package p\nimport \"fmt\"\nfunc f(format string) error { return fmt.Errorf(format, \"%w\") }"
+	if got := optionalMutants(t, src, UnwrapErrors); len(got) != 0 {
+		t.Errorf("mutated an argument of the format: %v", got)
+	}
+}
+
 func TestApplyLiteralMutants(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(n int) (int, bool) {\n\treturn n + 15, true\n}\n"

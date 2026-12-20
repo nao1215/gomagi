@@ -152,7 +152,8 @@ func (f *finder) changeString(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 }
 
 // errorfFormat reports whether n is the format of a call of a function
-// named Errorf: its first argument that is a string literal.
+// named Errorf. In a printf-style call the format precedes the variadic
+// arguments, which may themselves contain string literals.
 func (f *finder) errorfFormat(n *ast.BasicLit, stack []ast.Node) bool {
 	call, ok := stack[len(stack)-1].(*ast.CallExpr)
 	if !ok {
@@ -165,9 +166,20 @@ func (f *finder) errorfFormat(n *ast.BasicLit, stack []ast.Node) bool {
 	case *ast.SelectorExpr:
 		name = fun.Sel.Name
 	}
-	for _, a := range call.Args {
-		if lit, ok := a.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-			return name == "Errorf" && lit == n
+	if name != "Errorf" {
+		return false
+	}
+	sig, ok := f.info.TypeOf(call.Fun).Underlying().(*types.Signature)
+	if !ok {
+		return false
+	}
+	if sig.Variadic() {
+		i := sig.Params().Len() - 2
+		return i >= 0 && call.Args[i] == n && stringType(sig.Params().At(i).Type())
+	}
+	for i := range sig.Params().Len() {
+		if stringType(sig.Params().At(i).Type()) {
+			return call.Args[i] == n
 		}
 	}
 	return false
