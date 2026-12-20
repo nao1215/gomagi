@@ -177,7 +177,15 @@ func (f *finder) errorfFormat(n *ast.BasicLit, stack []ast.Node) bool {
 		i := sig.Params().Len() - 2
 		return i >= 0 && call.Args[i] == n && stringType(sig.Params().At(i).Type())
 	}
-	for i := range sig.Params().Len() {
+	// A method expression such as E.Errorf(e, format) passes the receiver
+	// first, and the receiver is never the format.
+	first := 0
+	if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+		if tv, ok := f.info.Types[sel.X]; ok && tv.IsType() {
+			first = 1
+		}
+	}
+	for i := first; i < sig.Params().Len(); i++ {
 		if stringType(sig.Params().At(i).Type()) {
 			return call.Args[i] == n
 		}

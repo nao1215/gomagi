@@ -128,6 +128,16 @@ func TestUnwrapErrorsOnlyChangesTheFormat(t *testing.T) {
 	}
 }
 
+// TestUnwrapErrorsInAMethodExpression: E.Errorf(e, "%w") passes the receiver
+// first, and a receiver of a string type is not the format.
+func TestUnwrapErrorsInAMethodExpression(t *testing.T) {
+	t.Parallel()
+	src := "package p\nimport \"errors\"\ntype E string\nfunc (E) Errorf(format string) error { return errors.New(format) }\nfunc f(e E) error { return E.Errorf(e, \"%w\") }"
+	if got := optionalMutants(t, src, UnwrapErrors); len(got) != 1 {
+		t.Errorf("want one mutant of the format, got %v", got)
+	}
+}
+
 func TestApplyLiteralMutants(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(n int) (int, bool) {\n\treturn n + 15, true\n}\n"
