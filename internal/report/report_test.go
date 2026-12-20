@@ -757,3 +757,25 @@ func TestTextGivesABlockAndItsReturnOneLine(t *testing.T) {
 		})
 	}
 }
+
+func TestMatrixDistinguishesKillingTestsFromAnotherPackage(t *testing.T) {
+	t.Parallel()
+	pkgs := []engine.Package{{
+		ImportPath: "example.com/lib",
+		TestNames:  []string{"TestSame"},
+		Mutants: []engine.Mutant{
+			{Status: engine.Killed, KilledBy: []string{"TestSame"}},
+			{Status: engine.Killed, KilledIn: "example.com/app", KilledBy: []string{"TestSame"}},
+			{Status: engine.Killed, KilledIn: "example.com/app", KilledBy: []string{"TestOther"}},
+		},
+	}}
+	var out bytes.Buffer
+	if err := Matrix(&out, pkgs); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"TestSame", "example.com/app.TestSame", "example.com/app.TestOther"} {
+		if !strings.Contains(out.String(), fmt.Sprintf("  %-40s %4d killed, %4d only by this test\n", name, 1, 1)) {
+			t.Errorf("missing kill by %s:\n%s", name, out.String())
+		}
+	}
+}

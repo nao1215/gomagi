@@ -534,17 +534,7 @@ func rel(root, path string) string {
 func Matrix(w io.Writer, pkgs []engine.Package) error {
 	var b strings.Builder
 	for _, p := range pkgs {
-		kills := map[string]int{}
-		unique := map[string]int{}
-		for _, m := range p.Mutants {
-			for _, t := range m.KilledBy {
-				kills[t]++
-			}
-			if len(m.KilledBy) == 1 {
-				unique[m.KilledBy[0]]++
-			}
-		}
-		names := slices.Clone(p.TestNames)
+		names, kills, unique := matrixCounts(p)
 		sort.SliceStable(names, func(i, j int) bool { return kills[names[i]] > kills[names[j]] })
 		fmt.Fprintf(&b, "\nKills by test (%s):\n", p.ImportPath)
 		for _, name := range names {
@@ -555,4 +545,26 @@ func Matrix(w io.Writer, pkgs []engine.Package) error {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// matrixCounts includes tests from other packages under their qualified names.
+func matrixCounts(p engine.Package) (names []string, kills, unique map[string]int) {
+	kills = map[string]int{}
+	unique = map[string]int{}
+	names = slices.Clone(p.TestNames)
+	for _, m := range p.Mutants {
+		for _, name := range m.KilledBy {
+			if m.KilledIn != "" {
+				name = m.KilledIn + "." + name
+				if kills[name] == 0 {
+					names = append(names, name)
+				}
+			}
+			kills[name]++
+			if len(m.KilledBy) == 1 {
+				unique[name]++
+			}
+		}
+	}
+	return names, kills, unique
 }
