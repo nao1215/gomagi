@@ -339,8 +339,10 @@ func (o *order) Warned(string, string) {}
 // overlap/c take one lock file, and each package's lived mutant would be
 // killed by a run of the other package's test beside it. Packages run at
 // once, so a colliding test must wait for every package, not only its own.
+// It runs beside no parallel test, like the partcollide relations: on a
+// machine that busy the copy that finds collisions can start after the
+// colliding test ended, and c.go:/->* came out killed.
 func TestRunKeepsCollidingRunsAloneAcrossPackages(t *testing.T) {
-	t.Parallel()
 	dir := copyFixture(t, "overlap")
 	var progress order
 	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 4, MemoryLimit: 1 << 30, Observer: &progress})
