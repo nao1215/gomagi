@@ -86,7 +86,7 @@ func (r *runner) mutantCommon(ctx context.Context, u *unit) (string, error) {
 	if err := r.keyBase(ctx, h, p.ModuleDir); err != nil {
 		return "", err
 	}
-	files, err := gotool.BuildFiles(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})
+	_, files, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})
 	if err != nil {
 		return "", err
 	}
@@ -248,12 +248,13 @@ func (d *declScan) genDecl(i int, g *ast.GenDecl) {
 		if strings.Trim(name, "_,") == "" {
 			name = strconv.Itoa(i) + "." + strconv.Itoa(j)
 		}
+		if kind == "const" && len(g.Specs) > 1 {
+			// Inherited expressions and iota depend on the order within the group.
+			d.add("fixed", "const group "+name, g.Pos(), g.End(), g.Doc)
+			return
+		}
 		if kind == "var" {
 			d.vars = append(d.vars, name)
-		}
-		if kind == "var" || len(g.Specs) > 1 && kind == "const" {
-			// A variable runs its initializer; a constant of a group can
-			// take its value from iota and the lines above.
 			kind = "fixed"
 		}
 		doc := g.Doc
@@ -503,7 +504,7 @@ func (r *runner) storeMutants(u *unit, res Package) error {
 	}
 	f := mutantFile{Common: u.mutantCommon, Decls: u.decls, Inputs: u.inputs, InputsHash: u.inputs.hash(u.pkg.ModuleDir), Mutants: map[string]mutantEntry{}}
 	for _, m := range res.Mutants {
-		if e, ok := u.entryOf(m); ok {
+		if e, ok := u.entryOf(m, r.opts.Matrix); ok {
 			f.Mutants[u.mutantKeys[m.ID]] = e
 		}
 	}
@@ -514,7 +515,7 @@ func (r *runner) storeMutants(u *unit, res Package) error {
 // not kept: a mutant without a key, one that runs again on the next run
 // anyway, one not viable or not covered, or one some test of which did not
 // run alone.
-func (u *unit) entryOf(m Mutant) (mutantEntry, bool) {
+func (u *unit) entryOf(m Mutant, matrix bool) (mutantEntry, bool) {
 	if u.mutantKeys[m.ID] == "" || slices.Contains(u.again, m.ID) || m.Status == NotViable || m.Status == NotCovered {
 		return mutantEntry{}, false
 	}
@@ -522,7 +523,8 @@ func (u *unit) entryOf(m Mutant) (mutantEntry, bool) {
 		return e, true
 	}
 	e := mutantEntry{Status: m.Status, KilledBy: m.KilledBy, SuiteOnly: m.SuiteOnly, OutOfMemory: m.OutOfMemory}
-	if e.Alone = m.Status == Killed && !m.SuiteOnly && !m.OutOfMemory && u.killedAlone(m.ID) && len(m.KilledBy) > 0; e.Alone {
+	// The matrix needs every killing test, even when a single kill proves the verdict.
+	if e.Alone = !matrix && m.Status == Killed && !m.SuiteOnly && !m.OutOfMemory && u.killedAlone(m.ID) && len(m.KilledBy) > 0; e.Alone {
 		e.Tests = map[string]string{}
 		for _, name := range m.KilledBy {
 			e.Tests[name] = u.digestOf(name)

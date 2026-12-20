@@ -110,6 +110,9 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	if err == nil {
 		return nil
 	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if _, exited := errors.AsType[*exec.ExitError](err); !exited {
 		return fmt.Errorf("run go test -c: %w", err)
 	}
@@ -224,8 +227,10 @@ func ForeignDir(path, rel string) bool {
 	if slices.Contains(strings.Split(rel, "/"), "testdata") {
 		return false
 	}
-	matches, err := filepath.Glob(filepath.Join(path, "*.go"))
-	return err == nil && len(matches) > 0
+	entries, err := os.ReadDir(path)
+	return err == nil && slices.ContainsFunc(entries, func(e os.DirEntry) bool {
+		return !e.IsDir() && IsSource(e.Name())
+	})
 }
 
 // Selection is which tests one run of a test binary runs, and how.
@@ -382,12 +387,12 @@ type Result struct {
 const maxOutput = 1 << 20
 
 // Execute runs r and reports how it ended. A non-zero exit is a failure, not
-// an error; an error means the binary could not be started.
-func Execute(ctx context.Context, r Run) (Result, error) {
+// an error. Cancellation by the caller interrupts the run with an error.
+func Execute(parent context.Context, r Run) (Result, error) {
 	// The time limit starts with the process: it bounds what the tests do,
 	// and on a loaded Windows runner the preparation alone outlasted a
 	// two-second limit.
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	args := r.Args
 	if r.TestLog != "" {
@@ -443,6 +448,9 @@ func Execute(ctx context.Context, r Run) (Result, error) {
 	// that left both can outlive the run.
 	if err := stopLeftovers(g, tmp); err != nil {
 		return Result{}, fmt.Errorf("stop the processes %s left: %w", r.Bin, err)
+	}
+	if parent.Err() != nil {
+		return Result{}, errors.Join(parent.Err(), killErr)
 	}
 	reports := out.reports()
 	res := Result{Elapsed: time.Since(start), CPU: cpuTime(cmd.ProcessState), Failed: reported(reports, failLine), Skipped: reported(reports, skipLine), Hung: hung(reports), Output: out.Bytes()}
@@ -764,35 +772,11 @@ func (b *limitedBuffer) reports() []byte {
 
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 
-// LocalDeps returns the directories of the packages the tests of
-// o.ImportPath build that can change without go.sum changing: those of the
-// main module, the package's own included, and those of a module a replace
-// directive points at a local directory.
-func LocalDeps(ctx context.Context, o BuildOptions) ([]string, error) {
-	// A local replacement has a directory and no version.
-	format := `{{with .Module}}{{if or .Main (and .Replace (not .Replace.Version))}}{{$.Dir}}{{end}}{{end}}`
-	args := []string{"list", "-deps", "-test", "-buildvcs=false", "-f", format}
-	if o.Tags != "" {
-		args = append(args, "-tags", o.Tags)
-	}
-	args = append(args, o.ImportPath)
-	cmd := goCommand(ctx, o.ModuleDir, args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("go list -deps %s: %w: %s", o.ImportPath, err, strings.TrimSpace(stderr.String()))
-	}
-	dirs := strings.Fields(string(out))
-	slices.Sort(dirs)
-	return slices.Compact(dirs), nil
-}
-
-// BuildFiles returns, by absolute path, every file the go command reads to
-// build the tests of o.ImportPath from the packages LocalDeps names: their
-// Go, cgo, C, assembly and object files, and the files they embed. A file
-// of their directories that no build reads, as a README, is not one.
-func BuildFiles(ctx context.Context, o BuildOptions) ([]string, error) {
+// LocalDeps returns the directories of local packages the tests of o.ImportPath
+// build, and the files the go command reads from them, including embedded data.
+// Packages in the workspace or replaced by a local directory can change
+// without go.sum changing.
+func LocalDeps(ctx context.Context, o BuildOptions) (dirs, files []string, err error) {
 	fields := []string{
 		"ImportPath", "Dir", "Module", "GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
 		"SwigFiles", "SwigCXXFiles", "SysoFiles", "EmbedFiles", "TestGoFiles", "XTestGoFiles", "TestEmbedFiles", "XTestEmbedFiles",
@@ -807,22 +791,25 @@ func BuildFiles(ctx context.Context, o BuildOptions) ([]string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go list -deps %s: %w: %s", o.ImportPath, err, strings.TrimSpace(stderr.String()))
+		return nil, nil, fmt.Errorf("go list -deps %s: %w: %s", o.ImportPath, err, strings.TrimSpace(stderr.String()))
 	}
-	var files []string
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for dec.More() {
 		var p listedPackage
 		if err := dec.Decode(&p); err != nil {
-			return nil, fmt.Errorf("go list -deps %s: %w", o.ImportPath, err)
+			return nil, nil, fmt.Errorf("go list -deps %s: %w", o.ImportPath, err)
 		}
-		files = append(files, p.buildFiles(o.ImportPath)...)
+		if p.local() {
+			dirs = append(dirs, p.Dir)
+			files = append(files, p.buildFiles(o.ImportPath)...)
+		}
 	}
+	slices.Sort(dirs)
 	slices.Sort(files)
-	return slices.Compact(files), nil
+	return slices.Compact(dirs), slices.Compact(files), nil
 }
 
-// listedPackage is what BuildFiles asks go list about each package.
+// listedPackage is what LocalDeps asks go list about each package.
 type listedPackage struct {
 	ImportPath string
 	Dir        string
@@ -834,11 +821,16 @@ type listedPackage struct {
 	EmbedFiles, TestGoFiles, XTestGoFiles, TestEmbedFiles, XTestEmbedFiles                                  []string
 }
 
+// local reports whether the sources of p come from a workspace or a local replacement.
+func (p listedPackage) local() bool {
+	return p.Module != nil && (p.Module.Main || p.Module.Replace != nil && p.Module.Replace.Version == "")
+}
+
 // buildFiles returns the files of p that a build of the tests of target
 // reads, none when p is outside the module and every local replacement.
 func (p listedPackage) buildFiles(target string) []string {
 	// A local replacement has a directory and no version.
-	if p.Module == nil || !p.Module.Main && (p.Module.Replace == nil || p.Module.Replace.Version != "") {
+	if !p.local() {
 		return nil
 	}
 	lists := [][]string{

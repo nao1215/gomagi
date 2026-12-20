@@ -45,18 +45,27 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 			}
 		}
 	}
-	dirs, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})
+	dirs, files, err := gotool.LocalDeps(ctx, gotool.BuildOptions{ModuleDir: p.ModuleDir, ImportPath: p.ImportPath, Tags: r.opts.Tags})
 	if err != nil {
 		return "", err
 	}
+	if err := hashLocalDeps(h, p.ModuleDir, dirs, files); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// hashLocalDeps hashes package trees and any build inputs outside those trees.
+func hashLocalDeps(h hash.Hash, root string, dirs, files []string) error {
+	hashed := make(map[string]bool)
 	for _, dir := range dirs {
-		err := walkPackage(dir, func(rel string, d fs.DirEntry) error {
-			name := filepath.Join(relTo(p.ModuleDir, dir), rel)
+		err := walkPackage(dir, gotool.ForeignDir, func(rel string, d fs.DirEntry) error {
+			name := filepath.Join(relTo(root, dir), rel)
 			switch {
 			case d.Type()&fs.ModeSymlink != 0:
 				// A test reads through the link, so where it points is
 				// part of the code under test.
-				target, err := os.Readlink(filepath.Join(p.ModuleDir, name))
+				target, err := os.Readlink(filepath.Join(root, name))
 				if err != nil {
 					return err
 				}
@@ -65,13 +74,23 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 			case !d.Type().IsRegular():
 				return nil
 			}
-			return hashFile(h, p.ModuleDir, name)
+			hashed[filepath.Join(dir, rel)] = true
+			return hashFile(h, root, name)
 		})
 		if err != nil {
-			return "", fmt.Errorf("hash the files of %s: %w", dir, err)
+			return fmt.Errorf("hash the files of %s: %w", dir, err)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	// A package can embed a file below another package's directory, which
+	// the walk skips. Hash every build input the walk did not read.
+	for _, file := range files {
+		if !hashed[file] {
+			if err := hashFile(h, root, relTo(root, file)); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // hashFile writes the name of the file rel under root and its content to h.
@@ -137,9 +156,17 @@ func (r *runner) loadCached(key, moduleDir string) (cacheEntry, bool) {
 // checkout of the same code has the same key.
 func relocate(p Package, move func(string) string) Package {
 	p.Dir = move(p.Dir)
-	p.Mutants = slices.Clone(p.Mutants)
-	for i := range p.Mutants {
-		p.Mutants[i].File = move(p.Mutants[i].File)
+	moveMutants := func(ms []Mutant) []Mutant {
+		ms = slices.Clone(ms)
+		for i := range ms {
+			ms[i].File = move(ms[i].File)
+		}
+		return ms
+	}
+	p.Mutants = moveMutants(p.Mutants)
+	p.Hints = slices.Clone(p.Hints)
+	for i := range p.Hints {
+		p.Hints[i].Mutants = moveMutants(p.Hints[i].Mutants)
 	}
 	return p
 }
