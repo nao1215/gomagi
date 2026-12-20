@@ -101,7 +101,7 @@ tests whose coverage reaches it.
   --cache-mutants           --cache, and in a package that changed, reuse the outcome of each mutant
                             whose function, test files and the code its tests ran have not changed
   --min-score P             exit 3 when the mutation score, killed / (killed + lived), is below P percent;
-                            a run with no killed or lived mutant passes unless some are not covered
+                            with P > 0, a run with mutants but none killed or lived also exits 3
   --min-coverage P          exit 3 when the share of mutants some test reaches, killed, lived or timed
                             out, is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the

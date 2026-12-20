@@ -781,6 +781,56 @@ func TestRunOnFixtureShapes(t *testing.T) {
 	}
 }
 
+func TestNoTestFilesPreservesNotViable(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "notests")
+	if err := os.WriteFile(filepath.Join(dir, "high.go"), []byte("package notests\nfunc High() int64 { return 9223372036854775807 - 1 }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var progress notes
+	pkgs, err := Run(t.Context(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, Observer: &progress})
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[Status]int{}
+	for _, m := range pkgs[0].Mutants {
+		statuses[m.Status]++
+	}
+	if statuses[NotCovered] != 1 || statuses[NotViable] != 1 || !strings.Contains(progress.String(), "1 mutants not covered") {
+		t.Errorf("statuses %v, progress %s", statuses, progress.String())
+	}
+}
+
+func TestRebuildAfterCompilerErrorInLinkedFileWithSpaces(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "notests")
+	// The parameter hides the addition helper, so the shared build fails
+	// and the compiler diagnostic must lead back to the original site.
+	src := "package notests\nfunc Add(_gomagiAdd int) int { return _gomagiAdd + 2 }\n"
+	target := filepath.Join(t.TempDir(), "source")
+	if err := os.WriteFile(target, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "add value.go")); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	check := "package notests_test\nimport (\"testing\"; p \"example.com/notests\")\nfunc TestAdd(t *testing.T) { if p.Add(3) != 5 { t.Fail() } }\n"
+	if err := os.WriteFile(filepath.Join(dir, "add_test.go"), []byte(check), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := Run(t.Context(), Options{
+		Dir: dir, Patterns: []string{"."}, Workers: 1,
+		Include: func(file string, _ int) bool { return filepath.Base(file) == "add value.go" },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := pkgs[0].Mutants
+	if len(ms) != 1 || !ms[0].Rebuilt || ms[0].Status != Killed || !slices.Equal(ms[0].KilledBy, []string{"TestAdd"}) {
+		t.Fatalf("mutants = %+v", ms)
+	}
+}
+
 func TestMarkFallbackMovesTheFunctionOfAnErrorNoSiteSpans(t *testing.T) {
 	t.Parallel()
 	// Lines 1-2 of p.go hold f, lines 3-9 hold g with sites on lines 4 and 5,

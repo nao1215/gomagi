@@ -137,6 +137,37 @@ func TestJSON(t *testing.T) {
 	}
 }
 
+func TestJSONLocatesTheSourceOfMultilineCalls(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src := "package p\r\ntype Box[T any] struct{}\r\nfunc (Box[T]) Use(T) {}\r\nfunc f(b Box[string]) {\r\n\tb.Use(\r\n\t\t\"🚀\")\r\n}\r\n"
+	for file, data := range map[string]string{"go.mod": "module example.com/p\ngo 1.21\n", "p.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs, err := engine.Run(t.Context(), engine.Options{Dir: dir, Patterns: []string{"."}, Workers: 1, Enable: []mutant.Kind{mutant.RemoveCalls}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := JSON(&b, dir, "test", pkgs, os.ReadFile); err != nil {
+		t.Fatal(err)
+	}
+	var r jsonReport
+	if err := json.Unmarshal(b.Bytes(), &r); err != nil {
+		t.Fatal(err)
+	}
+	f := r.Files["p.go"]
+	if f == nil || len(f.Mutants) != 1 {
+		t.Fatalf("unexpected report: %s", &b)
+	}
+	want := jsonLocation{Start: jsonPosition{Line: 5, Column: 2}, End: jsonPosition{Line: 6, Column: 8}}
+	if got := f.Mutants[0].Location; got != want {
+		t.Errorf("location = %+v, want %+v", got, want)
+	}
+}
+
 func TestMatrix(t *testing.T) {
 	t.Parallel()
 	pkgs := []engine.Package{{
