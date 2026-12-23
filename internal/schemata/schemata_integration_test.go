@@ -310,6 +310,8 @@ func TestRecorderNotesWhatAMutantWouldChange(t *testing.T) {
 		{"a sum with zero equals the difference", "a + zero", ""},
 		{"a sum with another value does not", "a + b", "-"},
 		{"a shift by zero is no shift either way", "a << zero", ""},
+		{"a shift by a float constant shifts by its integer value", "a << 2.0", ">>"},
+		{"a shift in place by a float constant removes to its integer value", "func() int { c := one; c <<= 2.0; return c }()", "= >>="},
 		{"a negation of zero is zero", "-zero", ""},
 		{"a negation of another value is not", "-a", "+"},
 		{"a negation of -0.0 differs in its sign bit", "-negZero", "+"},
@@ -600,6 +602,9 @@ func main() {
 	println(z)
 	var w uint8 = 0xf0 &^ (1<<4 | 1<<5)
 	println(w)
+	v := y << 2.0
+	v >>= 'a' - 96.0
+	println(v, v>>(1<<63), int16(3<<(1+0i)))
 }
 `
 	fset := token.NewFileSet()
@@ -620,9 +625,10 @@ func main() {
 		}
 	}
 	// The shifts and ors inside the case value and y, and the outer
-	// operators; z's inner sum would wrap in uint32, so it stays constant.
-	if switched < 8 {
-		t.Fatalf("%d of %d sites switched, want at least 8", switched, len(sites))
+	// operators, and the shifts of v and 3, whose counts are no plain
+	// integers; z's inner sum would wrap in uint32, so it stays constant.
+	if switched < 12 {
+		t.Fatalf("%d of %d sites switched, want at least 12", switched, len(sites))
 	}
 	bin := build(t, src, sites)
 	if got, want := runWith(t, bin, 0), runWith(t, build(t, src, nil), 0); got != want {

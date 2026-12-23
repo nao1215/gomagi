@@ -155,6 +155,21 @@ func TestRewrite(t *testing.T) {
 			want: "package p\n\nfunc f(n uint) uint64 { return _gomagiShl[uint64](1, 1 , n) }\n",
 		},
 		{
+			name: "a float constant as a shift count is passed as a uint",
+			src:  "package p\n\nfunc f(x int) int { return x << 2. }\n",
+			want: "package p\n\nfunc f(x int) int { return _gomagiShl(1, x , _gomagiUint( 2.)) }\n",
+		},
+		{
+			name: "a float constant as the count of a shift in place is passed as a uint",
+			src:  "package p\n\nfunc f(x int) int {\n\tx >>= 2.\n\treturn x\n}\n",
+			want: "package p\n\nfunc f(x int) int {\n\t_gomagiShrAssign(1, 2, &(x ), _gomagiUint( 2.))\n\treturn x\n}\n",
+		},
+		{
+			name: "an integer constant as a shift count is passed as it is",
+			src:  "package p\n\nfunc f(x int) int { return x << 2 }\n",
+			want: "package p\n\nfunc f(x int) int { return _gomagiShl(1, x , 2) }\n",
+		},
+		{
 			name: "a constant declaration is left for one-at-a-time builds",
 			src:  "package p\n\nconst n = 4 * 25\n",
 			want: "",
@@ -1155,6 +1170,35 @@ func valid(ok bool) bool {
 func wanted(a, b bool) bool { return a || b }
 `
 	checkEveryRewrite(t, src, mutant.RemoveOperands, mutant.ForceConditions, mutant.RemoveNot)
+}
+
+// TestRewriteShiftCountsCompile: Go takes any untyped constant that a uint
+// holds as a shift count, whatever its default type, where a type parameter
+// takes only the default type.
+func TestRewriteShiftCountsCompile(t *testing.T) {
+	t.Parallel()
+	for _, count := range []string{"0.", "2.0", "'a'", "(0 + 0i)", "2i * -1i", "half * 4", "third", "1 << 3.0", "1 << 31", "1 << 63", "(\n\t\t2.0)", "min(2.0, 3)"} {
+		t.Run(count, func(t *testing.T) {
+			t.Parallel()
+			src := `package p
+
+const half, third = 0.5, 3.0
+
+func f[T ~int8 | ~uint64](x int, n uint8, g T, xs []uint16) (int, uint64, T) {
+	uint := n
+	x = x << (COUNT) >> (COUNT)
+	x <<= COUNT
+	x >>= COUNT
+	xs[0] <<= COUNT
+	g = g>>(COUNT) | 1<<n
+	g <<= COUNT
+	var wide uint64 = 1.0<<n + 1<<n>>(COUNT)
+	return x + int(uint), wide, g
+}
+`
+			checkEveryRewrite(t, strings.ReplaceAll(src, "COUNT", count))
+		})
+	}
 }
 
 // TestRewriteLiteralSitesCompile changes numbers, booleans and strings

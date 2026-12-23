@@ -370,6 +370,11 @@ type Site struct {
 	// Concat reports that the site is a string +=, whose only mutant is
 	// the removal and whose helper takes strings.
 	Concat bool
+	// UintCount reports that the site is a shift whose count is a constant
+	// the helper must take as a uint, as Go does: its default type, which
+	// inference gives it, is no integer type, as of 2.0, or an int that
+	// may not hold it.
+	UintCount bool
 	// Text and Replacement show a statement site and its mutant, such as
 	// "Close()" and "removed", where an operator site shows its operators.
 	Text, Replacement string
@@ -739,6 +744,7 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 		}
 		s = f.newSite(ShapeBitwise, n.Op, n.Pos(), n.End(), n.OpPos)
 		s.Mutants = []Mutant{{Kind: InvertBitwise, From: n.Op, To: bitwiseSwap[n.Op]}}
+		s.UintCount = shift(n.Op) && f.uintCount(n.Y)
 		if shift(n.Op) && f.info.Types[n.X].Value != nil && f.info.Types[n].Value == nil {
 			// A constant shifted by a variable takes the type of its context,
 			// which a helper call would not see: the count says nothing about
@@ -752,6 +758,14 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	f.widenBinary(&s, n)
 	f.constant(&s, n, stack)
 	return s, true
+}
+
+// uintCount reports whether the shift count n is an untyped constant whose
+// default type is no integer type or, where int has 32 bits, does not hold
+// it.
+func (f *finder) uintCount(n ast.Expr) bool {
+	tv := f.info.Types[n]
+	return tv.Value != nil && untyped(tv.Type) && (!integer(tv.Type) || !holdsValue(types.Typ[types.Int], tv.Value))
 }
 
 // boolean builds the site of an operator whose result is a boolean and
@@ -805,6 +819,7 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 	// x <<= n with n of another type has no x = n; the helper converts n,
 	// which no source holds.
 	s.CheckEach = n.Tok == token.SHL_ASSIGN || n.Tok == token.SHR_ASSIGN
+	s.UintCount = s.CheckEach && f.uintCount(n.Rhs[0])
 	// The helper receives &x, and a map element has no address.
 	s.Fallback = f.mapElement(n.Lhs[0])
 	return s, true

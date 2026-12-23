@@ -1,0 +1,2 @@
+go test fuzz v1
+string("package p\nfunc A(A int)int{return 0<<0.} ")
