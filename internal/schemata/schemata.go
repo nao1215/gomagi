@@ -270,8 +270,9 @@ func edits(s *mutant.Site) []edit {
 		op.text = ","
 		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+pairIDs(s.Mutants, mutant.ConditionalsNegation)+", "), op, ins(s.End, closer, ")")}
 	case mutant.ShapeArithmetic, mutant.ShapeBitwise:
-		op.text = ","
-		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+ids+", "), op, ins(s.End, closer, ")")}
+		open, shut := operand(s)
+		op.text = "," + open
+		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+ids+", "), op, ins(s.End, closer, shut+")")}
 	case mutant.ShapeLogical:
 		// The parenthesis keeps a right side that starts on the next line
 		// the value of the return: a line that ends in return ends the
@@ -391,7 +392,8 @@ func callEdits(s *mutant.Site, span int) []edit {
 // assignEdits returns the edits of a ShapeAssign site s, whose operator
 // edit is op and whose statement spans span bytes.
 func assignEdits(s *mutant.Site, op edit, span int) []edit {
-	op.text = "),"
+	open, shut := operand(s)
+	op.text = ")," + open
 	ids := idList(s.Mutants)
 	name := helperNames[s.Op]
 	switch {
@@ -402,7 +404,16 @@ func assignEdits(s *mutant.Site, op edit, span int) []edit {
 	default:
 		ids = pairIDs(s.Mutants, mutant.RemoveSelfAssignments)
 	}
-	return []edit{{offset: s.Start, class: prefix, span: span, text: name + "(" + ids + ", &("}, op, {offset: s.End, class: closer, span: span, text: ")"}}
+	return []edit{{offset: s.Start, class: prefix, span: span, text: name + "(" + ids + ", &("}, op, {offset: s.End, class: closer, span: span, text: shut + ")"}}
+}
+
+// operand returns what goes around the right operand of s: a conversion of
+// a shift count that inference would give another type than Go does.
+func operand(s *mutant.Site) (open, shut string) {
+	if s.UintCount {
+		return " _gomagiUint(", ")"
+	}
+	return "", ""
 }
 
 // valueEdits returns the edits of a site s whose mutants replace a value:

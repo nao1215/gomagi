@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A shift by a constant written as a float or a complex number, as in `x << 2.0`, no longer makes the rewritten package fail to compile. Until now gomagi recovered by compiling every mutant on that line one at a time, which was slow.
+
 ## [0.10.1] - 2026-12-21
 
 ### Fixed
