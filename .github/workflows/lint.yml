@@ -26,7 +26,7 @@ jobs:
           go-version-file: go.mod
       - name: Install linters
         run: |
-          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
           go install github.com/fe3dback/go-arch-lint@v1.19.0
       - name: Run every linter, harai included
         run: make lint
