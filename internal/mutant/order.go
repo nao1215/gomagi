@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"math"
 	"slices"
 	"strings"
 )
@@ -44,14 +45,17 @@ type locals struct {
 	// that count a variable of ranged up to a bound.
 	bounds map[ast.Expr]*ast.ForStmt
 	// started holds the variables declared with an integer constant not
-	// below zero, and reset those that a statement other than v++ sets.
+	// below zero, and reset those that a statement other than v++ and
+	// v = c with such a constant sets.
 	started, reset map[types.Object]bool
 }
 
 // local reports whether obj is a variable declared in a function.
 func (f *finder) local(obj types.Object) bool {
 	v, ok := obj.(*types.Var)
-	return ok && !v.IsField() && v.Parent() != nil && v.Parent() != f.pkg.Scope() && v.Parent() != types.Universe
+	// A dot import brings in the variables of another package, whose
+	// scope is not that of this one either.
+	return ok && !v.IsField() && v.Pkg() == f.pkg && v.Parent() != nil && v.Parent() != f.pkg.Scope() && v.Parent() != types.Universe
 }
 
 // facts returns the locals of the file, which it walks on the first call.
@@ -110,8 +114,7 @@ func (f *finder) addressed(n ast.Node) ast.Expr {
 // value or sets.
 func (f *finder) write(l *locals, n ast.Node) {
 	var set []ast.Expr
-	// grows is whether n is v++, which leaves no v below what it was.
-	grows := false
+	grows := f.grows(n)
 	switch n := n.(type) {
 	case *ast.ValueSpec:
 		if len(n.Values) == 0 {
@@ -122,7 +125,6 @@ func (f *finder) write(l *locals, n ast.Node) {
 	case *ast.AssignStmt:
 		set = n.Lhs
 	case *ast.IncDecStmt:
-		grows = n.Tok == token.INC
 		if !l.steps[n] {
 			set = []ast.Expr{n.X}
 		}
@@ -162,7 +164,7 @@ func (f *finder) start(l *locals, n ast.Node) {
 	}
 	for i, name := range names {
 		id, ok := name.(*ast.Ident)
-		if v := f.info.Types[values[i]].Value; ok && v != nil && v.Kind() == constant.Int && constant.Sign(v) >= 0 {
+		if ok && f.notNegative(values[i]) {
 			l.started[f.info.Defs[id]] = true
 		}
 	}
@@ -188,6 +190,26 @@ func (f *finder) loop(l *locals, n ast.Node) []ast.Expr {
 		return []ast.Expr{n.Key, n.Value}
 	}
 	return nil
+}
+
+// grows reports whether n is v++ or v = c with a constant c not below zero,
+// neither of which takes a v from zero or above to below it.
+func (f *finder) grows(n ast.Node) bool {
+	switch n := n.(type) {
+	case *ast.AssignStmt:
+		return n.Tok == token.ASSIGN && len(n.Lhs) == 1 && len(n.Rhs) == 1 && f.notNegative(n.Rhs[0])
+	case *ast.IncDecStmt:
+		return n.Tok == token.INC
+	}
+	return false
+}
+
+// notNegative reports whether e is an integer constant not below zero, and
+// far enough below the greatest value of an int that no run counts up to
+// it.
+func (f *finder) notNegative(e ast.Expr) bool {
+	v := f.info.Types[e].Value
+	return v != nil && v.Kind() == constant.Int && constant.Sign(v) >= 0 && constant.Compare(v, token.LEQ, constant.MakeInt64(math.MaxInt32))
 }
 
 // counter returns the variable that n declares as i := c with a constant c

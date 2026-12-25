@@ -262,11 +262,22 @@ var near = map[float32]int{
 	1.00000001: 1,
 	0:          2,
 }
+
+func f(z complex128) int {
+	switch z {
+	case 1.5:
+		return 1
+	case 0:
+		return 2
+	}
+	return 0
+}
 `
 	// What the key that starts each line becomes, by line.
 	got := map[int][]string{}
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers, ChangeStrings) {
-		if s.Column > 3 {
+		// Only the keys, which start their lines, and the cases.
+		if s.Column > 3 && s.Line != 32 && s.Line != 34 {
 			continue
 		}
 		for _, m := range s.Mutants {
@@ -288,6 +299,9 @@ var near = map[float32]int{
 		// As a float32 the key is 1, and 1.00000001 - 1 is still no zero.
 		// The 0 below it made 1 would be this key.
 		26: {"1.00000001 + 1", "1.00000001 - 1"},
+		// The compiler takes two equal complex cases.
+		32: {"1.5 + 1", "1.5 - 1", "0.0"},
+		34: {"0 + 1"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)

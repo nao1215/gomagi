@@ -260,6 +260,10 @@ func divisor(n ast.Expr, stack []ast.Node) bool {
 // a composite literal, that has another case or key equal to v: two equal
 // constant cases or keys do not compile.
 func (f *finder) otherCase(n ast.Expr, stack []ast.Node, v constant.Value) bool {
+	// The compiler takes two equal complex cases, though no two such keys.
+	if _, isCase := stack[len(stack)-1].(*ast.CaseClause); isCase && operable(f.info.TypeOf(n), types.IsComplex) {
+		return false
+	}
 	for _, e := range beside(n, stack) {
 		c := f.info.Types[e].Value
 		if e == n || c == nil || !comparableKinds(c, v) || !types.Identical(f.info.TypeOf(e), f.info.TypeOf(n)) {

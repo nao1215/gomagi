@@ -1541,27 +1541,30 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 // reported the same and one process took a tenth of a second longer than
 // the next faster one. A smaller difference is that of two starts of a
 // process, which changes from run to run, and tests that close keep the
-// order of their names, so that the same test meets a mutant first in
-// every run.
+// order the test binary lists them in, so that the same test meets a
+// mutant first in every run.
 func (u *unit) orderCovering() {
-	order := make([]int, len(u.took))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int {
-		return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a], u.duration[b]))
-	})
-	// rank numbers the groups of tests that no gap of startNoise parts.
-	rank := make([]int, len(order))
-	for i := 1; i < len(order); i++ {
-		prev, t := order[i-1], order[i]
-		rank[t] = rank[prev]
-		if u.took[t] != u.took[prev] || u.duration[t]-u.duration[prev] >= startNoise {
-			rank[t]++
-		}
-	}
+	rank := make([]int, len(u.took))
 	for s := range u.covering {
-		slices.SortFunc(u.covering[s], func(a, b int) int {
+		tests := u.covering[s]
+		slices.SortFunc(tests, func(a, b int) int {
+			return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a], u.duration[b]), cmp.Compare(a, b))
+		})
+		// rank numbers the groups of the tests of the site that no gap
+		// of startNoise parts. A test that does not cover the site
+		// would close such a gap, or open one, with its own time.
+		for i, t := range tests {
+			rank[t] = 0
+			if i == 0 {
+				continue
+			}
+			prev := tests[i-1]
+			rank[t] = rank[prev]
+			if u.took[t] != u.took[prev] || u.duration[t]-u.duration[prev] >= startNoise {
+				rank[t]++
+			}
+		}
+		slices.SortFunc(tests, func(a, b int) int {
 			return cmp.Or(cmp.Compare(rank[a], rank[b]), cmp.Compare(a, b))
 		})
 	}

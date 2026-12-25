@@ -214,7 +214,8 @@ func (f *finder) neverNegative(e ast.Expr) bool {
 }
 
 // onlyGrows reports whether obj is an int or an int64 that starts at zero or
-// at a constant above it and that only v++ sets. A narrower type could
+// at a constant above it and that only v++ and v = c with such a constant
+// set. A narrower type could
 // pass its greatest value.
 func (f *finder) onlyGrows(l *locals, obj types.Object) bool {
 	b, ok := obj.Type().Underlying().(*types.Basic)
