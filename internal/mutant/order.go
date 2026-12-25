@@ -555,6 +555,10 @@ func (f *finder) shared(n ast.Node) bool {
 		return true
 	case *ast.IndexExpr:
 		if t := f.info.TypeOf(n.X); t != nil {
+			// A type parameter may stand for any of them.
+			if _, param := types.Unalias(t).(*types.TypeParam); param {
+				return true
+			}
 			switch t.Underlying().(type) {
 			case *types.Slice, *types.Map, *types.Pointer:
 				return true
