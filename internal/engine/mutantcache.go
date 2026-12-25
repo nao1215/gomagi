@@ -205,11 +205,32 @@ func (d *declScan) importSpec(imp *ast.ImportSpec) {
 		sum := sha256.Sum256(d.src)
 		d.decls[d.prefix+" cgo"] = "fixed " + hex.EncodeToString(sum[:])
 	}
-	kind := "import"
 	if imp.Name != nil && (imp.Name.Name == "_" || imp.Name.Name == ".") {
-		kind = "fixed"
+		d.add("fixed", "import "+imp.Path.Value, imp.Pos(), imp.End(), nil)
+		return
 	}
-	d.add(kind, "import "+imp.Path.Value, imp.Pos(), imp.End(), nil)
+	// By the name the file's code says, so that another path under the
+	// same name is a changed import, and no new one.
+	d.add("import", "import "+importName(imp), imp.Path.Pos(), imp.Path.End(), nil)
+}
+
+// importName returns the name the code of a file uses for imp: the one the
+// import gives it, or the last element of its path that is no major
+// version, which is the package's name by convention.
+func importName(imp *ast.ImportSpec) string {
+	if imp.Name != nil {
+		return imp.Name.Name
+	}
+	path, err := strconv.Unquote(imp.Path.Value)
+	if err != nil {
+		return imp.Path.Value
+	}
+	elems := strings.Split(path, "/")
+	last := elems[len(elems)-1]
+	if len(elems) > 1 && len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == "" {
+		last = elems[len(elems)-2]
+	}
+	return last
 }
 
 // testFileFunc keeps the function f, the i-th declaration of a test file:
