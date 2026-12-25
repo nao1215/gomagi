@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A mutant in a function that writes a package variable, or that calls one of its package that does, is no longer KILLED on what earlier runs left in a shared test process. A mutant that empties a `Reset` function used to fail there on the total of the last run, while under `go test` the variable starts at zero and the test passes. Those mutants now run in a process of their own. They are 1 to 3% of the mutants of gin, gjson and chi.
 - In a package whose `TestMain` drops the result of `m.Run()` and then calls `os.Exit`, as with `os.Exit(0)`, mutants are no longer KILLED by tests whose failure `go test` does not report. They live, as they do compiled on their own, and `--verify` no longer reports a mismatch there.
 - `--output` with a path in a directory that does not exist, or with the path of a directory, is refused before the run starts. The run used to finish first and then fail to write the report.
 - A shift by a constant written as a float or a complex number, as in `x << 2.0`, no longer makes the rewritten package fail to compile. Until now gomagi recovered by compiling every mutant on that line one at a time, which was slow.

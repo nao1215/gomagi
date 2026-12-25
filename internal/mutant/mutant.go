@@ -368,6 +368,11 @@ type Site struct {
 	// array length. Coverage never marks such a line, so every test is a
 	// candidate to kill its mutants.
 	Constant bool
+	// State reports that the site is in a function that writes a package
+	// variable, or calls one of its package that does. A process that
+	// serves many runs keeps what earlier runs wrote there, so a mutant of
+	// the site may fail a test in it that passes in a process of its own.
+	State bool
 	// Concat reports that the site is a string +=, whose only mutant is
 	// the removal and whose helper takes strings.
 	Concat bool
@@ -460,6 +465,7 @@ func (w Wanted) forFile(file string) ([]Kind, bool) {
 // selects, so a run without them numbers its mutants as before.
 func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.Package, kinds Wanted) []Site {
 	var sites []Site
+	writers := stateWriters(files, info)
 	for _, file := range files {
 		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
 			continue
@@ -478,6 +484,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 					site.Fallback = site.Fallback || f.unevaluated(stack)
 					site.Body = f.loopBody(n, stack)
 					site.Init = packageInit(stack)
+					site.State = inWriter(writers, stack)
 					site.Func = f.enclosingFunc(stack)
 					site.Loops = f.funcLoops(stack)
 					site.Critical = critical
