@@ -55,7 +55,7 @@ func (c *sourceChecker) sites(t *testing.T, src string, optional ...mutant.Kind)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	pkg, err := (&types.Config{Importer: c.imp}).Check("p", c.fset, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
@@ -117,12 +117,12 @@ func TestRewrite(t *testing.T) {
 		{
 			name: "&& keeps short-circuit evaluation by passing its right side as a function",
 			src:  "package p\n\nfunc f(a, b bool) bool { return a && b }\n",
-			want: "package p\n\nfunc f(a, b bool) bool { return _gomagiLand(1, a , func() bool { return ( b) }) }\n",
+			want: "package p\n\nfunc f(a, b bool) bool { return _gomagiLand(1, a , func() _gomagiBool { return ( b) }) }\n",
 		},
 		{
 			name: "a right side on the next line stays the value of the return",
 			src:  "package p\n\nfunc f(a, b bool) bool {\n\treturn a &&\n\t\t!b\n}\n",
-			want: "package p\n\nfunc f(a, b bool) bool {\n\treturn _gomagiLand(1, a , func() bool { return (\n\t\t!b) })\n}\n",
+			want: "package p\n\nfunc f(a, b bool) bool {\n\treturn _gomagiLand(1, a , func() _gomagiBool { return (\n\t\t!b) })\n}\n",
 		},
 		{
 			name: "break switches to continue inside an if statement",
@@ -203,7 +203,7 @@ func TestRewriteLeavesASiteWhoseMutantsDoNotCompile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
@@ -314,7 +314,7 @@ func TestRewriteKeepsHelperSlotsForPartOfASite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 			pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
 			if err != nil {
 				t.Fatal(err)
@@ -367,7 +367,7 @@ func FuzzRewrite(f *testing.F) {
 		if err != nil || file.Name.Name != "p" || len(file.Imports) > 0 {
 			return
 		}
-		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 		pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
 		if err != nil {
 			return
@@ -472,7 +472,7 @@ func TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+			info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 			pkg, err := (&types.Config{}).Check("p", fset, []*ast.File{file}, info)
 			if err != nil {
 				t.Fatal(err)
@@ -653,7 +653,7 @@ func h[T any](xs []T) (first T, ok bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	pkg, err := (&types.Config{Importer: importer.ForCompiler(fset, "source", nil)}).Check("p", fset, []*ast.File{file}, info)
 	if err != nil {
 		t.Fatal(err)
@@ -980,7 +980,7 @@ func TestRewriteValueSites(t *testing.T) {
 			name: "a dropped operand is forced inside the call of && and keeps its own operator",
 			src:  "package p\n\nfunc f(a, b bool, n int) bool {\n\treturn a && n == 1\n}\n",
 			kind: mutant.RemoveOperands,
-			want: "package p\n\nfunc f(a, b bool, n int) bool {\n\treturn _gomagiLand(2, _gomagiForce(1, 0, a) , func() bool { return ( _gomagiForce(3, 0, ((n == 1) != _gomagiOn(4)))) })\n}\n",
+			want: "package p\n\nfunc f(a, b bool, n int) bool {\n\treturn _gomagiLand(2, _gomagiForce(1, 0, a) , func() _gomagiBool { return ( _gomagiForce(3, 0, ((n == 1) != _gomagiOn(4)))) })\n}\n",
 		},
 		{
 			name: "a removed ! becomes a call around its operand",
@@ -998,19 +998,19 @@ func TestRewriteValueSites(t *testing.T) {
 			name: "an arithmetic operator of an integer becomes each other one",
 			src:  "package p\n\nfunc f(a, b int) int {\n\treturn a + b\n}\n",
 			kind: mutant.ReplaceArithmetic,
-			want: "package p\n\nfunc f(a, b int) int {\n\treturn _gomagiArithInt(0, [5]int{0, 1, 2, 3, 4}, a , b)\n}\n",
+			want: "package p\n\nfunc f(a, b int) int {\n\treturn _gomagiArithInt(0, [5]_gomagiInt{0, 1, 2, 3, 4}, a , b)\n}\n",
 		},
 		{
 			name: "a comparison of strings becomes each other one",
 			src:  "package p\n\nfunc f(a, b string) bool {\n\treturn a == b\n}\n",
 			kind: mutant.ReplaceComparisons,
-			want: "package p\n\nfunc f(a, b string) bool {\n\treturn _gomagiCompare(4, [6]int{2, 3, 4, 5, 0, 1}, a , b)\n}\n",
+			want: "package p\n\nfunc f(a, b string) bool {\n\treturn _gomagiCompare(4, [6]_gomagiInt{2, 3, 4, 5, 0, 1}, a , b)\n}\n",
 		},
 		{
 			name: "a bitwise assignment becomes each other one",
 			src:  "package p\n\nfunc f(a, b uint8) uint8 {\n\ta &= b\n\treturn a\n}\n",
 			kind: mutant.ReplaceBitwise,
-			want: "package p\n\nfunc f(a, b uint8) uint8 {\n\t_gomagiBitsAssign(0, [4]int{0, 1, 3, 4}, 2, &(a ), b)\n\treturn a\n}\n",
+			want: "package p\n\nfunc f(a, b uint8) uint8 {\n\t_gomagiBitsAssign(0, [4]_gomagiInt{0, 1, 3, 4}, 2, &(a ), b)\n\treturn a\n}\n",
 		},
 		{
 			name: "a context argument becomes a call that may return nil",
@@ -1324,4 +1324,103 @@ func both(old, new string) pair {
 }
 `
 	checkEveryRewrite(t, src, mutant.ZeroReturns, mutant.ZeroFields)
+}
+
+// TestRewriteOfOddNamesAndTypesCompiles: the rewritten code must compile
+// where a parameter hides int, bool, true or false, where && and || join
+// values of a boolean type of their own, and where a type parameter
+// allows strings. Every site there is switched: one sent to a separate
+// build would mean Find gave up on it.
+func TestRewriteOfOddNamesAndTypesCompiles(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type level bool
+
+func allowed(owner, locked, admin level, n int) level {
+	var in level = n >= 1 && n <= 3
+	if owner && !locked || in {
+		return true
+	}
+	return admin || owner && locked != admin
+}
+
+func hidden(int, bool, true, false uint8) uint8 {
+	if int > 3 || int < bool {
+		return int*bool + true
+	}
+	if true != false && bool > 2 {
+		return false - int
+	}
+	return int + bool
+}
+
+func join[T ~int | ~string](a, b T) T {
+	if a < b {
+		return a + b
+	}
+	return b + a
+}
+`
+	checkEveryRewrite(t, src)
+	for _, s := range sitesOf(t, src) {
+		if s.Fallback {
+			t.Errorf("the site of %q on line %d is not switched", s.Text, s.Line)
+		}
+	}
+}
+
+// TestRewriteOfOneSurvivorCompiles: the tests of an importing package run
+// the survivors alone, so a site is rewritten with any one of its mutants
+// and without the others. A == left with its negation, once the other
+// comparisons were killed, used to be written as a call without a name,
+// and the importer's tests did not run at all.
+func TestRewriteOfOneSurvivorCompiles(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(a, b int, c, d bool, s, u string, x, y uint8, fl float64) (bool, int, uint8) {
+	n := a*b - a/b + a%b
+	n += b
+	n -= a
+	n *= 2
+	x |= y &^ 3
+	x <<= 1
+	x ^= y >> 2
+	s += u
+	if a == b || a != n && c {
+		n++
+	}
+	if s == u || fl != 1.5 || c == d {
+		n--
+	}
+	for i := 0; i < a && !d; i++ {
+		if i >= b {
+			break
+		}
+		n = -n
+	}
+	return a <= b && s < u, n, x & y
+}
+`
+	c := newSourceChecker()
+	sites := c.sites(t, src, mutant.Optional...)
+	n := 0
+	for i := range sites {
+		if sites[i].Fallback {
+			continue
+		}
+		for _, m := range sites[i].Mutants {
+			one := sites[i]
+			one.Mutants = []mutant.Mutant{m}
+			got := inPlace(map[string][]byte{"/p/p.go": []byte(src)}, []mutant.Site{one})["/p/p.go"]
+			if err := c.withRuntime(string(got)); err != nil {
+				t.Errorf("%s %s on line %d alone: rewritten source does not type-check: %v\n%s", m.Kind, m.To, one.Line, err, got)
+			}
+			n++
+		}
+	}
+	if n < 100 {
+		t.Errorf("checked %d mutants, want at least 100", n)
+	}
 }

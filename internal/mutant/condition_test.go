@@ -2,6 +2,7 @@ package mutant
 
 import (
 	"fmt"
+	"go/token"
 	"slices"
 	"testing"
 )
@@ -122,11 +123,11 @@ func TestApplyConditionMutants(t *testing.T) {
 	src := "package p\n\nfunc f(a, b bool) bool {\n\tif v := a; !v && b {\n\t\treturn true\n\t}\n\treturn false\n}\n"
 	want := []string{
 		// The condition still runs and v stays used.
-		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; ((!v && b) || true) {\n\t\treturn true\n\t}\n\treturn false\n}\n",
-		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; ((!v && b) && false) {\n\t\treturn true\n\t}\n\treturn false\n}\n",
+		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; ((!v && b) || (0 == 0)) {\n\t\treturn true\n\t}\n\treturn false\n}\n",
+		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; ((!v && b) && (0 != 0)) {\n\t\treturn true\n\t}\n\treturn false\n}\n",
 		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a;  v && b {\n\t\treturn true\n\t}\n\treturn false\n}\n",
-		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; ((!v) || true) && b {\n\t\treturn true\n\t}\n\treturn false\n}\n",
-		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; !v && ((b) || true) {\n\t\treturn true\n\t}\n\treturn false\n}\n",
+		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; ((!v) || (0 == 0)) && b {\n\t\treturn true\n\t}\n\treturn false\n}\n",
+		"package p\n\nfunc f(a, b bool) bool {\n\tif v := a; !v && ((b) || (0 == 0)) {\n\t\treturn true\n\t}\n\treturn false\n}\n",
 	}
 	checkApplied(t, src, want, RemoveOperands, ForceConditions, RemoveNot)
 }
@@ -139,8 +140,8 @@ func TestApplyNegatedAndTrueMutants(t *testing.T) {
 	src := "package p\n\nfunc f(n float64) bool {\n\tif n > 0 {\n\t\treturn n == 1\n\t}\n\treturn false\n}\n"
 	want := []string{
 		"package p\n\nfunc f(n float64) bool {\n\tif (!(n > 0)) {\n\t\treturn n == 1\n\t}\n\treturn false\n}\n",
-		"package p\n\nfunc f(n float64) bool {\n\tif n > 0 {\n\t\treturn ((n == 1) || true)\n\t}\n\treturn false\n}\n",
-		"package p\n\nfunc f(n float64) bool {\n\tif n > 0 {\n\t\treturn n == 1\n\t}\n\treturn ((false) || true)\n}\n",
+		"package p\n\nfunc f(n float64) bool {\n\tif n > 0 {\n\t\treturn ((n == 1) || (0 == 0))\n\t}\n\treturn false\n}\n",
+		"package p\n\nfunc f(n float64) bool {\n\tif n > 0 {\n\t\treturn n == 1\n\t}\n\treturn ((false) || (0 == 0))\n}\n",
 	}
 	checkApplied(t, src, want, NegateConditions, TrueReturns)
 }
@@ -193,5 +194,78 @@ func f(err error, n int, x float64, ok bool) int {
 	all := []string{"4:5 err == nil", "7:5 n < 3", "10:5 x < 0.5", "13:5 ok && n > 1", "16:5 n+ 1 == 7"}
 	if got := negated(Wanted{Optional: []Kind{NegateConditions}, Disabled: []Kind{ConditionalsNegation}}); !slices.Equal(got, all) {
 		t.Errorf("without CONDITIONALS_NEGATION got %q, want %q", got, all)
+	}
+}
+
+// TestFindNegatesANegatedConditionOnce: !(!ready) is the ready that
+// REMOVE_NOT makes of !ready, so NEGATE_CONDITIONS leaves the condition to
+// it, unless the run makes no REMOVE_NOT mutant.
+func TestFindNegatesANegatedConditionOnce(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(ready bool) int {\n\tif !ready {\n\t\treturn 1\n\t}\n\treturn 0\n}\n"
+	count := func(want Wanted) (negated, dropped int) {
+		for _, s := range findWanted(t, [][2]string{{"p.go", src}}, want) {
+			for _, m := range s.Mutants {
+				if m.Kind == NegateConditions {
+					negated++
+				}
+				if m.Kind == RemoveNot {
+					dropped++
+				}
+			}
+		}
+		return negated, dropped
+	}
+	if n, d := count(Wanted{Optional: []Kind{NegateConditions, RemoveNot}}); n != 0 || d != 1 {
+		t.Errorf("with both kinds: %d negated and %d dropped, want 0 and 1", n, d)
+	}
+	if n, _ := count(Wanted{Optional: []Kind{NegateConditions}}); n != 1 {
+		t.Errorf("with negate-conditions alone: %d negated, want 1", n)
+	}
+	if n, _ := count(Wanted{Optional: []Kind{NegateConditions, RemoveNot}, Disabled: []Kind{RemoveNot}}); n != 1 {
+		t.Errorf("with remove-not left out: %d negated, want 1", n)
+	}
+}
+
+// TestFindChecksADivisionByAConstantZero: x / 0 does not compile, so the
+// mutants of x * 0 are type checked one by one; so are those of x *= 0.
+func TestFindChecksADivisionByAConstantZero(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(x, y int) int {\n\tx *= 0\n\treturn x*0 + x*y\n}\n"
+	checked := map[string]bool{}
+	for _, s := range find(t, src) {
+		if s.Op == token.MUL || s.Op == token.MUL_ASSIGN {
+			checked[fmt.Sprint(s.Op, s.Column)] = s.CheckEach
+		}
+	}
+	n := 0
+	for _, c := range checked {
+		if c {
+			n++
+		}
+	}
+	if len(checked) != 3 || n != 2 {
+		t.Errorf("%d of %d multiplications are checked, want 2 of 3: %v", n, len(checked), checked)
+	}
+}
+
+// TestFindSendsANestedConstantThatLeavesItsTypeToASeparateBuild: the
+// compiler computes (200 - 100) / 2 exactly, so with + its uint8 is 150.
+// A helper would add in uint8 and wrap at 300.
+func TestFindSendsANestedConstantThatLeavesItsTypeToASeparateBuild(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f() uint8 { return (200 - 100) / 2 }\n\nfunc g() uint8 { return (20 - 10) / 2 }\n"
+	want := map[int]bool{3: true, 5: false}
+	for _, s := range find(t, src) {
+		if s.Op != token.SUB {
+			continue
+		}
+		if s.Fallback != want[s.Line] {
+			t.Errorf("the - on line %d has Fallback=%v, want %v", s.Line, s.Fallback, want[s.Line])
+		}
+		delete(want, s.Line)
+	}
+	if len(want) > 0 {
+		t.Errorf("no - site on lines %v", want)
 	}
 }

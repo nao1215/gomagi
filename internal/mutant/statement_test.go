@@ -58,7 +58,9 @@ func wrap() *myErr {
 func TestApplyNilError(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, err\n}\n"
-	want := "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, nil\n}\n"
+	// The variable stays in use: after err := g(), a bare return 1, nil
+	// would leave err unused, which does not compile.
+	want := "package p\n\nfunc f(err error) (int, error) {\n\treturn 1, func(error) (z error) { return }(err)\n}\n"
 	n := 0
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, NilErrors) {
 		for _, m := range s.Mutants {
@@ -96,7 +98,7 @@ func TestFindRemovedLoopCtrl(t *testing.T) {
 	if got := optionalMutants(t, chosen, RemoveLoopCtrl); len(got) != 0 {
 		t.Errorf("got %q, want none for a continue that ends a case of a select or follows a label", got)
 	}
-	removed := "package p\n\nfunc f(xs []int) int {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tif false { break }\n\t\t}\n\t}\n\treturn 0\n}\n"
+	removed := "package p\n\nfunc f(xs []int) int {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tif (0 != 0) { break }\n\t\t}\n\t}\n\treturn 0\n}\n"
 	plain := "package p\n\nfunc f(xs []int) int {\n\tfor _, x := range xs {\n\t\tif x < 0 {\n\t\t\tbreak\n\t\t}\n\t}\n\treturn 0\n}\n"
 	for _, s := range findFiles(t, [][2]string{{"p.go", plain}}, RemoveLoopCtrl) {
 		if s.Mutants[0].Kind != RemoveLoopCtrl {

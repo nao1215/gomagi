@@ -405,6 +405,13 @@ type _gomagiInteger interface {
 
 type _gomagiUint = uint
 
+// _gomagiBool and _gomagiInt are bool and int under names no parameter or
+// variable of the rewritten code hides.
+type (
+	_gomagiBool = bool
+	_gomagiInt  = int
+)
+
 type _gomagiNumber interface {
 	_gomagiInteger | ~float32 | ~float64 | ~complex64 | ~complex128
 }

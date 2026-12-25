@@ -105,7 +105,7 @@ func (f *finder) forceCondition(e ast.Expr, stack []ast.Node, loop bool) (Site, 
 	}
 	// A case of a switch without a tag can compare a value of any type
 	// with true, which ! does not take.
-	if v == nil && isBool(f.info.TypeOf(e)) && slices.Contains(f.optional, NegateConditions) && !f.negatedComparison(e) {
+	if v == nil && isBool(f.info.TypeOf(e)) && slices.Contains(f.optional, NegateConditions) && !f.negatedComparison(e) && !f.droppedNot(e) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: NegateConditions, Forced: Negated})
 	}
 	return s, len(s.Mutants) > 0
@@ -151,6 +151,14 @@ func (f *finder) removeNot(n *ast.UnaryExpr, stack []ast.Node) (Site, bool) {
 		s.Fallback = true
 	}
 	return s, true
+}
+
+// droppedNot reports whether REMOVE_NOT makes of e the program !(e) is: e
+// is !x, which it turns into x, and the run makes that kind and does not
+// leave it out.
+func (f *finder) droppedNot(e ast.Expr) bool {
+	u, ok := e.(*ast.UnaryExpr)
+	return ok && u.Op == token.NOT && slices.Contains(f.optional, RemoveNot) && !slices.Contains(f.disabled, RemoveNot)
 }
 
 // isBool reports whether t is a boolean type, bool or one defined on it.

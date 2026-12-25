@@ -836,3 +836,48 @@ func TestRunKillsEveryMutantOfTheCallsFixture(t *testing.T) {
 		}
 	}
 }
+
+// TestRunOnCodeWrittenInRareWays runs the odd fixture with every kind and
+// every mutant verified against a build of its own. The fixture hides
+// int, bool, true and false behind parameters, joins values of a boolean
+// type of its own with && and ||, adds values of a type parameter that
+// allows strings, computes what a case of a select sends, reads a field
+// before the call that changes it, and counts in a variable nothing
+// reads. Each of these used to send mutants to separate builds, report
+// one that tests ran as NOT COVERED, or give another outcome than the
+// mutant compiled alone.
+func TestRunOnCodeWrittenInRareWays(t *testing.T) {
+	t.Parallel()
+	mutants, err := runMutants(t, "odd", Options{Verify: 10000, Enable: mutant.Optional})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Lines 68 and 77 are the two whose mutants a helper cannot hold: the
+	// read before the call, and the only use of a variable. Line 86
+	// returns a variable that nothing else reads.
+	const ahead, tally, offer, positive = 68, 77, 49, 86
+	seen := map[int]bool{}
+	for _, m := range mutants {
+		seen[m.Line] = true
+		switch {
+		case m.Line == ahead && m.Kind == mutant.ArithmeticBase && !m.Rebuilt:
+			t.Errorf("%s %s was switched: a helper reads c.n before Next runs", place(m), m.To)
+		case m.Line == tally && m.Kind == mutant.RemoveSelfAssignments && m.Status != NotViable:
+			t.Errorf("%s %s is %s, want NOT VIABLE: it leaves seen unused", place(m), m.To, m.Status)
+		case m.Line == positive && m.Kind == mutant.NilErrors && m.Status != Killed:
+			t.Errorf("%s %s is %s, want KILLED by TestPositive", place(m), m.To, m.Status)
+		case m.Line == offer && m.Status == NotCovered:
+			t.Errorf("%s %s %s is NOT COVERED, but TestOffer runs the select", m.Kind, place(m), m.To)
+		case m.Line < ahead && m.Rebuilt && m.Kind != mutant.RemoveNot && m.Kind != mutant.RemoveOperands && m.Kind != mutant.ForceConditions &&
+			m.Kind != mutant.NegateConditions && m.Kind != mutant.InvertBooleans && m.Kind != mutant.TrueReturns && m.Kind != mutant.ZeroReturns:
+			// The kinds named force a boolean of the type Level, which no
+			// helper returns.
+			t.Errorf("%s %s %s was rebuilt alone, not switched", m.Kind, place(m), m.To)
+		}
+	}
+	for _, line := range []int{ahead, tally, offer, positive} {
+		if !seen[line] {
+			t.Errorf("no mutant on line %d", line)
+		}
+	}
+}

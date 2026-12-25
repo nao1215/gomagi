@@ -59,7 +59,9 @@ func rewriteFile(path string, src []byte, sites []*mutant.Site) []byte {
 	inside := map[int][]*mutant.Site{}
 	var es []edit
 	for _, s := range sites {
-		if _, ok := bodies[s.Func[0]]; ok && s.Func[1] > 0 {
+		// A site in the signature, as in the length of an array type, is
+		// in the declaration and outside the body that is copied.
+		if b, ok := bodies[s.Func[0]]; ok && s.Func[1] > 0 && s.Start > b.lbrace {
 			inside[s.Func[0]] = append(inside[s.Func[0]], s)
 			continue
 		}
@@ -255,6 +257,47 @@ type edit struct {
 	text   string
 }
 
+// orderedEdits returns the edits of the ShapeOrdered site s, whose operator
+// edit is op and whose mutants are ids.
+func orderedEdits(s *mutant.Site, op edit, ids string) []edit {
+	span := s.End - s.Start
+	start := edit{offset: s.Start, class: prefix, span: span}
+	end := edit{offset: s.End, class: closer, span: span}
+	if s.Op == token.EQL || s.Op == token.NEQ {
+		// An == or != of ordered values, left with its negation alone once
+		// the other comparisons are gone, as among the survivors that the
+		// tests of an importer run: no helper compares for equality, so it
+		// is switched as an equality is.
+		start.text, end.text = "((", ") != _gomagiOn("+ids+"))"
+		return []edit{start, end}
+	}
+	op.text = ","
+	start.text = helper(helperNames[s.Op], s.TypeArg) + "(" + pairIDs(s.Mutants, mutant.ConditionalsNegation) + ", "
+	end.text = ")"
+	return []edit{start, op, end}
+}
+
+// logicalEdits returns the edits of the ShapeLogical site s, whose operator
+// edit is op and whose mutants are ids.
+func logicalEdits(s *mutant.Site, op edit, ids string) []edit {
+	span := s.End - s.Start
+	// The parenthesis keeps a right side that starts on the next line the
+	// value of the return: a line that ends in return ends the statement.
+	open, shut := helperNames[s.Op]+"("+ids+", ", ") })"
+	op.text = ", func() _gomagiBool { return ("
+	if s.TypeArg != "" {
+		// Operands of a boolean type of their own: the helper takes them
+		// as bool, and its result goes back to their type.
+		open, shut = s.TypeArg+"("+helperNames[s.Op]+"("+ids+", _gomagiBool(", ")) }))"
+		op.text = "), func() _gomagiBool { return _gomagiBool(("
+	}
+	return []edit{
+		{offset: s.Start, class: prefix, span: span, text: open},
+		op,
+		{offset: s.End, class: closer, span: span, text: shut},
+	}
+}
+
 func edits(s *mutant.Site) []edit {
 	span := s.End - s.Start
 	ins := func(offset int, c class, text string) edit {
@@ -267,18 +310,13 @@ func edits(s *mutant.Site) []edit {
 	}
 	switch s.Shape {
 	case mutant.ShapeOrdered:
-		op.text = ","
-		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+pairIDs(s.Mutants, mutant.ConditionalsNegation)+", "), op, ins(s.End, closer, ")")}
+		return orderedEdits(s, op, ids)
 	case mutant.ShapeArithmetic, mutant.ShapeBitwise:
 		open, shut := operand(s)
 		op.text = "," + open
 		return []edit{ins(s.Start, prefix, helper(helperNames[s.Op], s.TypeArg)+"("+ids+", "), op, ins(s.End, closer, shut+")")}
 	case mutant.ShapeLogical:
-		// The parenthesis keeps a right side that starts on the next line
-		// the value of the return: a line that ends in return ends the
-		// statement.
-		op.text = ", func() bool { return ("
-		return []edit{ins(s.Start, prefix, helperNames[s.Op]+"("+ids+", "), op, ins(s.End, closer, ") })")}
+		return logicalEdits(s, op, ids)
 	case mutant.ShapeBranch:
 		other := "continue"
 		if s.Op == token.CONTINUE {
@@ -505,7 +543,7 @@ func wideEdits(s *mutant.Site, op edit, span int) []edit {
 			rem = strconv.Itoa(m.ID)
 		}
 	}
-	args := strconv.Itoa(slices.Index(family, mutant.OperatorOf(s.Op))) + ", [" + strconv.Itoa(len(family)) + "]int{" + strings.Join(ids, ", ") + "}, "
+	args := strconv.Itoa(slices.Index(family, mutant.OperatorOf(s.Op))) + ", [" + strconv.Itoa(len(family)) + "]_gomagiInt{" + strings.Join(ids, ", ") + "}, "
 	if s.Shape == mutant.ShapeAssign {
 		op.text = "),"
 		return []edit{{offset: s.Start, class: prefix, span: span, text: name + "Assign(" + args + rem + ", &("}, op, {offset: s.End, class: closer, span: span, text: ")"}}

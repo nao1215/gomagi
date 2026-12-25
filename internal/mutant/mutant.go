@@ -464,7 +464,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 			continue
 		}
 		optional, critical := kinds.forFile(fset.Position(file.Package).Filename)
-		f := finder{fset: fset, info: info, pkg: pkg, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional, disabled: kinds.Disabled}
+		f := finder{fset: fset, info: info, pkg: pkg, file: file, names: importNames(file, info), loops: map[*ast.FuncDecl][][4]int{}, optional: optional, disabled: kinds.Disabled}
 		skip := ignored(fset, file)
 		ast.PreorderStack(file, nil, func(n ast.Node, stack []ast.Node) bool {
 			// An assignment is a site of its operator and a site of its
@@ -473,6 +473,8 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 			for _, find := range []func(ast.Node, []ast.Node) (Site, bool){f.site, f.assignment, f.forced, f.wrapped} {
 				if site, ok := find(n, stack); ok && !skip(site.Line, site.OpOffset) {
 					site.AnchorLine, site.AnchorColumn = f.anchor(first(n, stack))
+					f.reorder(&site, n, stack)
+					site.Fallback = site.Fallback || f.unevaluated(stack)
 					site.Body = f.loopBody(n, stack)
 					site.Init = packageInit(stack)
 					site.Func = f.enclosingFunc(stack)
@@ -588,7 +590,10 @@ type finder struct {
 	fset  *token.FileSet
 	info  *types.Info
 	pkg   *types.Package
+	file  *ast.File
 	names map[string]string
+	// vars holds what facts learned of the file's local variables.
+	vars  *locals
 	loops map[*ast.FuncDecl][][4]int
 	// optional holds the Optional kinds to make, and disabled the kinds
 	// the run leaves out.
@@ -718,6 +723,9 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 		}
 		s = f.newSite(ShapeArithmetic, n.Op, n.Pos(), n.End(), n.OpPos)
 		s.Mutants = []Mutant{{Kind: ArithmeticBase, From: n.Op, To: arithmeticSwap[n.Op]}}
+		// The compiler rejects a division by a constant zero, as x / 0 for
+		// x * 0, which a helper would run and panic on.
+		s.CheckEach = f.zeroInteger(n.Y)
 	case token.LSS, token.LEQ, token.GTR, token.GEQ:
 		s = f.newSite(ShapeOrdered, n.Op, n.Pos(), n.End(), n.OpPos)
 		s.Mutants = []Mutant{
@@ -732,12 +740,7 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 		}
 		return f.boolean(n, stack, ShapeEquality, Mutant{Kind: ConditionalsNegation, From: n.Op, To: negationSwap[n.Op]}), true
 	case token.LAND, token.LOR:
-		if f.callsRecover(n.Y) {
-			// The right operand runs inside a function literal once
-			// rewritten, where recover returns nil.
-			return Site{}, false
-		}
-		return f.boolean(n, stack, ShapeLogical, Mutant{Kind: InvertLogical, From: n.Op, To: logicalSwap[n.Op]}), true
+		return f.logical(n, stack)
 	case token.AND, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR:
 		if !integer(f.info.TypeOf(n.X)) {
 			return Site{}, false
@@ -758,6 +761,32 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	f.widenBinary(&s, n)
 	f.constant(&s, n, stack)
 	return s, true
+}
+
+// logical finds the mutant of an && or an ||.
+func (f *finder) logical(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
+	if f.callsRecover(n.Y) {
+		// The right operand runs inside a function literal once
+		// rewritten, where recover returns nil.
+		return Site{}, false
+	}
+	s := f.boolean(n, stack, ShapeLogical, Mutant{Kind: InvertLogical, From: n.Op, To: logicalSwap[n.Op]})
+	if t := f.info.TypeOf(n); !s.Fallback && t != nil && !plainBool(t) {
+		// The helper takes and returns bool: operands of a boolean type
+		// of their own are converted to it, and the result back.
+		f.nameResult(&s, n)
+	}
+	return s, true
+}
+
+// zeroInteger reports whether e is a constant zero of an integer type.
+func (f *finder) zeroInteger(e ast.Expr) bool {
+	tv := f.info.Types[e]
+	if tv.Value == nil || tv.Type == nil {
+		return false
+	}
+	b, ok := tv.Type.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsInteger != 0 && zeroConstant(tv.Value)
 }
 
 // uintCount reports whether the shift count n is an untyped constant whose
@@ -791,6 +820,23 @@ func (f *finder) nameResult(s *Site, n ast.Expr) {
 	s.TypeArg = name
 }
 
+// assignMutants returns the mutants that the assignment operator tok has
+// on a variable of type t, nil when it has none.
+func assignMutants(tok token.Token, t types.Type) []Mutant {
+	remove := Mutant{Kind: RemoveSelfAssignments, From: tok, To: token.ASSIGN}
+	switch {
+	case tok == token.ADD_ASSIGN && (stringType(t) || joined(t)):
+		return []Mutant{remove}
+	case tok == token.REM_ASSIGN && integer(t):
+		return []Mutant{remove}
+	case assignSwap[tok] != token.ILLEGAL && arithmetic(t):
+		return []Mutant{{Kind: InvertAssignments, From: tok, To: assignSwap[tok]}, remove}
+	case bitwiseAssignSwap[tok] != token.ILLEGAL && integer(t):
+		return []Mutant{{Kind: InvertBitwiseAssignments, From: tok, To: bitwiseAssignSwap[tok]}, remove}
+	}
+	return nil
+}
+
 // assign finds the mutants of an assignment with an operator, such as
 // x += y: the inverted operator, and the plain assignment x = y.
 func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
@@ -798,18 +844,8 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 		return Site{}, false
 	}
 	t := f.info.TypeOf(n.Lhs[0])
-	remove := Mutant{Kind: RemoveSelfAssignments, From: n.Tok, To: token.ASSIGN}
-	var ms []Mutant
-	switch {
-	case n.Tok == token.ADD_ASSIGN && stringType(t):
-		ms = []Mutant{remove}
-	case n.Tok == token.REM_ASSIGN && integer(t):
-		ms = []Mutant{remove}
-	case assignSwap[n.Tok] != token.ILLEGAL && arithmetic(t):
-		ms = []Mutant{{Kind: InvertAssignments, From: n.Tok, To: assignSwap[n.Tok]}, remove}
-	case bitwiseAssignSwap[n.Tok] != token.ILLEGAL && integer(t):
-		ms = []Mutant{{Kind: InvertBitwiseAssignments, From: n.Tok, To: bitwiseAssignSwap[n.Tok]}, remove}
-	default:
+	ms := assignMutants(n.Tok, t)
+	if ms == nil {
 		return Site{}, false
 	}
 	ms = f.widenAssign(ms, n.Tok, t)
@@ -818,10 +854,15 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 	s.Concat = n.Tok == token.ADD_ASSIGN && stringType(t)
 	// x <<= n with n of another type has no x = n; the helper converts n,
 	// which no source holds.
-	s.CheckEach = n.Tok == token.SHL_ASSIGN || n.Tok == token.SHR_ASSIGN
-	s.UintCount = s.CheckEach && f.uintCount(n.Rhs[0])
-	// The helper receives &x, and a map element has no address.
-	s.Fallback = f.mapElement(n.Lhs[0])
+	shifts := n.Tok == token.SHL_ASSIGN || n.Tok == token.SHR_ASSIGN
+	// x = y leaves an x that nothing else uses unused, and the switched
+	// binary, which takes its address, would still compile; so would
+	// x /= 0 for x *= 0.
+	s.CheckEach = shifts || f.onlyUse(n.Lhs[0]) || f.zeroInteger(n.Rhs[0])
+	s.UintCount = shifts && f.uintCount(n.Rhs[0])
+	// The helper receives &x, and a map element has no address; no helper
+	// takes a type parameter of numbers and strings.
+	s.Fallback = f.mapElement(n.Lhs[0]) || joined(t)
 	return s, true
 }
 
@@ -961,8 +1002,80 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		s.Fallback = true
 		return
 	}
+	if !f.mutantsFit(s, n, t, stack) {
+		// The expression around computes exactly, and only its result must
+		// fit: (200 - 100) / 2 is a uint8 with + as well, though 300 is not.
+		s.Fallback = true
+		return
+	}
 	s.TypeArg = name
 	s.CheckEach = true
+}
+
+// nested reports whether the node with parents stack is an operand of a
+// larger constant expression.
+func (f *finder) nested(stack []ast.Node) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	e, ok := stack[len(stack)-1].(ast.Expr)
+	return ok && f.info.Types[e].Value != nil
+}
+
+// mutantsFit reports whether the value of the constant expression n, with
+// parents stack, under each mutant of s fits the integer type t, which the
+// helper computes it in. It matters only inside a larger constant
+// expression, whose value the compiler would still compute exactly. A type
+// that is no integer has no range to leave, and a division by zero is left
+// to the type check.
+func (f *finder) mutantsFit(s *Site, n ast.Expr, t types.Type, stack []ast.Node) bool {
+	b, ok := n.(*ast.BinaryExpr)
+	if !ok || !f.nested(stack) {
+		return true
+	}
+	basic, ok := t.Underlying().(*types.Basic)
+	if !ok || basic.Info()&types.IsInteger == 0 {
+		return true
+	}
+	x, y := constant.ToInt(f.info.Types[b.X].Value), constant.ToInt(f.info.Types[b.Y].Value)
+	if x.Kind() != constant.Int || y.Kind() != constant.Int {
+		return true
+	}
+	lo, hi := intRange(basic, true)
+	for _, m := range s.Mutants {
+		v, ok := folded(x, OperatorOf(m.To), y)
+		if !ok || constant.Compare(v, token.LSS, lo) || constant.Compare(v, token.GTR, hi) {
+			return false
+		}
+	}
+	return true
+}
+
+// folded returns x op y for integer constants, and false for a shift by a
+// count too large to compute. A division by zero and an operator that is
+// no arithmetic give x: the type check sees to the one, and the other
+// leaves the range as it was.
+func folded(x constant.Value, op token.Token, y constant.Value) (constant.Value, bool) {
+	switch op {
+	case token.ADD, token.SUB, token.MUL, token.AND, token.OR, token.XOR, token.AND_NOT:
+		return constant.BinaryOp(x, op, y), true
+	case token.QUO, token.REM:
+		if constant.Sign(y) == 0 {
+			return x, true
+		}
+		if op == token.QUO {
+			op = token.QUO_ASSIGN
+		}
+		return constant.BinaryOp(x, op, y), true
+	case token.SHL, token.SHR:
+		count, exact := constant.Uint64Val(y)
+		if !exact || count > 512 {
+			return nil, false
+		}
+		return constant.Shift(x, op, uint(count)), true
+	default:
+		return x, true
+	}
 }
 
 // finalType returns the type the helper of the constant site s at n
@@ -1192,8 +1305,16 @@ func (f *finder) anchor(n ast.Node, stack []ast.Node) (int, int) {
 		case *ast.CaseClause, *ast.CommClause:
 			continue
 		}
-		switch path[i-1].(type) {
-		case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
+		switch parent := path[i-1].(type) {
+		case *ast.CommClause:
+			// The send or receive of a case is no statement of its body:
+			// coverage counts the body alone, so the select is the anchor.
+			if parent.Comm == stmt {
+				continue
+			}
+			p := f.fset.Position(stmt.Pos())
+			return p.Line, p.Column
+		case *ast.BlockStmt, *ast.CaseClause:
 			p := f.fset.Position(stmt.Pos())
 			return p.Line, p.Column
 		}
@@ -1342,52 +1463,51 @@ func constantContext(n ast.Node, stack []ast.Node) bool {
 	return false
 }
 
-// arithmetic reports whether t supports + - * / % as numbers. Strings are
-// excluded because only + is defined on them. Type parameters are accepted;
-// a constraint that does not fit is caught when the package is compiled.
+// arithmetic reports whether t supports + - * / as numbers. Strings are
+// excluded because only + is defined on them, and so is a type parameter
+// whose constraint allows a string, as ~int | ~string does.
 func arithmetic(t types.Type) bool {
-	switch u := t.Underlying().(type) {
-	case *types.Basic:
-		return u.Info()&types.IsNumeric != 0
-	case *types.Interface:
-		_, isParam := t.(*types.TypeParam)
-		return isParam
-	}
-	return false
+	return operable(t, types.IsNumeric)
 }
 
 // integer reports whether t supports % and the bitwise operators: an
 // integer type, or a type parameter whose constraint holds integer types
 // only, which ~int | ~float64 does not.
 func integer(t types.Type) bool {
+	return operable(t, types.IsInteger)
+}
+
+// operable reports whether t is a basic type with the property want, or a
+// type parameter whose constraint holds such types only.
+func operable(t types.Type, want types.BasicInfo) bool {
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		return u.Info()&types.IsInteger != 0
+		return u.Info()&want != 0
 	case *types.Interface:
 		_, isParam := t.(*types.TypeParam)
-		return isParam && integersOnly(u)
+		return isParam && holdsOnly(u, want)
 	}
 	return false
 }
 
-// integersOnly reports whether the type set of the constraint iface holds
-// integer types only. The set is the intersection of the embedded elements,
-// so one element of integer types only is enough.
-func integersOnly(iface *types.Interface) bool {
+// holdsOnly reports whether the type set of the constraint iface holds
+// types with the property want only. The set is the intersection of the
+// embedded elements, so one element of such types only is enough.
+func holdsOnly(iface *types.Interface, want types.BasicInfo) bool {
 	for e := range iface.EmbeddedTypes() {
-		if integerTerms(e) {
+		if termsHold(e, want) {
 			return true
 		}
 	}
 	return false
 }
 
-// integerTerms reports whether every type an element of a constraint
-// allows, a union, a type or an interface, is an integer type.
-func integerTerms(t types.Type) bool {
+// termsHold reports whether every type an element of a constraint allows,
+// a union, a type or an interface, has the property want.
+func termsHold(t types.Type, want types.BasicInfo) bool {
 	if union, ok := t.(*types.Union); ok {
 		for term := range union.Terms() {
-			if !integerTerms(term.Type()) {
+			if !termsHold(term.Type(), want) {
 				return false
 			}
 		}
@@ -1395,11 +1515,19 @@ func integerTerms(t types.Type) bool {
 	}
 	switch u := t.Underlying().(type) {
 	case *types.Basic:
-		return u.Info()&types.IsInteger != 0
+		return u.Info()&want != 0
 	case *types.Interface:
-		return integersOnly(u)
+		return holdsOnly(u, want)
 	}
 	return false
+}
+
+// joined reports whether t is a type parameter whose constraint allows
+// strings beside numbers, or strings alone: + joins them, and x += y has
+// only the mutant x = y.
+func joined(t types.Type) bool {
+	_, param := t.(*types.TypeParam)
+	return param && !operable(t, types.IsNumeric) && operable(t, types.IsNumeric|types.IsString)
 }
 
 func stringType(t types.Type) bool {
@@ -1958,6 +2086,14 @@ func shorten(text string) string {
 	return text
 }
 
+// yes and no are true and false as Apply writes them: a comparison of
+// constants, which a parameter or a variable called true or false cannot
+// take the place of.
+const (
+	yes = "(0 == 0)"
+	no  = "(0 != 0)"
+)
+
 // Operand stands in Mutant.Forced for the site's expression, which Apply
 // copies from the source byte for byte, line breaks and raw strings
 // included.
@@ -1968,16 +2104,17 @@ const Operand = "\x00"
 // binary expression is written as ((x) op (y)), since the new operator may
 // bind more or less tightly than the old one: a || b && c is a || (b && c),
 // not the (a || b) && c that mutating a && b && c means. A removed call,
-// or the statements of a removed block, go inside if false { }, and a
-// return of zero values goes in an if true before the return it replaces.
-// A forced boolean x becomes ((x) || true) or ((x) && false), so x still
-// runs, and a removed ! becomes a space. No line moves.
+// or the statements of a removed block, go inside an if that never runs,
+// and a return of zero values goes in one that always does, before the
+// return it replaces. A forced boolean x becomes ((x) || yes) or
+// ((x) && no), so x still runs, and a removed ! becomes a space. No line
+// moves.
 func Apply(source []byte, s *Site, m Mutant) []byte {
 	if s.Shape == ShapeRemove {
-		return slices.Concat(source[:s.Start], []byte("if false { "), source[s.Start:s.End], []byte(" }"), source[s.End:])
+		return slices.Concat(source[:s.Start], []byte("if "+no+" { "), source[s.Start:s.End], []byte(" }"), source[s.End:])
 	}
 	if s.Shape == ShapeReturn {
-		return slices.Concat(source[:s.Start], []byte("if true { return "+s.Zero+" }; "), source[s.Start:])
+		return slices.Concat(source[:s.Start], []byte("if "+yes+" { return "+s.Zero+" }; "), source[s.Start:])
 	}
 	if s.Shape == ShapeForce {
 		// The condition still runs, as it does in the switched binary, and
@@ -1985,9 +2122,9 @@ func Apply(source []byte, s *Site, m Mutant) []byte {
 		if m.Forced == Negated {
 			return slices.Concat(source[:s.Start], []byte("(!("), source[s.Start:s.End], []byte("))"), source[s.End:])
 		}
-		op := " && false)"
+		op := " && " + no + ")"
 		if m.Forced == "true" {
-			op = " || true)"
+			op = " || " + yes + ")"
 		}
 		return slices.Concat(source[:s.Start], []byte("(("), source[s.Start:s.End], []byte(")"+op), source[s.End:])
 	}

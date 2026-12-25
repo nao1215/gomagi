@@ -108,6 +108,25 @@ func snapshot(root, backup, moveTo string) (*guard, error) {
 	return g, nil
 }
 
+// sameAgain restores rel, which is still a directory or still none as e
+// records it, when it changed: the contents of a file, and the permissions
+// of a directory, which a test that checks a directory it cannot read
+// changes.
+func (g *guard) sameAgain(rel string, e entry, d fs.DirEntry, u *undone) error {
+	info, err := d.Info()
+	if err != nil {
+		return nil //nolint:nilerr // gone since the walk listed it; there is nothing to compare.
+	}
+	switch {
+	case e.dir && info.Mode().Perm() != e.mode.Perm():
+		u.Restored = append(u.Restored, rel)
+		return os.Chmod(filepath.Join(g.root, filepath.FromSlash(rel)), e.mode.Perm())
+	case !e.dir && g.changed(rel, e, info):
+		return g.put(rel, e, u)
+	}
+	return nil
+}
+
 // undo removes what appeared under root since the snapshot and restores
 // what changed or disappeared, except Go source files.
 func (g *guard) undo() (undone, error) {
@@ -136,9 +155,7 @@ func (g *guard) undo() (undone, error) {
 			errs = append(errs, g.restoreOverDir(rel, e, &u))
 			return filepath.SkipDir
 		}
-		if info, err := d.Info(); err == nil && !e.dir && g.changed(rel, e, info) {
-			errs = append(errs, g.put(rel, e, &u))
-		}
+		errs = append(errs, g.sameAgain(rel, e, d, &u))
 		return nil
 	})
 	errs = append(errs, err)
