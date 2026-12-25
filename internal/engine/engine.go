@@ -2750,7 +2750,7 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 	for _, m := range reused {
 		r.finished(u, m)
 	}
-	sc := &schedule{r: r, u: u, jobs: jobs, out: make([]Mutant, len(jobs)), jumped: make([]bool, len(jobs)), reported: make([]bool, len(jobs))}
+	sc := &schedule{r: r, u: u, jobs: jobs, out: make([]Mutant, len(jobs)), jumped: make([]bool, len(jobs)), reported: make([]bool, len(jobs)), unconfirmed: make([]bool, len(jobs))}
 	if err := sc.run(ctx); err != nil {
 		return nil, err
 	}
@@ -2759,7 +2759,7 @@ func (r *runner) mutate(ctx context.Context, u *unit) ([]Mutant, error) {
 		if reported[i] {
 			continue
 		}
-		if err := r.settle(ctx, u, jobs[i], &out[i]); err != nil {
+		if err := r.settle(ctx, u, jobs[i], &out[i], sc.unconfirmed[i] && !sc.jumped[i]); err != nil {
 			return nil, err
 		}
 		r.finished(u, out[i])
@@ -3203,12 +3203,14 @@ func (r *runner) confirm(ctx context.Context, u *unit, j job, res Mutant, bin st
 // exactly one mutant active: two mutants active at once can hide each
 // other's effect, and a passing run would then let both live.
 type schedule struct {
-	r        *runner
-	u        *unit
-	jobs     []job
-	out      []Mutant
-	jumped   []bool
-	reported []bool
+	r      *runner
+	u      *unit
+	jobs   []job
+	out    []Mutant
+	jumped []bool
+	// unconfirmed marks the jobs whose suite run is left to settle.
+	unconfirmed []bool
+	reported    []bool
 
 	queue   chan task
 	pending sync.WaitGroup
@@ -3257,7 +3259,7 @@ func (s *schedule) run(ctx context.Context) error {
 // it: a mutant that lived and has colliding tests left to pass is reported
 // after those ran.
 func (s *schedule) report(i int) {
-	if s.out[i].Status == Lived && len(s.r.apartFor(s.u, s.jobs[i])) > 0 {
+	if s.settles(i) {
 		return
 	}
 	s.reported[i] = true
@@ -3291,6 +3293,11 @@ func (s *schedule) do(ctx context.Context, w int, t task) error {
 		return err
 	}
 	s.out[i], s.jumped[i] = res, jumped
+	if open && s.settles(i) {
+		// The run that settles the mutant holds every test of the suite
+		// run that would go first, so that run is left out.
+		s.unconfirmed[i], open = true, false
+	}
 	if !open {
 		s.report(i)
 	}
@@ -3299,6 +3306,12 @@ func (s *schedule) do(ctx context.Context, w int, t task) error {
 		s.queue <- task{job: i, suite: true}
 	}
 	return nil
+}
+
+// settles reports whether settle runs for job i as it stands: its mutant
+// lived and has colliding tests left to pass.
+func (s *schedule) settles(i int) bool {
+	return s.out[i].Status == Lived && len(s.r.apartFor(s.u, s.jobs[i])) > 0
 }
 
 // withoutApart returns the tests that cover j's site and the tests the
@@ -3358,7 +3371,7 @@ func (r *runner) runEach(ctx context.Context, u *unit, jobs []job, run func(cont
 		return nil, err
 	}
 	for i := range out {
-		if err := r.settle(ctx, u, jobs[i], &out[i]); err != nil {
+		if err := r.settle(ctx, u, jobs[i], &out[i], false); err != nil {
 			return nil, err
 		}
 	}
@@ -3385,7 +3398,12 @@ func (r *runner) apartFor(u *unit, j job) []int {
 // which one of them reads what another test left behind. A separately
 // compiled mutant is compiled again on worker 0, which no other run uses by
 // then.
-func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error {
+//
+// first tells that this is the first run of the suite for the mutant, whose
+// covering tests but the colliding ones all ran before: what it decides
+// then is the suite's, unless a colliding test that covers the mutant
+// killed it.
+func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant, first bool) error {
 	if res.Status != Lived || len(r.apartFor(u, j)) == 0 {
 		return nil
 	}
@@ -3421,8 +3439,19 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 	}
 	if outcome(res, run) {
 		res.SuiteOnly = res.Status == Killed && !u.anyCovers(j.site, res.KilledBy)
+		if first && !u.apartCovers(j.site, res.KilledBy) {
+			res.SuiteOnly = true
+		}
 	}
 	return nil
+}
+
+// apartCovers reports whether one of the named tests is a colliding test
+// set apart that covers site.
+func (u *unit) apartCovers(site int, names []string) bool {
+	return slices.ContainsFunc(u.apart, func(i int) bool {
+		return slices.Contains(names, u.tests[i]) && slices.Contains(u.covering[site], i)
+	})
 }
 
 // promote moves killer from its batch into a run of its own before the
