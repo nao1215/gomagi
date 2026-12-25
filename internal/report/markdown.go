@@ -125,7 +125,7 @@ func verdict(o Markdown, t Totals) string {
 		}
 		s += ", " + judged + " --min-score " + percent(o.MinScore)
 	}
-	s += " (score " + strconv.FormatFloat(t.Score(), 'f', 1, 64) + "%)."
+	s += " (score " + shown(t.Score(), o.MinScore) + "%)."
 	return s + coverageBelow(o, t)
 }
 
@@ -137,7 +137,7 @@ func coverageBelow(o Markdown, t Totals) string {
 		return ""
 	}
 	if c := t.Coverage(); o.MinCoverage > 0 && c < o.MinCoverage {
-		return " Mutant coverage " + strconv.FormatFloat(c, 'f', 1, 64) + "% is below --min-coverage " + percent(o.MinCoverage) + "."
+		return " Mutant coverage " + shown(c, o.MinCoverage) + "% is below --min-coverage " + percent(o.MinCoverage) + "."
 	}
 	return ""
 }
@@ -251,6 +251,17 @@ func code(s string) string {
 }
 
 // percent formats a threshold without trailing zeros: 90, 87.5.
+// shown formats got with one digit after the point, or as many more as it
+// takes to tell it from the threshold it is below.
+func shown(got, threshold float64) string {
+	for digits := 1; ; digits++ {
+		g := strconv.FormatFloat(got, 'f', digits, 64)
+		if got >= threshold || digits == 15 || g != strconv.FormatFloat(threshold, 'f', digits, 64) {
+			return g
+		}
+	}
+}
+
 func percent(p float64) string {
 	return strconv.FormatFloat(p, 'f', -1, 64)
 }

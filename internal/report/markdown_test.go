@@ -57,6 +57,8 @@ func TestVerdict(t *testing.T) {
 		{"none viable", Markdown{MinCoverage: 80}, Totals{Total: 1, NotViable: 1}, "No mutant was killed or lived: not viable 1."},
 		{"one ran and timed out", Markdown{MinCoverage: 80}, Totals{Total: 2, TimedOut: 1, NotCovered: 1}, "No mutant was killed or lived: not covered 1, timed out 1. Mutant coverage 50.0% is below --min-coverage 80."},
 		{"all killed", Markdown{MinScore: 87.5}, Totals{Total: 4, Killed: 4}, "None of 4 mutants lived, meets --min-score 87.5 (score 100.0%)."},
+		{"a score that rounds to the threshold", Markdown{MinScore: 66.7}, Totals{Total: 3, Killed: 2, Lived: 1}, "1 of 3 mutants lived, below --min-score 66.7 (score 66.67%)."},
+		{"a coverage that rounds to the threshold", Markdown{MinCoverage: 66.7}, Totals{Total: 3, Killed: 2, NotCovered: 1}, "None of 2 mutants lived (score 100.0%). Mutant coverage 66.67% is below --min-coverage 66.7."},
 		{"one", Markdown{}, Totals{Total: 1, Lived: 1}, "1 of 1 mutant lived (score 0.0%)."},
 		{"diff", Markdown{Diff: true}, Totals{Total: 2, Killed: 1, Lived: 1}, "1 of 2 mutants on the changed lines lived (score 50.0%)."},
 		{"low coverage", Markdown{MinCoverage: 80}, Totals{Total: 4, Killed: 1, NotCovered: 3}, "None of 1 mutant lived (score 100.0%). Mutant coverage 25.0% is below --min-coverage 80."},
