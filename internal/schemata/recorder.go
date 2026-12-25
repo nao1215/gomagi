@@ -262,6 +262,11 @@ type _gomagiInteger interface {
 
 type _gomagiUint = uint
 
+type (
+	_gomagiBool = bool
+	_gomagiInt  = int
+)
+
 type _gomagiNumber interface {
 	_gomagiInteger | ~float32 | ~float64 | ~complex64 | ~complex128
 }

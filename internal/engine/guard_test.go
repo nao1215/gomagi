@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -552,5 +553,44 @@ func TestGuardMovesLinkedSourcesOfANewDirectory(t *testing.T) {
 	}
 	if read(t, target) != "package target\n" {
 		t.Error("the file the link points at changed")
+	}
+}
+
+// TestGuardRestoresThePermissionsOfADirectory: a test that a mutant sends
+// down another path may change the permissions of a directory and leave
+// them, and the next mutant's tests would then run in a tree the user's
+// never see.
+func TestGuardRestoresThePermissionsOfADirectory(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no permission bits for a directory")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	dir := filepath.Join(root, "testdata", "d")
+	write(t, filepath.Join(dir, "f.txt"), "x\n")
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302: the fixture's own directory.
+		t.Fatal(err)
+	}
+	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, which needs its x bit.
+		t.Fatal(err)
+	}
+	got, err := g.undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Errorf("the directory has mode %v, want 0755", info.Mode().Perm())
+	}
+	if !slices.Contains(got.Restored, "testdata/d") {
+		t.Errorf("undo = %+v, want testdata/d restored", got)
 	}
 }

@@ -7,6 +7,19 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - A shift by a constant written as a float or a complex number, as in `x << 2.0`, no longer makes the rewritten package fail to compile. Until now gomagi recovered by compiling every mutant on that line one at a time, which was slow.
+- A mutant in the send or the receive of a `select` case, such as the `+` of `case ch <- v + 1:`, is no longer NOT COVERED when tests run the `select`. Go's coverage counts the body of a case and not the case itself, so gomagi found no test for it.
+- A mutant no longer gets one outcome in the shared test binary and another compiled on its own when an expression reads a variable before a call that changes it, as in `c.n*2 + c.Next()`. The compiler calls `Next` first. The shared binary read `c.n` first, so a test could kill the mutant on a value the mutated program never computes. gomagi now compiles such a site one mutant at a time. In ten modules it checked, no site of the default kinds is of this form.
+- `x = y` in place of `x += y` is now NOT VIABLE when nothing else reads `x`. The compiler rejects the unused variable, but the shared binary ran the mutant and gomagi reported it LIVED.
+- `x / 0` in place of `x * 0` is now NOT VIABLE. The compiler rejects a division by a constant zero, but the shared binary ran it and gomagi counted the panic as a kill.
+- With `--include-mutators replace-comparisons`, the survivors of a package run with the tests of the packages that import it again. When the tests of the package killed every mutant of an `==` but its `!=`, the code gomagi wrote for those tests did not compile. No survivor of the package ran with them, and gomagi reported each LIVED under a note about the failed build.
+- A constant inside a larger constant expression, such as the `-` of `(200 - 100) / 2` returned as a `uint8`, is now compiled on its own when a mutant's value does not fit the type. The compiler computes `(200 + 100) / 2` exactly and gets 150. The shared binary added in `uint8`, got 22, and could report LIVED for a mutant the tests kill.
+- `--verify` no longer reports a mismatch for `NIL_ERRORS` on `return err`. Compiled on its own, the mutant wrote `return nil`, which left `err` unused where nothing else reads it, and read a parameter named `nil` where there is one.
+- A mutant inside a `len`, a `cap` or an `unsafe.Sizeof` that is a constant, as in `len([1]int{*p + 1})`, is compiled on its own. The program never computes such an argument. The shared binary did, so a nil `p` counted as a kill, and in an array length in a signature gomagi stopped with a panic of its own.
+- A directory whose permissions a test changed gets them back when the run ends, as files already did.
+- `--verify` no longer fails on a function with a parameter named `true` or `false`. The mutants compiled on their own wrote `if false { ... }` and read the parameter.
+- `negate-conditions` no longer turns `!ready` into `!(!ready)` when `remove-not` already turns it into `ready`.
+- `a + b` of a type parameter whose constraint allows strings, such as `~int | ~string`, no longer gets arithmetic mutants. None of them compiles, and gomagi built each on its own to report NOT VIABLE.
+- `&&` and `||` between values of a boolean type of your own, such as `type Level bool`, switch in the shared test binary. So does code in a function with a parameter named `int` or `bool`. gomagi compiled their mutants one at a time, which was slow.
 
 ## [0.10.1] - 2026-12-21
 

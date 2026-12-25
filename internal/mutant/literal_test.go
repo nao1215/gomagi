@@ -144,7 +144,7 @@ func TestApplyLiteralMutants(t *testing.T) {
 	want := []string{
 		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + (15 + 1), true\n}\n",
 		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + (15 - 1), true\n}\n",
-		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + 15, ((true) && false)\n}\n",
+		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + 15, ((true) && (0 != 0))\n}\n",
 	}
 	checkApplied(t, src, want, ChangeNumbers, InvertBooleans)
 }

@@ -121,9 +121,16 @@ func (f *finder) nilError(n *ast.Ident, stack []ast.Node) (Site, bool) {
 	if !ok || !types.Identical(v.Type(), types.Universe.Lookup("error").Type()) {
 		return Site{}, false
 	}
+	// A separate build keeps the variable in use and names no nil, which
+	// a bare nil would not: return nil leaves an err that nothing else
+	// reads unused, and a parameter called nil would stand for it.
+	name, ok := f.typeName(v.Type(), n.Pos())
+	if !ok {
+		return Site{}, false
+	}
 	s := f.newSite(ShapeNilError, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 	s.Text, s.Replacement = n.Name, "nil"
-	s.Mutants = []Mutant{{Kind: NilErrors}}
+	s.Mutants = []Mutant{{Kind: NilErrors, Forced: nilOf(name)}}
 	return s, true
 }
 

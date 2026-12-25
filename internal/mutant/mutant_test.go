@@ -42,7 +42,7 @@ func findWanted(t *testing.T, sources [][2]string, want Wanted) []Site {
 		}
 		files = append(files, file)
 	}
-	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+	info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	pkg, err := conf.Check("p", fset, files, info)
 	if err != nil {
@@ -487,6 +487,32 @@ func TestAnchor(t *testing.T) {
 	}
 }
 
+// TestAnchorOfSelectCase: the send or receive of a case lies in no
+// coverage block, and neither does a statement that is the case itself, so
+// a site there anchors at the select, which runs whenever the case is
+// tried. A site in the body of the case anchors at its own statement.
+func TestAnchorOfSelectCase(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(a, b chan int, v int) int {\n\tfor {\n\t\tselect {\n\t\tcase x := <-a:\n\t\t\treturn x + 1\n\t\tcase b <- v + 2:\n\t\t}\n\t}\n}\n"
+	want := map[int]int{6: 5, 7: 7, 8: 5}
+	seen := map[int]bool{}
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveSelectCases) {
+		line, ok := want[s.Line]
+		if !ok {
+			continue
+		}
+		seen[s.Line] = true
+		if s.AnchorLine != line {
+			t.Errorf("%s on line %d anchors at line %d, want %d", s.Text, s.Line, s.AnchorLine, line)
+		}
+	}
+	for line := range want {
+		if !seen[line] {
+			t.Errorf("no site on line %d", line)
+		}
+	}
+}
+
 func TestLoopBody(t *testing.T) {
 	t.Parallel()
 	// Line 4 holds the condition and the post statement of a for loop, line
@@ -708,7 +734,7 @@ func TestApplyKeepsTheGroupingOfEveryMutant(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}}
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{}, Selections: map[*ast.SelectorExpr]*types.Selection{}}
 		pkg, err := (&types.Config{Error: func(error) {}}).Check("p", fset, []*ast.File{file}, info)
 		if err != nil {
 			t.Skip("the expression does not type-check")
@@ -964,8 +990,8 @@ func TestApplyStatementMutants(t *testing.T) {
 	src := "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\treturn x\n}\n"
 	sites := findFiles(t, [][2]string{{"p.go", src}}, Optional...)
 	want := map[Kind]string{
-		RemoveCalls: "package p\n\nfunc f(g func(int), x int) int {\n\tif false { g(x +\n\t\t1) }\n\treturn x\n}\n",
-		ZeroReturns: "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\tif true { return [1]int{}[0] }; return x\n}\n",
+		RemoveCalls: "package p\n\nfunc f(g func(int), x int) int {\n\tif (0 != 0) { g(x +\n\t\t1) }\n\treturn x\n}\n",
+		ZeroReturns: "package p\n\nfunc f(g func(int), x int) int {\n\tg(x +\n\t\t1)\n\tif (0 == 0) { return [1]int{}[0] }; return x\n}\n",
 	}
 	for i := range sites {
 		m := sites[i].Mutants[0]
@@ -983,10 +1009,37 @@ func TestApplyStatementMutants(t *testing.T) {
 	}
 }
 
+// TestApplyNamesNoPredeclaredConstant: where a parameter is called true
+// or false, the code Apply adds must not read it: a removed block would
+// run when the parameter false holds true, and a forced condition would
+// keep its value.
+func TestApplyNamesNoPredeclaredConstant(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(true, false bool, g func()) bool {\n\tif true {\n\t\tg()\n\t}\n\treturn false\n}\n"
+	count := func(code string) int {
+		return strings.Count(code, "true") + strings.Count(code, "false")
+	}
+	kinds := map[Kind]bool{}
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, Optional...) {
+		for _, m := range s.Mutants {
+			got := string(Apply([]byte(src), &s, m))
+			if count(got) > count(src) {
+				t.Errorf("Apply %s = %q, which names true or false", m.Kind, got)
+			}
+			kinds[m.Kind] = true
+		}
+	}
+	for _, k := range []Kind{RemoveCalls, ZeroReturns, ForceConditions, TrueReturns} {
+		if !kinds[k] {
+			t.Errorf("no %s mutant", k)
+		}
+	}
+}
+
 func TestApplyBlockMutant(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tn--\n\t\tn *= 2\n\t}\n\treturn n\n}\n"
-	want := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tif false { n--\n\t\tn *= 2 }\n\t}\n\treturn n\n}\n"
+	want := "package p\n\nfunc f(n int) int {\n\tif n > 0 {\n\t\tif (0 != 0) { n--\n\t\tn *= 2 }\n\t}\n\treturn n\n}\n"
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveBlocks) {
 		if m := s.Mutants[0]; m.Kind == RemoveBlocks {
 			if got := string(Apply([]byte(src), &s, m)); got != want {
@@ -1218,5 +1271,147 @@ func TestFindMakesRemainderOnlyForIntegerTypeParameters(t *testing.T) {
 				t.Errorf("a %% mutant: %v, want %v", got, c.remainder)
 			}
 		})
+	}
+}
+
+// TestFindSendsReorderedReadsToSeparateBuilds: compiled as written, an
+// expression runs its calls before it reads its variables, and a helper
+// call around an operand would read first. A site whose operand reads
+// what a later call of the expression may write is not switched.
+func TestFindSendsReorderedReadsToSeparateBuilds(t *testing.T) {
+	t.Parallel()
+	const head = "package p\n\nimport \"strings\"\n\ntype T struct{ n int; xs []int }\n\nfunc (t *T) next() int { t.n++; return t.n }\n\nfunc pure(n int) int { return n }\n\nvar g = strings.Count(\"\", \"\")\n\n"
+	cases := []struct {
+		name string
+		body string
+		want map[string]bool
+	}{
+		{"a field read before a method call", "func f(t *T) int { return t.n*2 + t.next() }", map[string]bool{"*": true, "+": true}},
+		{"a field read after the call", "func f(t *T) int { return t.next() + t.n*2 }", map[string]bool{"*": false, "+": false}},
+		{"a parameter no call can write", "func f(t *T, a int) int { return a*2 + t.next() }", map[string]bool{"*": false, "+": false}},
+		{"a local a function literal writes", "func f(a int) int { h := func() int { a++; return a }; return a*2 + h() }", map[string]bool{"*": true, "+": true}},
+		{"a local whose address is taken", "func f(a int) int { p := &a; return a*2 + pure(*p) }", map[string]bool{"*": true, "+": true}},
+		{"a package variable", "func f(t *T) bool { return g < t.next() }", map[string]bool{"<": true}},
+		{"an element of a slice", "func f(t *T) int { return t.xs[0] - t.next() }", map[string]bool{"-": true}},
+		{"a call of the standard library with strings", "func f(t *T, s string) bool { return t.n < strings.Count(s, \"a\") }", map[string]bool{"<": false}},
+		{"a conversion and a builtin", "func f(t *T) bool { return t.n < int(int8(len(t.xs))) }", map[string]bool{"<": false}},
+		{"the call in the other operand of &&", "func f(t *T) bool { return t.n*2 > 4 && t.next() > 0 }", map[string]bool{"*": false, ">": false}},
+		{"a call in a later argument", "func f(t *T) int { return pure(t.n + 1) + pure(t.next()) }", map[string]bool{"+": false}},
+		{"a later result of the return", "func f(t *T) (int, int) { return t.n + 1, t.next() }", map[string]bool{"+": true}},
+		{"a call in the next statement", "func f(t *T) int { a := t.n + 1; return a - t.next() }", map[string]bool{"+": false, "-": false}},
+		{"a negated field before a call", "func f(t *T) int { return pure(-t.n) * t.next() }", map[string]bool{"-": false, "*": false}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			seen := map[string]bool{}
+			for _, s := range find(t, head+c.body+"\n") {
+				op := s.Op.String()
+				want, ok := c.want[op]
+				if !ok || s.Line <= strings.Count(head, "\n") {
+					continue
+				}
+				seen[op] = true
+				if s.Fallback != want {
+					t.Errorf("%s: the site of %s has Fallback=%v, want %v", c.body, op, s.Fallback, want)
+				}
+			}
+			for op := range c.want {
+				if !seen[op] {
+					t.Errorf("%s: no site of %s", c.body, op)
+				}
+			}
+		})
+	}
+}
+
+// TestFindChecksAnAssignmentThatIsTheOnlyUse: total += n is the only use
+// of total when the function never reads it, and total = n then leaves it
+// unused, which the compiler rejects. The mutants of such a site are type
+// checked one by one; a variable read elsewhere needs no check.
+func TestFindChecksAnAssignmentThatIsTheOnlyUse(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(xs []int) int {\n\tsum, last := 0, 0\n\tfor _, x := range xs {\n\t\tsum += x\n\t\tlast += 1\n\t}\n\tlast = 3\n\treturn sum\n}\n"
+	want := map[int]bool{6: false, 7: true}
+	for _, s := range find(t, src) {
+		if check, ok := want[s.Line]; ok && s.Shape == ShapeAssign {
+			if s.CheckEach != check {
+				t.Errorf("the assignment on line %d has CheckEach=%v, want %v", s.Line, s.CheckEach, check)
+			}
+			delete(want, s.Line)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("no assignment site on lines %v", want)
+	}
+}
+
+// TestFindLeavesArithmeticOfATypeParameterThatAllowsStrings: + joins the
+// strings a constraint such as ~int | ~string allows, and no other
+// operator applies to them, so the + has no mutant that compiles. A
+// constraint of numbers keeps its mutants.
+func TestFindLeavesArithmeticOfATypeParameterThatAllowsStrings(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, src string
+		want      int
+	}{
+		{"integers and strings", "package p\n\nfunc f[T ~int | ~string](a, b T) T { return a + b }\n", 0},
+		{"an embedded constraint with strings", "package p\n\ntype ordered interface{ ~int | ~float64 | ~string }\n\nfunc f[T ordered](a, b T) T {\n\ta += b\n\treturn a + b\n}\n", 0},
+		{"numbers only", "package p\n\nfunc f[T ~int | ~float64](a, b T) T { return a + b }\n", 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			n := 0
+			for _, s := range find(t, c.src) {
+				for _, m := range s.Mutants {
+					if m.Kind == ArithmeticBase || m.Kind == InvertAssignments {
+						n++
+					}
+					if m.Kind == RemoveSelfAssignments && !s.Fallback {
+						t.Errorf("x = y of a type parameter that allows strings is switched, which no helper takes")
+					}
+				}
+			}
+			if n != c.want {
+				t.Errorf("%d arithmetic mutants, want %d", n, c.want)
+			}
+		})
+	}
+}
+
+// TestFindSendsAnUnevaluatedOperandToASeparateBuild: len of an array is a
+// constant when the array holds no call, and the program then never
+// computes the array. A helper call in it would make the program compute
+// it, and dereference the nil p; in an array length it would not compile.
+func TestFindSendsAnUnevaluatedOperandToASeparateBuild(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import "unsafe"
+
+var x int
+
+func f(p *int) int { return len([1]int{*p + 1}) }
+
+func g(_ [len([1]int{x + 1})]byte) {}
+
+func h(a, b int32) uintptr { return unsafe.Sizeof(a + b) }
+
+func k(s []int, p *int) int { return len(s[*p+1:]) }
+`
+	want := map[int]bool{7: true, 9: true, 11: true, 13: false}
+	for _, s := range find(t, src) {
+		if s.Op != token.ADD {
+			continue
+		}
+		if s.Fallback != want[s.Line] {
+			t.Errorf("the + on line %d has Fallback=%v, want %v", s.Line, s.Fallback, want[s.Line])
+		}
+		delete(want, s.Line)
+	}
+	if len(want) > 0 {
+		t.Errorf("no + site on lines %v", want)
 	}
 }
