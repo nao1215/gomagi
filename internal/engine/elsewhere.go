@@ -782,12 +782,44 @@ func (r *runner) buildElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 // once and pass when repeated may have hidden a test after them, so the
 // tests j names run once more before the mutant lives.
 //
-// Runs that include a test that fails beside other test processes wait for
-// every other run, as they do for the mutants of their own package. Beside
-// a copy for another mutant the test fails, and fails again, and passes
-// without the mutant once the copy ended, which looked like a kill.
+// Tests that fail beside other test processes wait for every other run, as
+// they do for the mutants of their own package. Beside a copy for another
+// mutant such a test fails, and fails again, and passes without the mutant
+// once the copy ended, which looked like a kill. Of the tests j names only
+// those run alone, after the others found no kill; a run of the whole
+// suite stays whole, since its tests may count on each other.
 func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob) ([]string, error) {
-	defer r.hold(r.collidesElsewhere(t.ImportPath, j.only))()
+	shared, alone := r.splitColliding(t.ImportPath, j.only)
+	if j.only == nil || len(shared) > 0 {
+		kills, err := r.runElsewhereTests(ctx, u, t, bin, j, shared, j.only == nil && r.collidesElsewhere(t.ImportPath, nil))
+		if err != nil || kills != nil || len(alone) == 0 {
+			return kills, err
+		}
+	}
+	if len(alone) == 0 {
+		return nil, nil
+	}
+	return r.runElsewhereTests(ctx, u, t, bin, j, alone, true)
+}
+
+// splitColliding returns the tests of only, of the package at path, that
+// may run beside other test processes and those that fail there.
+func (r *runner) splitColliding(path string, only []string) (shared, alone []string) {
+	for _, name := range only {
+		if r.collidesElsewhere(path, []string{name}) {
+			alone = append(alone, name)
+		} else {
+			shared = append(shared, name)
+		}
+	}
+	return shared, alone
+}
+
+// runElsewhereTests is runElsewhere for the tests only names of those j
+// names, all of them when it names none, alone on the machine when
+// exclusive.
+func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob, only []string, exclusive bool) ([]string, error) {
+	defer r.hold(exclusive)()
 	env := append(overlayEnv(bin),
 		schemata.EnvActive+"="+strconv.Itoa(j.id),
 		schemata.EnvHitLimit+"="+strconv.FormatInt(hitLimit(j.runs), 10),
@@ -810,7 +842,7 @@ func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, b
 		return res, err
 	}
 	for range 2 {
-		res, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: j.only, FailFast: true}.Args()}, j.id)
+		res, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: true}.Args()}, j.id)
 		if err != nil || !failedByTests(res) {
 			return nil, err
 		}

@@ -824,3 +824,52 @@ func TestRunElsewhereRunsACollidingTestAlone(t *testing.T) {
 		})
 	}
 }
+
+// TestRunElsewhereSetsOnlyTheCollidingTestsApart: a run that names a
+// colliding test and others runs the others beside the other runs and only
+// the colliding test alone, so the workers do not wait for tests that need
+// no waiting. The script stands for the tests: it notes a run that names
+// both sorts, copies of the colliding test that meet, and copies of the
+// other tests that meet.
+func TestRunElsewhereSetsOnlyTheCollidingTestsApart(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "lock.test")
+	script := `#!/bin/sh
+cd ` + dir + `
+case "$*" in
+*TestLock*TestOther*|*TestOther*TestLock*) touch together ;;
+*TestLock*)
+	if ! mkdir lock 2>/dev/null; then touch collided; exit 1; fi
+	sleep 0.2
+	rmdir lock ;;
+*)
+	if ! mkdir busy 2>/dev/null; then touch overlapped; else sleep 0.2; rmdir busy; fi ;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- a script the test runs
+		t.Fatal(err)
+	}
+	r := newRunner(Options{Workers: 4}, "", 1)
+	r.noteColliding("example.com/p", []string{"TestLock"})
+	u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			job := elsewhereJob{id: 7, only: []string{"TestOther", "TestLock", "TestThird"}, timeout: 10 * time.Second}
+			if _, err := r.runElsewhere(context.Background(), u, gotool.TestDeps{ImportPath: "example.com/p", Dir: dir}, bin, job); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	for name, want := range map[string]bool{"together": false, "collided": false, "overlapped": true} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if got := err == nil; got != want {
+			t.Errorf("%s: %t, want %t", name, got, want)
+		}
+	}
+}
