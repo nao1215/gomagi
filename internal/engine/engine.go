@@ -141,6 +141,10 @@ type Options struct {
 	// noServe starts a process for every run, as before the test binaries
 	// served runs; the tests compare the two.
 	noServe bool
+	// noWatch leaves the memory of the test processes unread, as on a
+	// system where gomagi cannot read it, so the tests can show what stops
+	// a growing mutant there.
+	noWatch bool
 	// serveAlways keeps the test binaries serving whatever their start
 	// costs, so the tests that count the processes a run starts do not
 	// depend on the machine.
@@ -2907,7 +2911,7 @@ func (r *runner) rebuilt(ctx context.Context, u *unit, w int, j job) (Mutant, er
 		res.Status = NotViable
 		return res, nil
 	}
-	return r.evaluate(ctx, u, j, res, bin, nil)
+	return r.evaluate(ctx, u, j, res, bin, r.aloneEnv())
 }
 
 // evaluate runs the tests that cover j's site against bin, fastest first,
@@ -3307,7 +3311,7 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant) error 
 			res.Status = NotViable
 			return nil
 		}
-		bin, env = built, nil
+		bin, env = built, r.aloneEnv()
 	}
 	env = append(env, overlayEnv(bin)...)
 	whole, _ := r.suiteRun(u, bin, env, nil)
@@ -3686,6 +3690,9 @@ func (r *runner) execute(ctx context.Context, u *unit, run gotool.Run, parts, mu
 		defer u.charge(run, mutant, time.Now())
 	}
 	run = u.withoutBroken(run)
+	if r.opts.noWatch {
+		run.Memory = 0
+	}
 	res, err := u.execute(ctx, run, parts, mutant)
 	if err == nil && res.ExitCode == schemata.ExitEndless {
 		return r.endlessAgain(ctx, u, run, res, parts, mutant)
@@ -3871,6 +3878,16 @@ func overlayEnv(bin string) []string {
 // overlayName is the overlay file beside the binary built with it.
 const overlayName = "overlay.json"
 
+// guardName is the file of schemata.GuardFile in a package compiled with
+// one mutant applied.
+const guardName = "zz_gomagi_guard.go"
+
+// aloneEnv is the environment of a binary compiled for one mutant: the
+// memory its guard lets it hold.
+func (r *runner) aloneEnv() []string {
+	return []string{schemata.EnvMemoryLimit + "=" + strconv.FormatUint(r.opts.MemoryLimit, 10)}
+}
+
 // buildSingle compiles the package with only m applied, on worker w's own
 // output path. It reports false when the mutant does not compile.
 func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.Site, m mutant.Mutant) (string, bool, error) {
@@ -3882,12 +3899,22 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 	if err := os.WriteFile(src, mutant.Apply(u.pkg.Sources[site.File], site, m), 0o600); err != nil {
 		return "", false, fmt.Errorf("write mutant source: %w", err)
 	}
+	// The binary has no runtime of the shared one to watch its memory.
+	guard, err := schemata.GuardFile(u.pkg.Sources[site.File])
+	if err != nil {
+		return "", false, err
+	}
+	guardSrc := filepath.Join(dir, guardName)
+	if err := os.WriteFile(guardSrc, guard, 0o600); err != nil {
+		return "", false, fmt.Errorf("write the memory guard: %w", err)
+	}
 	overlayFile := filepath.Join(dir, overlayName)
-	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
+	overlay := gotool.Overlay{site.File: src, filepath.Join(filepath.Dir(site.File), guardName): guardSrc}
+	if err := gotool.WriteOverlay(overlayFile, overlay); err != nil {
 		return "", false, err
 	}
 	bin := gotool.TestBinary(dir, u.pkg.ImportPath)
-	err := u.build(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
+	err = u.build(ctx, gotool.BuildOptions{ModuleDir: u.pkg.ModuleDir, ImportPath: u.pkg.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
 	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
 		return "", false, nil
 	}
