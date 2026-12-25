@@ -67,6 +67,9 @@ type undone struct {
 	Restored []string
 	Kept     []string
 	Moved    []string
+	// modes lists the directories whose recorded permissions keep their
+	// owner from writing in them, which get those last.
+	modes []string
 }
 
 // snapshot records the files under root and copies the small ones into
@@ -112,6 +115,9 @@ func snapshot(root, backup, moveTo string) (*guard, error) {
 // the setuid, setgid and sticky bits, which a shared directory carries.
 const chmodBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 
+// ownerAll lets the owner of a directory list it, enter it and write in it.
+const ownerAll fs.FileMode = 0o700
+
 // sameAgain restores rel, which is still a directory or still none as e
 // records it, when it changed: the contents of a file, and the permissions
 // of a directory, which a test that checks a directory it cannot read
@@ -123,8 +129,13 @@ func (g *guard) sameAgain(rel string, e entry, d fs.DirEntry, u *undone) error {
 	}
 	switch {
 	case e.dir && info.Mode()&chmodBits != e.mode&chmodBits:
+		// The owner can write in it until what is in it is put back and
+		// what appeared in it is removed.
 		u.Restored = append(u.Restored, rel)
-		return os.Chmod(filepath.Join(g.root, filepath.FromSlash(rel)), e.mode&chmodBits)
+		if e.mode&ownerAll != ownerAll {
+			u.modes = append(u.modes, rel)
+		}
+		return os.Chmod(filepath.Join(g.root, filepath.FromSlash(rel)), e.mode&chmodBits|ownerAll)
 	case !e.dir && g.changed(rel, e, info):
 		return g.put(rel, e, u)
 	}
@@ -175,6 +186,12 @@ func (g *guard) undo() (undone, error) {
 		default:
 			errs = append(errs, g.put(rel, e, &u))
 		}
+	}
+	// A directory goes before the one that holds it, which may not let
+	// its owner enter once it has its permissions back.
+	slices.Sort(u.modes)
+	for _, rel := range slices.Backward(u.modes) {
+		errs = append(errs, os.Chmod(filepath.Join(g.root, filepath.FromSlash(rel)), g.entries[rel].mode&chmodBits))
 	}
 	slices.Sort(u.Removed)
 	slices.Sort(u.Restored)

@@ -595,3 +595,51 @@ func TestGuardRestoresThePermissionsOfADirectory(t *testing.T) {
 		t.Errorf("undo = %+v, want testdata/d restored", got)
 	}
 }
+
+// TestGuardRestoresAReadOnlyDirectoryAfterWhatIsInIt: a directory that
+// was read-only gets its permissions back only after its files are put
+// back and what appeared in it is removed, which a read-only directory
+// does not allow.
+func TestGuardRestoresAReadOnlyDirectoryAfterWhatIsInIt(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs permissions that bind the user")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	dir := filepath.Join(root, "testdata", "ro")
+	kept := filepath.Join(dir, "kept.txt")
+	write(t, kept, "before\n")
+	if err := os.Chmod(dir, 0o500); err != nil { // #nosec G302 -- a directory, which needs its x bit.
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// So that the test's directory can be removed.
+		if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- see above.
+			t.Error(err)
+		}
+	})
+	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- see above.
+		t.Fatal(err)
+	}
+	if err := os.Remove(kept); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "new.txt"), "new\n")
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, kept); got != "before\n" {
+		t.Errorf("kept.txt holds %q, want its content back", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("new.txt is still there: %v", err)
+	}
+	if info, err := os.Stat(dir); err != nil || info.Mode().Perm() != 0o500 {
+		t.Errorf("the directory has mode %v (%v), want 0500", info.Mode().Perm(), err)
+	}
+}
