@@ -859,20 +859,30 @@ func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDe
 		}
 		return res, err
 	}
+	// together holds the tests that failed in the first run and passed
+	// alone: failing again in the second, they fail on what the tests
+	// before them left behind, and the run without a mutant is of them all.
+	var together []string
 	for range 2 {
-		res, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: true}.Args()}, j.id)
+		// --matrix names every test that kills, so no failure ends the run.
+		res, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: !r.opts.Matrix}.Args()}, j.id)
 		if err != nil || !failedByTests(res) {
 			return nil, err
 		}
 		failed := slices.Compact(slices.Sorted(slices.Values(res.Failed)))
-		repeat, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, j.id)
-		if err != nil {
-			return nil, err
+		check := only
+		if !slices.Equal(failed, together) {
+			repeat, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, j.id)
+			if err != nil {
+				return nil, err
+			}
+			if !failedByTests(repeat) {
+				together = failed
+				continue
+			}
+			check = failed
 		}
-		if !failedByTests(repeat) {
-			continue
-		}
-		without, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, 0)
+		without, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: check}.Args()}, 0)
 		if err != nil || !without.Passed {
 			return nil, err
 		}
