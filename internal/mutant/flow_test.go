@@ -1,6 +1,7 @@
 package mutant
 
 import (
+	"maps"
 	"slices"
 	"testing"
 )
@@ -82,5 +83,40 @@ func TestApplyFlowMutants(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("Apply:\n got %q\nwant %q", got, want)
+	}
+}
+
+// TestFindChecksADefaultWhoseRemovalMayNotCompile: a variable that only the
+// default of a select reads is unused without it, which the compiler
+// rejects and the switched binary, which keeps the default, does not see.
+func TestFindChecksADefaultWhoseRemovalMayNotCompile(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(ch <-chan int) {
+	x := 1
+	select {
+	case <-ch:
+	default:
+		_ = x
+	}
+}
+
+func g(ch <-chan int) {
+	select {
+	case <-ch:
+	default:
+		println("none")
+	}
+}
+`
+	got := map[int]bool{}
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveSelectCases) {
+		if s.Shape == ShapeDefault {
+			got[s.Line] = s.CheckEach
+		}
+	}
+	if want := map[int]bool{7: true, 15: false}; !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
