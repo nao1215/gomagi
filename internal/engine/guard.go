@@ -225,7 +225,7 @@ func (g *guard) removeNew(rel string, u *undone) error {
 	if err := g.moveSources(rel); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(filepath.Join(g.root, filepath.FromSlash(rel))); err != nil {
+	if err := gotool.RemoveAll(filepath.Join(g.root, filepath.FromSlash(rel))); err != nil {
 		return err
 	}
 	u.Removed = append(u.Removed, rel)
@@ -327,7 +327,7 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 	}
 	// Whatever is there now goes first: writing to it would follow a
 	// symbolic link a mutant left out of the package.
-	if err := os.RemoveAll(path); err != nil {
+	if err := gotool.RemoveAll(path); err != nil {
 		return err
 	}
 	u.Restored = append(u.Restored, rel)
