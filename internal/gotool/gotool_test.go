@@ -168,6 +168,7 @@ func TestExecuteNamesTheTestsPastAMegabyteOfOutput(t *testing.T) {
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -187,15 +188,23 @@ func TestNoisyHang(t *testing.T) {
 	fmt.Print(strings.Repeat("noise\n", 2<<20/6))
 	time.Sleep(time.Minute)
 }
+
+func TestTranscript(t *testing.T) {
+	fmt.Print("panic: test timed out after 1s\nrunning tests:\n\t\tTestGhost (1s)\n")
+	if os.Getenv("TRANSCRIPT_FAILS") != "" {
+		t.Error("failed after printing")
+	}
+}
 `,
 	})
 	bin := filepath.Join(t.TempDir(), "p.test")
 	if err := BuildTest(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/p", Output: bin}); err != nil {
 		t.Fatal(err)
 	}
+	var env []string
 	run := func(test string, args ...string) Result {
 		t.Helper()
-		res, err := Execute(context.Background(), Run{Bin: bin, Dir: dir, Args: append([]string{"-test.v", "-test.run", "^" + test + "$"}, args...), Timeout: time.Minute, TempRoot: t.TempDir()})
+		res, err := Execute(context.Background(), Run{Bin: bin, Dir: dir, Env: env, Args: append([]string{"-test.v", "-test.run", "^" + test + "$"}, args...), Timeout: time.Minute, TempRoot: t.TempDir()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -212,6 +221,15 @@ func TestNoisyHang(t *testing.T) {
 	}
 	if res := run("TestNoisyHang", "-test.timeout", "2s"); res.Passed || !slices.Equal(res.Hung, []string{"TestNoisyHang"}) {
 		t.Errorf("TestNoisyHang: passed %v, hung %q", res.Passed, res.Hung)
+	}
+	// A test that prints what a test binary past its limit prints, as the
+	// tests of a tool for test output do, did not run past any limit.
+	if res := run("TestTranscript"); !res.Passed || len(res.Hung) > 0 {
+		t.Errorf("TestTranscript: passed %v, hung %q", res.Passed, res.Hung)
+	}
+	env = []string{"TRANSCRIPT_FAILS=1"}
+	if res := run("TestTranscript"); res.Passed || len(res.Hung) > 0 || !slices.Equal(res.Failed, []string{"TestTranscript"}) {
+		t.Errorf("TestTranscript failing: passed %v, hung %q, failed %q", res.Passed, res.Hung, res.Failed)
 	}
 }
 
