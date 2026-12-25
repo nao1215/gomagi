@@ -535,3 +535,42 @@ func f(m map[string]int, n int) (r []bool) {
 		}
 	}
 }
+
+// TestFindLeavesOutComparisonsOfAMaskedNumber: x&c with a constant c that
+// is not negative lies between zero and c, so against c == is >= and
+// against zero != is >.
+func TestFindLeavesOutComparisonsOfAMaskedNumber(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+const mask = 4
+
+func f(x int, u uint8, y int) []bool {
+	return []bool{
+		x&1 == 1,
+		x&mask != mask,
+		x&mask != 0,
+		0 == mask&x,
+		u&2 == 2,
+		mask == x&mask,
+		x&y != 0,
+		x&-2 == -2,
+		x&3 == 1,
+		x&^1 == 1,
+		x|1 == 1,
+	}
+}
+`
+	got := lineMutants(t, src, ConditionalsNegation, ConditionalsBoundary, ReplaceComparisons)
+	want := map[int]string{
+		7: "!= <= >", 8: "<= == >", 9: "< == >=", 10: "!= <= >", 11: "!= <= >", 12: "!= < >=",
+		13: "< <= == > >=", 14: "!= < <= > >=", 15: "!= < <= > >=", 16: "!= < <= > >=", 17: "!= < <= > >=",
+	}
+	for line, w := range want {
+		// The mask and its number have mutants of their own.
+		comparisons := slices.DeleteFunc(got[line], func(to string) bool { return !strings.ContainsAny(to, "<>=") })
+		if g := strings.Join(comparisons, " "); g != w {
+			t.Errorf("line %d: mutants %q, want %q", line, g, w)
+		}
+	}
+}
