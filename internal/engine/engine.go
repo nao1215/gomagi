@@ -168,6 +168,10 @@ type Options struct {
 	// everything that can change them; a package whose hash is stored is
 	// reported from there without building or running anything.
 	CacheDir string
+	// Output, when set, is the file the caller writes its report to. A
+	// report inside a package directory is left out of the package's key,
+	// or each run would change the key of the next.
+	Output string
 	// CacheMutants, with CacheDir, keeps the outcome of each mutant of a
 	// package whose result is not stored by what the mutant depends on, and
 	// runs only the mutants of which some of that changed.

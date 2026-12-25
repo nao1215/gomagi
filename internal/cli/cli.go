@@ -481,6 +481,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 		opts.Include = leaveOut(newPathMatcher(dir, f.exclude), opts.Include)
 	}
 	opts.Critical = f.critical
+	opts.Output = f.output
 	if f.cache || f.cacheMutants {
 		opts.CacheMutants = f.cacheMutants
 		base, err := os.UserCacheDir()
