@@ -227,8 +227,9 @@ func TestFindNegatesANegatedConditionOnce(t *testing.T) {
 	}
 }
 
-// TestFindChecksADivisionByAConstantZero: x / 0 does not compile, so the
-// mutants of x * 0 are type checked one by one; so are those of x *= 0.
+// TestFindChecksADivisionByAConstantZero: x / 0 does not compile, so x * 0
+// has no mutant to it, and the mutants left of x *= 0 are type checked one
+// by one.
 func TestFindChecksADivisionByAConstantZero(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f(x, y int) int {\n\tx *= 0\n\treturn x*0 + x*y\n}\n"
@@ -244,8 +245,8 @@ func TestFindChecksADivisionByAConstantZero(t *testing.T) {
 			n++
 		}
 	}
-	if len(checked) != 3 || n != 2 {
-		t.Errorf("%d of %d multiplications are checked, want 2 of 3: %v", n, len(checked), checked)
+	if len(checked) != 2 || n != 1 {
+		t.Errorf("%d of %d multiplications are checked, want 1 of 2: %v", n, len(checked), checked)
 	}
 }
 

@@ -185,8 +185,9 @@ func f(x, y int, z float64) (int, float64) {
 		}
 	}
 	wide := lineMutants(t, src, ReplaceArithmetic)
-	if g := strings.Join(wide[6], " "); g != "% * /" {
-		t.Errorf("x + 0 with replace-arithmetic: mutants to %q, want %q", g, "% * /")
+	// x / 0 and x % 0 do not compile.
+	if g := strings.Join(wide[6], " "); g != "*" {
+		t.Errorf("x + 0 with replace-arithmetic: mutants to %q, want %q", g, "*")
 	}
 }
 
@@ -638,5 +639,34 @@ const (
 	}
 	if !slices.Contains(got[9], "-") {
 		t.Errorf("line 9 has %v, want a -", got[9])
+	}
+}
+
+// TestFindLeavesOutADivisionByAConstantZero: an integer divided by a
+// constant zero does not compile, so an operator beside one becomes
+// neither / nor %. A float divided by zero compiles and keeps its /.
+func TestFindLeavesOutADivisionByAConstantZero(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(i int, x float64) (int, int, float64) {
+	i += 0
+	j := i - 0
+	k := i * 0
+	y := x * 0
+	return j, k, y
+}
+`
+	got := lineMutants(t, src, ReplaceArithmetic, InvertAssignments, RemoveSelfAssignments)
+	want := map[int][]string{
+		4: {"*=", "="},
+		5: {"*"},
+		6: {"+", "-"},
+		7: {"+", "-", "/"},
+	}
+	for line, w := range want {
+		if !slices.Equal(got[line], w) {
+			t.Errorf("line %d has %v, want %v", line, got[line], w)
+		}
 	}
 }
