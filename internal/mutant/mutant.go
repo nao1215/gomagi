@@ -777,16 +777,20 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	f.widenBinary(&s, n)
 	f.dropSame(&s, n.X, n.Y, n.Op)
 	f.constant(&s, n, stack)
-	s.Fallback = s.Fallback || f.definedBool(n)
+	s.Fallback = s.Fallback || f.definedBool(n, stack)
 	return s, len(s.Mutants) > 0
 }
 
 // definedBool reports whether the comparison n takes a defined boolean
-// type from where it stands, as a < b does in a function that returns a
-// type Flag bool. A helper returns a bool, which is no Flag.
-func (f *finder) definedBool(n *ast.BinaryExpr) bool {
+// type from the statement it stands in, as a < b does in a function that
+// returns a type Flag bool. A helper returns a bool, which is no Flag. An
+// operand of && or || is converted with the expression around it.
+func (f *finder) definedBool(n *ast.BinaryExpr, stack []ast.Node) bool {
+	if _, inside := stack[len(stack)-1].(ast.Expr); inside || !isComparison(n.Op) {
+		return false
+	}
 	t := f.info.TypeOf(n)
-	return isComparison(n.Op) && t != nil && !untyped(t) && !types.Identical(types.Unalias(t), types.Typ[types.Bool])
+	return t != nil && !untyped(t) && !types.Identical(types.Unalias(t), types.Typ[types.Bool])
 }
 
 // logical finds the mutant of an && or an ||.
