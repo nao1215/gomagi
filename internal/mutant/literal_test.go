@@ -445,3 +445,37 @@ func less(a, b int) flag { return a < b }
 		t.Errorf("found %d sites, want at least 6", seen)
 	}
 }
+
+// TestFindRebuildsWhereAHelperChangesWhatRuns: the compiler compares
+// string(b) with a string without making the string, which a helper call
+// needs, so a test that counts allocations failed with any mutant there. An
+// element of a slice named by a type parameter is read before a helper's
+// other operand runs, as that of a plain slice is.
+func TestFindRebuildsWhereAHelperChangesWhatRuns(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func less(b []byte, key string) bool { return string(b) < key }
+
+func plain(a, b string) bool { return a < b }
+
+func sum[S ~[]int](s S, change func() int) int {
+	return s[0]*2 + change()
+}
+`
+	want := map[int]bool{3: true, 5: false, 8: true}
+	seen := 0
+	for _, s := range find(t, src) {
+		fallback, ok := want[s.Line]
+		if !ok {
+			continue
+		}
+		seen++
+		if s.Fallback != fallback {
+			t.Errorf("the site of %v at %d:%d has Fallback %t, want %t", s.Op, s.Line, s.Column, s.Fallback, fallback)
+		}
+	}
+	if seen != 4 {
+		t.Errorf("found %d sites, want 4", seen)
+	}
+}

@@ -777,8 +777,34 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	f.widenBinary(&s, n)
 	f.dropSame(&s, n.X, n.Y, n.Op)
 	f.constant(&s, n, stack)
-	s.Fallback = s.Fallback || f.definedBool(n, stack)
+	s.Fallback = s.Fallback || f.unfit(&s, n, stack)
 	return s, len(s.Mutants) > 0
+}
+
+// unfit reports whether a helper cannot stand for the comparison n of site
+// s though it compiles there.
+func (f *finder) unfit(s *Site, n *ast.BinaryExpr, stack []ast.Node) bool {
+	return f.definedBool(n, stack) || f.comparesBytes(s, n)
+}
+
+// comparesBytes reports whether s, the site of n, is an ordered comparison
+// with a slice of bytes converted to a string on either side.
+func (f *finder) comparesBytes(s *Site, n *ast.BinaryExpr) bool {
+	return s.Shape == ShapeOrdered && (f.bytesAsString(n.X) || f.bytesAsString(n.Y))
+}
+
+// bytesAsString reports whether e converts a slice of bytes to a string.
+// The compiler compares such a conversion without making the string, but
+// makes it to pass it to a helper, so a test that counts allocations would
+// fail with any mutant of the comparison.
+func (f *finder) bytesAsString(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 || !f.info.Types[call.Fun].IsType() {
+		return false
+	}
+	to, isString := f.info.TypeOf(call.Fun).Underlying().(*types.Basic)
+	from, isSlice := f.info.TypeOf(call.Args[0]).Underlying().(*types.Slice)
+	return isString && to.Info()&types.IsString != 0 && isSlice && types.Identical(from.Elem().Underlying(), types.Typ[types.Byte])
 }
 
 // definedBool reports whether the comparison n takes a defined boolean
