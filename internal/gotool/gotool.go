@@ -174,8 +174,20 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	if _, exited := errors.AsType[*exec.ExitError](err); !exited {
 		return fmt.Errorf("run go test -c: %w", err)
 	}
+	if toolKilled(out) {
+		return fmt.Errorf("run go test -c: a tool of the build was killed, as the kernel does when memory runs out: %s", strings.TrimSpace(string(out)))
+	}
 	return &BuildError{Output: string(out), Errors: parseCompileErrors(o.ModuleDir, out)}
 }
+
+// toolKilled reports whether out, the output of a failed build, says that
+// a signal ended the compiler, the linker or another tool of the go
+// command. Such a build says nothing about the code.
+func toolKilled(out []byte) bool {
+	return toolSignal.Match(out)
+}
+
+var toolSignal = regexp.MustCompile(`(?m)^\S.*[/\\][a-z0-9]+(\.exe)?: signal: (killed|terminated)\s*$`)
 
 var compileErrorLine = regexp.MustCompile(`^(.+?\.go):(\d+):(?:\d+:)? (.*)$`)
 
