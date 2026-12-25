@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- In a package whose `TestMain` drops the result of `m.Run()` and then calls `os.Exit`, as with `os.Exit(0)`, mutants are no longer KILLED by tests whose failure `go test` does not report. They live, as they do compiled on their own, and `--verify` no longer reports a mismatch there.
 - `--output` with a path in a directory that does not exist, or with the path of a directory, is refused before the run starts. The run used to finish first and then fail to write the report.
 - A shift by a constant written as a float or a complex number, as in `x << 2.0`, no longer makes the rewritten package fail to compile. Until now gomagi recovered by compiling every mutant on that line one at a time, which was slow.
 - A mutant in the send or the receive of a `select` case, such as the `+` of `case ch <- v + 1:`, is no longer NOT COVERED when tests run the `select`. Go's coverage counts the body of a case and not the case itself, so gomagi found no test for it.

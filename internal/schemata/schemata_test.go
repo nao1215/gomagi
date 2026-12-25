@@ -536,6 +536,12 @@ func TestServeMainRewritesOnlyATestMainThatRunsM(t *testing.T) {
 		{"m kept in a variable", head + "func TestMain(m *testing.M) {\n\tx := m\n\tos.Exit(x.Run())\n}\n", ""},
 		{"m.Run kept as a value", head + "func TestMain(m *testing.M) {\n\trun := m.Run\n\tos.Exit(run())\n}\n", ""},
 		{"no m.Run", head + "func TestMain(m *testing.M) {\n\tos.Exit(0)\n}\n", ""},
+		// The process then ends with a code the tests did not decide, which
+		// a serving run, taking the result of m.Run(), would not see.
+		{"the result dropped before os.Exit", head + "func TestMain(m *testing.M) {\n\tm.Run()\n\tos.Exit(0)\n}\n", ""},
+		{"the result given to the blank before os.Exit", head + "func TestMain(m *testing.M) {\n\t_ = m.Run()\n\tteardown()\n\tos.Exit(status)\n}\n", ""},
+		{"the result dropped and no os.Exit", head + "func TestMain(m *testing.M) {\n\tsetup()\n\tm.Run()\n\tteardown()\n}\n", "_gomagiServeRun(m)"},
+		{"os.Exit before the run", head + "func TestMain(m *testing.M) {\n\tif skip() {\n\t\tos.Exit(0)\n\t}\n\tm.Run()\n}\n", "_gomagiServeRun(m)"},
 		{"no TestMain", head + "func TestA(t *testing.T) {}\n", ""},
 		{"the external test package", "package p_test\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\nfunc TestMain(m *testing.M) {\n\tos.Exit(m.Run())\n}\n", ""},
 	}
