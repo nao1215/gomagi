@@ -258,3 +258,95 @@ func TestFindLeavesOutLoopControlAtTheEndOfALoopBody(t *testing.T) {
 		}
 	}
 }
+
+// TestFindLeavesOutComparisonsOfARangeIndex: the index a range statement
+// declares over a slice, an array, a string or an integer is never below
+// zero, so against zero > is != for it, as for a length. So is the counter
+// of a for statement that starts at a constant not below zero and only
+// grows by one while it is below a bound. Not so for the key of a map, for an
+// index the loop body sets, or for one a closure holds.
+func TestFindLeavesOutComparisonsOfARangeIndex(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s []int, a *[4]int, str string, n int, m map[int]int, fs []func()) (r []bool) {
+	for i := range s {
+		r = append(r, i > 0)
+	}
+	for i := range a {
+		r = append(r, i == 0)
+	}
+	for i := range str {
+		r = append(r, 0 < i)
+	}
+	for i := range n {
+		r = append(r, i != 0)
+	}
+	for k := range m {
+		r = append(r, k > 0)
+	}
+	for i := range s {
+		i -= 2
+		r = append(r, i > 0)
+	}
+	for i := range s {
+		fs = append(fs, func() { i-- })
+		r = append(r, i > 0)
+	}
+	var j int
+	for j = range s {
+		r = append(r, j > 0)
+	}
+	return r
+}
+
+func g(n int, start int8) (r []bool) {
+	for i := 0; i < n; i++ {
+		r = append(r, i > 0)
+	}
+	for i := 2; n > i; i += 3 {
+		r = append(r, i > 0)
+	}
+	for i := start; i < 9; i++ {
+		r = append(r, i > 0)
+	}
+	for i := -1; i < n; i++ {
+		r = append(r, i > 0)
+	}
+	for i := int8(0); i <= start; i++ {
+		r = append(r, i > 0)
+	}
+	for i := 0; i < n; i-- {
+		r = append(r, i > 0)
+	}
+	for i := 0; i < n; i++ {
+		i -= n
+		r = append(r, i > 0)
+	}
+	return r
+}
+`
+	want := map[int]string{
+		36: "< <= >=",
+		39: "!= < <= == >=",
+		42: "!= < <= == >=",
+		45: "!= < <= == >=",
+		48: "!= < <= == >=",
+		51: "!= < <= == >=",
+		55: "!= < <= == >=",
+		5:  "< <= >=",
+		8:  "!= < >=",
+		11: "<= > >=",
+		14: "< == >=",
+		17: "!= < <= == >=",
+		21: "!= < <= == >=",
+		25: "!= < <= == >=",
+		29: "!= < <= == >=",
+	}
+	got := lineMutants(t, src, ReplaceComparisons)
+	for line, w := range want {
+		if g := strings.Join(got[line], " "); g != w {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
+}

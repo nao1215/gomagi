@@ -2,6 +2,7 @@ package mutant
 
 import (
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -30,6 +31,12 @@ type locals struct {
 	// bare holds the variables declared without a value, as var zero T,
 	// and written those that a statement sets after their declaration.
 	bare, written map[types.Object]bool
+	// ranged holds the indexes that a range statement declares over a
+	// slice, an array, a string or an integer, none of which is negative.
+	ranged map[types.Object]bool
+	// steps holds the post statements of the for statements that declare
+	// a variable of ranged, which are no writes that could make it negative.
+	steps map[ast.Stmt]bool
 }
 
 // local reports whether obj is a variable declared in a function.
@@ -43,7 +50,7 @@ func (f *finder) facts() *locals {
 	if f.vars != nil {
 		return f.vars
 	}
-	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}}
+	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}}
 	f.vars = l
 	expose := func(e ast.Expr) {
 		if id := base(e); id != nil {
@@ -101,11 +108,23 @@ func (f *finder) write(l *locals, n ast.Node) {
 			}
 		}
 	case *ast.AssignStmt:
-		set = n.Lhs
+		if !l.steps[n] {
+			set = n.Lhs
+		}
 	case *ast.IncDecStmt:
-		set = []ast.Expr{n.X}
+		if !l.steps[n] {
+			set = []ast.Expr{n.X}
+		}
+	case *ast.ForStmt:
+		if obj := f.counter(n); obj != nil {
+			l.ranged[obj] = true
+			l.steps[n.Post] = true
+		}
 	case *ast.RangeStmt:
 		set = []ast.Expr{n.Key, n.Value}
+		if key, ok := n.Key.(*ast.Ident); ok && n.Tok == token.DEFINE && indexed(f.info.TypeOf(n.X)) {
+			l.ranged[f.info.Defs[key]] = true
+		}
 	}
 	for _, e := range set {
 		if id := base(e); id != nil {
@@ -114,6 +133,54 @@ func (f *finder) write(l *locals, n ast.Node) {
 			}
 		}
 	}
+}
+
+// counter returns the variable that n declares as i := c with a constant c
+// not below zero, steps with i++, and runs its body only while i < x, or
+// nil. Below a bound, i++ cannot take i past the greatest value of its
+// type, as i += 3 can.
+func (f *finder) counter(n *ast.ForStmt) types.Object {
+	init, ok := n.Init.(*ast.AssignStmt)
+	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return nil
+	}
+	id, ok := init.Lhs[0].(*ast.Ident)
+	if v := f.info.Types[init.Rhs[0]].Value; !ok || v == nil || v.Kind() != constant.Int || constant.Sign(v) < 0 {
+		return nil
+	}
+	obj := f.info.Defs[id]
+	is := func(e ast.Expr) bool {
+		use, ok := ast.Unparen(e).(*ast.Ident)
+		return ok && obj != nil && f.info.Uses[use] == obj
+	}
+	post, ok := n.Post.(*ast.IncDecStmt)
+	if !ok || post.Tok != token.INC || !is(post.X) {
+		return nil
+	}
+	cond, ok := ast.Unparen(n.Cond).(*ast.BinaryExpr)
+	if !ok || !(cond.Op == token.LSS && is(cond.X) || cond.Op == token.GTR && is(cond.Y)) {
+		return nil
+	}
+	return obj
+}
+
+// indexed reports whether a range over a value of type t counts from zero:
+// a slice, an array or a pointer to one, a string, or an integer.
+func indexed(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		_, array := p.Elem().Underlying().(*types.Array)
+		return array
+	}
+	switch u := t.Underlying().(type) {
+	case *types.Slice, *types.Array:
+		return true
+	case *types.Basic:
+		return u.Info()&(types.IsString|types.IsInteger) != 0
+	}
+	return false
 }
 
 // pointerMethod reports whether n selects a method with a pointer receiver.
