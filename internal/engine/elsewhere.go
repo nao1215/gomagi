@@ -782,12 +782,11 @@ func (r *runner) buildElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 // once and pass when repeated may have hidden a test after them, so the
 // tests j names run once more before the mutant lives.
 //
-// Tests that fail beside other test processes wait for every other run, as
-// they do for the mutants of their own package. Beside a copy for another
-// mutant such a test fails, and fails again, and passes without the mutant
-// once the copy ended, which looked like a kill. Of the tests j names only
-// those run alone, after the others found no kill; a run of the whole
-// suite stays whole, since its tests may count on each other.
+// Tests that fail beside a copy of their suite run one at a time. Beside a
+// copy for another mutant such a test fails, and fails again, and passes
+// without the mutant once the copy ended, which looked like a kill. Of the
+// tests j names only those wait, after the others found no kill; a run of
+// the whole suite stays whole, since its tests may count on each other.
 func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob) ([]string, error) {
 	shared, alone := r.splitColliding(t.ImportPath, j.only)
 	if j.only == nil || len(shared) > 0 {
@@ -816,10 +815,12 @@ func (r *runner) splitColliding(path string, only []string) (shared, alone []str
 }
 
 // runElsewhereTests is runElsewhere for the tests only names of those j
-// names, all of them when it names none, alone on the machine when
-// exclusive.
+// names, all of them when it names none, and with exclusive after every
+// other such run of the package has ended.
 func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob, only []string, exclusive bool) ([]string, error) {
-	defer r.hold(exclusive)()
+	if exclusive {
+		defer r.aloneElsewhere(t.ImportPath)()
+	}
 	env := append(overlayEnv(bin),
 		schemata.EnvActive+"="+strconv.Itoa(j.id),
 		schemata.EnvHitLimit+"="+strconv.FormatInt(hitLimit(j.runs), 10),
