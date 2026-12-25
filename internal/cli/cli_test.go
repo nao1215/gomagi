@@ -263,6 +263,8 @@ func TestJudge(t *testing.T) {
 		{"only mutants no test covers", 80, report.Totals{NotCovered: 3}, ExitThreshold, "3 mutants are not covered by any test"},
 		{"at the threshold", 50, report.Totals{Killed: 1, Lived: 1}, ExitOK, ""},
 		{"below the threshold", 51, report.Totals{Killed: 1, Lived: 1}, ExitThreshold, "mutation score 50.00% is below --min-score 51.00%"},
+		// 22 of 24 is 91.666…%: two digits would show the same number twice.
+		{"below the threshold by less than a hundredth", 91.67, report.Totals{Killed: 22, Lived: 2}, ExitThreshold, "mutation score 91.667% is below --min-score 91.670%"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

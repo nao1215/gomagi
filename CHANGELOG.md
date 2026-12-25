@@ -28,6 +28,7 @@ All notable changes to this project are documented in this file. The format is b
 - A mutant that makes a test panic is no longer TIMED OUT when the test had started a process that keeps the output open. In a package whose tests share one process, the run waited for the time limit of the test.
 - A test that prints the lines Go prints for a test past its time limit, as the tests of a tool that reads test output do, no longer makes gomagi stop with `the tests do not finish before any mutation`.
 - `--diff` now finds the changed lines when the working directory is a symbolic link to a directory below the top of the repository. Until now it found none and reported no mutants.
+- A score just under its threshold no longer reads `mutation score 91.67% is below --min-score 91.67%`. The message shows as many digits as it takes to tell the two apart, here `91.667%` and `91.670%`. `--min-coverage` does the same.
 - The Markdown report of a run that failed no longer says it meets `--min-score`. When the tests of one package fail before any mutation, the packages that finished could meet the threshold alone, and the report passed it while the command exited 1. It now opens with a sentence that the run failed.
 - A comment that starts with `//line` after indentation no longer keeps every mutant of its file away. Go reads `//line` as a directive only at the start of a line.
 - The Markdown report counts both mutants of a list item that reports two when it says how many lived mutants are folded or not shown.
