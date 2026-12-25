@@ -70,6 +70,55 @@ func f(s []int, u uint8, n int, m map[int]int) []bool {
 	}
 }
 
+// TestFindLeavesOutComparisonsWithTheEmptyString: no string sorts before
+// the empty one, so against it == is <= and != is >, as with a length
+// against zero.
+func TestFindLeavesOutComparisonsWithTheEmptyString(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type name string
+
+const none = ""
+
+func f[T ~string](s string, n name, v T, b []byte) []bool {
+	return []bool{
+		s == "",
+		s != "",
+		"" == s,
+		"" != s,
+		n == none,
+		v != "",
+		s > "",
+		s == "-",
+		string(b) == "",
+		none == "",
+	}
+}
+`
+	want := map[int]string{
+		9:  "!= < > >=",
+		10: "< <= == >=",
+		11: "!= < <= >",
+		12: "<= == > >=",
+		13: "!= < > >=",
+		// A type parameter gets == and != only.
+		14: "==",
+		15: "< <= == >=",
+		16: "!= < <= > >=",
+		17: "!= < > >=",
+		// Two constants: the compiler folds the comparison, and whether a
+		// mutant of it compiles is not for this rule to say.
+		18: "!= < <= > >=",
+	}
+	got := lineMutants(t, src, ReplaceComparisons)
+	for line, w := range want {
+		if g := strings.Join(got[line], " "); g != w {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
+}
+
 // TestFindLeavesOutArithmeticThatIsTheSameProgram: x - 0 is x + 0 and
 // x / 1 is x * 1 for an integer; for a float only the second holds, as
 // -0.0 + 0 is 0 and -0.0 - 0 is -0.0.
