@@ -89,6 +89,7 @@ func TestApplyFlowMutants(t *testing.T) {
 // TestFindChecksADefaultWhoseRemovalMayNotCompile: a variable that only the
 // default of a select reads is unused without it, which the compiler
 // rejects and the switched binary, which keeps the default, does not see.
+// So is a label that only the default branches to.
 func TestFindChecksADefaultWhoseRemovalMayNotCompile(t *testing.T) {
 	t.Parallel()
 	src := `package p
@@ -109,6 +110,17 @@ func g(ch <-chan int) {
 		println("none")
 	}
 }
+
+func h(ch <-chan int) {
+loop:
+	for {
+		select {
+		case <-ch:
+		default:
+			break loop
+		}
+	}
+}
 `
 	got := map[int]bool{}
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveSelectCases) {
@@ -116,7 +128,7 @@ func g(ch <-chan int) {
 			got[s.Line] = s.CheckEach
 		}
 	}
-	if want := map[int]bool{7: true, 15: false}; !maps.Equal(got, want) {
+	if want := map[int]bool{7: true, 15: false, 25: true}; !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
