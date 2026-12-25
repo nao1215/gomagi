@@ -844,3 +844,24 @@ func TestDeclChangedFollowsAFunctionMovedToAnotherTestFile(t *testing.T) {
 		t.Error("a helper moved and changed holds the outcomes")
 	}
 }
+
+// TestDeclChangedFollowsAnImportThatNamesAnotherPackage: code that says
+// rand.IntN stays the same text when its file imports another rand.
+func TestDeclChangedFollowsAnImportThatNamesAnotherPackage(t *testing.T) {
+	t.Parallel()
+	const src = "package p\n\nimport (\n\t\"fmt\"\n\t\"math/rand\"\n)\n\nfunc F() { fmt.Println(rand.Int()) }\n"
+	was := decls(t, src, false)
+	for name, c := range map[string]struct {
+		old, new string
+		hold     bool
+	}{
+		"another path under the same name":  {`"math/rand"`, `"math/rand/v2"`, false},
+		"another path under the same alias": {`"math/rand"`, `rand "crypto/rand"`, false},
+		"an alias for the same path":        {`"math/rand"`, `rand "math/rand"`, true},
+		"one import more":                   {`"fmt"`, "\"fmt\"\n\t\"os\"", true},
+	} {
+		if got := declChanged(was, decls(t, strings.Replace(src, c.old, c.new, 1), false)) == ""; got != c.hold {
+			t.Errorf("%s: hold = %t, want %t", name, got, c.hold)
+		}
+	}
+}
