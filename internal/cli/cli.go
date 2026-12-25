@@ -93,7 +93,7 @@ tests whose coverage reaches it.
   --tags TAG,...            build tags
   --output FILE             also write a report to FILE: HTML when FILE ends in .html, Markdown when it ends in .md, JSON otherwise
   --matrix                  run every covering test of a mutant and report which tests kill which mutants
-  --shard K/N               run only the K-th of N equal parts of the mutants, for N parallel CI jobs
+  --shard K/N               run only the K-th of N parts of the mutants, for N parallel CI jobs
   --verify N                per package, compile N switched mutants on their own and fail when an
                             outcome differs
   --cache                   reuse the result of a package whose code, tests, go.mod and flags have

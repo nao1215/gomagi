@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io/fs"
 	"maps"
 	"os"
@@ -88,9 +89,10 @@ func (discard) Started(Start)           {}
 func (discard) Warned(string, string)   {}
 func (discard) Finished(string, Mutant) {}
 
-// Shard selects one of Count equal parts of the mutants, numbered from 1.
-// The parts follow the import paths and source order of the mutants, so
-// runs over the same code select the same mutants.
+// Shard selects one of Count parts of the mutants, numbered from 1, which
+// take the mutants of each package in turn. The parts follow the import
+// path of a package and the source order of its mutants, so runs over the
+// same code select the same mutants.
 type Shard struct {
 	Index int
 	Count int
@@ -377,10 +379,9 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 			return nil, fmt.Errorf("identify gomagi for its cache: %w", err)
 		}
 	}
-	// The shard follows the import paths, whatever order the packages run in.
 	sites := make([][]mutant.Site, len(pkgs))
 	for i := range pkgs {
-		sites[i] = r.shard(pkgs[i].Sites)
+		sites[i] = r.shard(pkgs[i].Sites, pkgs[i].ImportPath)
 	}
 	stop := make(chan struct{})
 	go r.stall.watch(stop, stallAfter/6, func(line string) { r.seq.direct(func(o Observer) { o.Note(line) }) })
@@ -548,8 +549,6 @@ type runner struct {
 	tests string
 	// moveDir is where Go files that mutants write go, by import path.
 	moveDir string
-	// seen counts the mutants passed to the shard so far, across packages.
-	seen int
 	// self identifies the gomagi executable in cache keys.
 	self string
 	// pool bounds the test processes and builds of all packages together.
@@ -1056,19 +1055,25 @@ func listOrNone(paths []string) string {
 	return strings.Join(paths, ", ")
 }
 
-// shard keeps the mutants of sites that fall in Options.Shard.
-func (r *runner) shard(sites []mutant.Site) []mutant.Site {
+// shard keeps the mutants of sites, those of the package at path, that fall
+// in Options.Shard. Each package counts its own mutants, from a start its
+// import path gives, so that a mutant added to one package moves none of
+// another between the shards, and their cached results stay.
+func (r *runner) shard(sites []mutant.Site, path string) []mutant.Site {
 	if r.opts.Shard.Count == 0 {
 		return sites
 	}
+	h := fnv.New32a()
+	h.Write([]byte(path))
+	seen := int(h.Sum32() % uint32(r.opts.Shard.Count)) // #nosec G115 -- Count is positive
 	var out []mutant.Site
 	for _, s := range sites {
 		var kept []mutant.Mutant
 		for _, m := range s.Mutants {
-			if r.seen%r.opts.Shard.Count == r.opts.Shard.Index-1 {
+			if seen%r.opts.Shard.Count == r.opts.Shard.Index-1 {
 				kept = append(kept, m)
 			}
-			r.seen++
+			seen++
 		}
 		if len(kept) > 0 {
 			s.Mutants = kept

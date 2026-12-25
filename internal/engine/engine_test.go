@@ -747,7 +747,7 @@ func TestRunOnFixtureShapes(t *testing.T) {
 		{"a package without test files has every mutant not covered", "notests", Shard{}, map[Status]int{NotCovered: 1}, "example.com/notests: no test files; 1 mutants not covered"},
 		{"a test that passes only after another one is used only in whole-suite runs", "together", Shard{}, map[Status]int{Killed: 1}, "example.com/together: TestAfterPrepare fails when run alone; it is used only in whole-suite runs"},
 		{"a mutant that overflows a constant is not viable", "minint", Shard{}, map[Status]int{NotViable: 1}, ""},
-		{"a shard with none of a package's mutants skips it", "order", Shard{Index: 2, Count: 2}, map[Status]int{}, ""},
+		{"a shard with none of a package's mutants skips it", "order", Shard{Index: 1, Count: 2}, map[Status]int{}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1721,19 +1721,64 @@ func TestShardDropsASiteWithNoMutantInTheShard(t *testing.T) {
 		{Line: 2, Mutants: []mutant.Mutant{m(3)}},
 		{Line: 3, Mutants: []mutant.Mutant{m(4)}},
 	}
-	// The second of two shards takes every second mutant: 2 and 4.
-	r := newRunner(Options{Shard: Shard{Index: 2, Count: 2}}, "", 1)
-	var got []string
-	for _, s := range r.shard(sites) {
-		for _, m := range s.Mutants {
-			got = append(got, fmt.Sprintf("line %d mutant %d", s.Line, m.ID))
+	// Each of two shards takes every second mutant, and which shard starts
+	// follows from the import path.
+	var parts []string
+	for k := 1; k <= 2; k++ {
+		r := newRunner(Options{Shard: Shard{Index: k, Count: 2}}, "", 1)
+		var got []string
+		for _, s := range r.shard(sites, "example.com/p") {
+			for _, m := range s.Mutants {
+				got = append(got, fmt.Sprintf("line %d mutant %d", s.Line, m.ID))
+			}
+			if len(s.Mutants) == 0 {
+				got = append(got, fmt.Sprintf("line %d without mutants", s.Line))
+			}
 		}
-		if len(s.Mutants) == 0 {
-			got = append(got, fmt.Sprintf("line %d without mutants", s.Line))
+		parts = append(parts, strings.Join(got, ", "))
+	}
+	slices.Sort(parts)
+	if want := []string{"line 1 mutant 1, line 2 mutant 3", "line 1 mutant 2, line 3 mutant 4"}; !slices.Equal(parts, want) {
+		t.Errorf("shards = %q, want %q", parts, want)
+	}
+}
+
+// TestShardOfAPackageIgnoresTheOtherPackages: the mutants of a package fall
+// in the same shards whatever the packages before it hold, so a mutant
+// added there leaves the cached results of this one in place.
+func TestShardOfAPackageIgnoresTheOtherPackages(t *testing.T) {
+	t.Parallel()
+	sites := func(n int) []mutant.Site {
+		out := make([]mutant.Site, n)
+		for i := range out {
+			out[i] = mutant.Site{Line: i + 1, Mutants: []mutant.Mutant{{ID: i + 1}}}
+		}
+		return out
+	}
+	lines := func(before int) []int {
+		r := newRunner(Options{Shard: Shard{Index: 1, Count: 3}}, "", 1)
+		r.shard(sites(before), "example.com/a")
+		var got []int
+		for _, s := range r.shard(sites(7), "example.com/b") {
+			got = append(got, s.Line)
+		}
+		return got
+	}
+	if three, four := lines(3), lines(4); !slices.Equal(three, four) || len(three) < 2 {
+		t.Errorf("the shard of b holds lines %v after 3 mutants of a and %v after 4", three, four)
+	}
+	// Small packages do not all start in the same shard.
+	starts := map[int]bool{}
+	for i := range 40 {
+		for k := 1; k <= 3; k++ {
+			r := newRunner(Options{Shard: Shard{Index: k, Count: 3}}, "", 1)
+			if len(r.shard(sites(1), fmt.Sprintf("example.com/p%d", i))) == 1 {
+				starts[k] = true
+			}
 		}
 	}
-	if want := []string{"line 1 mutant 2", "line 3 mutant 4"}; !slices.Equal(got, want) {
-		t.Errorf("shard = %q, want %q", got, want)
+	if len(starts) != 3 {
+		t.Errorf("packages of one mutant start in shards %v, want all three", starts)
 	}
 }
 
