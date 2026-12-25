@@ -383,6 +383,25 @@ func TestEnvNamesTheToolchain(t *testing.T) {
 	}
 }
 
+// TestEnvFollowsTheFlagsOfThePreprocessor: -D in CGO_CPPFLAGS sets what
+// the C code of a package compiles to, as CGO_CFLAGS does.
+func TestEnvFollowsTheFlagsOfThePreprocessor(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CGO_CPPFLAGS", "-DSTRICT=0")
+	was, err := Env(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CGO_CPPFLAGS", "-DSTRICT=1")
+	now, err := Env(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if was == now {
+		t.Error("Env is the same with another CGO_CPPFLAGS")
+	}
+}
+
 func TestOverlayEnvKeepsGOFLAGSAndQuotesASpace(t *testing.T) {
 	t.Setenv("GOFLAGS", "-mod=mod")
 	if got, want := OverlayEnv("/w/overlay.json"), "GOFLAGS=-mod=mod -overlay=/w/overlay.json"; got != want {

@@ -752,3 +752,95 @@ func TestMatrixCacheIncludesNewKillingTest(t *testing.T) {
 	write(t, test, base+"func TestB(t *testing.T) { if Add(3,2)!=5 { t.Fatal() } }\n")
 	run([]string{"TestA", "TestB"})
 }
+
+// TestBlockDigestFollowsWhatNoBlockHolds: coverage counts a case from
+// after its colon and a function from its brace, so the labels of a switch
+// and the parameters of a function are in no block. An edit to them in a
+// function the test ran changes what the test does all the same.
+func TestBlockDigestFollowsWhatNoBlockHolds(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(string(filepath.Separator), "m", "p")
+	file := filepath.Join(dir, "p.go")
+	const blocks = "example.com/p/p.go:3.20,4.11 1 1\nexample.com/p/p.go:5.13,6.14 1 1\nexample.com/p/p.go:8.2,8.14 1 0\nexample.com/p/p.go:11.20,12.11 1 0\nexample.com/p/p.go:13.10,14.14 1 0\nexample.com/p/p.go:16.2,16.14 1 0\n"
+	digest := func(src string) string {
+		u := &unit{pkg: &load.Package{Sources: map[string][]byte{file: []byte(src)}}}
+		u.lines = lineStarts(u.pkg.Sources)
+		lines, err := coverage.Parse([]byte("mode: count\n"+blocks), "example.com/p", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return blockDigest(u, lines)
+	}
+	const src = "package p\n\nfunc F(x int) bool {\n\tswitch x {\n\tcase 0, 1:\n\t\treturn true\n\t}\n\treturn false\n}\n\nfunc G(x int) bool {\n\tswitch x {\n\tcase 7:\n\t\treturn true\n\t}\n\treturn false\n}\n"
+	for name, edit := range map[string][2]string{
+		"a case label":   {"case 0, 1:", "case 9, 1:"},
+		"a parameter":    {"func F(x int) bool", "func F(x int8) bool"},
+		"a switch value": {"switch x {\n\tcase 0", "switch y := x; y {\n\tcase 0"},
+	} {
+		if digest(src) == digest(strings.Replace(src, edit[0], edit[1], 1)) {
+			t.Errorf("an edit to %s of the function the test ran left its digest as it was", name)
+		}
+	}
+	if digest(src) != digest(strings.Replace(src, "case 7:", "case 8:", 1)) {
+		t.Error("an edit to a case label of a function the test never ran changed its digest")
+	}
+}
+
+// TestDeclsFollowWhatAnExampleMustPrint: the comment that ends an example
+// says what it must print, and in which order.
+func TestDeclsFollowWhatAnExampleMustPrint(t *testing.T) {
+	t.Parallel()
+	const src = "package p\n\nimport \"fmt\"\n\nfunc ExampleF() {\n\tfmt.Println(\"a\")\n\tfmt.Println(\"b\")\n\t// Output:\n\t// a\n\t// b\n}\n\nfunc TestF(t *testing.T) {\n\t// A note.\n}\n"
+	sums := func(src string) map[string][]byte {
+		tests := map[string][]byte{"ExampleF": nil, "TestF": nil}
+		if err := declsOf(map[string]string{}, "f_test.go", []byte(src), tests); err != nil {
+			t.Fatal(err)
+		}
+		return tests
+	}
+	was := sums(src)
+	now := sums(strings.Replace(src, "// Output:", "// Unordered output:", 1))
+	if reflect.DeepEqual(was["ExampleF"], now["ExampleF"]) {
+		t.Error("an example that may now print in any order kept its hash")
+	}
+	now = sums(strings.Replace(src, "// A note.", "// Another note.", 1))
+	if !reflect.DeepEqual(was["TestF"], now["TestF"]) {
+		t.Error("a comment in a test changed its hash")
+	}
+}
+
+// TestDeclsFollowTheDirectivesInsideAGroup: each variable of a group has
+// its own //go:embed, and two swapped give each the other file.
+func TestDeclsFollowTheDirectivesInsideAGroup(t *testing.T) {
+	t.Parallel()
+	const src = "package p\n\nimport _ \"embed\"\n\nvar (\n\t//go:embed off.txt\n\ta string\n\t//go:embed on.txt\n\tb string\n)\n"
+	swapped := strings.NewReplacer("off.txt", "on.txt", "on.txt", "off.txt").Replace(src)
+	if declChanged(decls(t, src, false), decls(t, swapped, false)) == "" {
+		t.Error("two swapped //go:embed directives of one group hold the outcomes")
+	}
+}
+
+// TestDeclChangedFollowsAFunctionMovedToAnotherTestFile: a helper that went
+// from one test file and came in another is the same helper only when its
+// text is.
+func TestDeclChangedFollowsAFunctionMovedToAnotherTestFile(t *testing.T) {
+	t.Parallel()
+	const helper = "package p\n\nfunc strict() bool { return false }\n"
+	const empty = "package p\n"
+	both := func(a, b string) map[string]string {
+		out := map[string]string{}
+		for name, src := range map[string]string{"test a_test.go": a, "test b_test.go": b} {
+			if err := declsOf(out, name, []byte(src), map[string][]byte{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+	was := both(helper, empty)
+	if got := declChanged(was, both(empty, helper)); got != "" {
+		t.Errorf("a helper moved as it is: %q changed", got)
+	}
+	if declChanged(was, both(empty, strings.Replace(helper, "false", "true", 1))) == "" {
+		t.Error("a helper moved and changed holds the outcomes")
+	}
+}

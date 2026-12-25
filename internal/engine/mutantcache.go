@@ -222,6 +222,10 @@ func (d *declScan) testFileFunc(i int, f *ast.FuncDecl) {
 	if _, ok := d.tests[name]; ok && f.Recv == nil {
 		h := sha256.New()
 		tokensOf(h, d.text(f.Pos(), f.End()))
+		if strings.HasPrefix(name, "Example") {
+			// The comment that ends an example says what it must print.
+			h.Write(d.text(f.Pos(), f.End()))
+		}
 		d.tests[name] = h.Sum(nil)
 		return
 	}
@@ -259,7 +263,11 @@ func (d *declScan) genDecl(i int, g *ast.GenDecl) {
 		}
 		doc := g.Doc
 		if len(g.Specs) > 1 {
+			// Inside a group each variable has its own directives.
 			doc = nil
+			if vs, ok := spec.(*ast.ValueSpec); ok {
+				doc = vs.Doc
+			}
 		}
 		d.add(kind, g.Tok.String()+" "+name, spec.Pos(), spec.End(), doc)
 	}
@@ -294,14 +302,26 @@ func declChanged(was, now map[string]string) string {
 		kind, _, _ := strings.Cut(v, " ")
 		return kind == "import" || kind == "const" || kind == "type" || kind == "func"
 	}
+	// came holds the declarations that are new, by their names without
+	// the file: one that went from a file and came changed in another is
+	// no new declaration.
+	came := map[string]string{}
 	var changed []string
-	for k, v := range was {
-		if w, ok := now[k]; ok && w != v || !ok && !movable(v) {
+	for k, v := range now {
+		if _, ok := was[k]; ok {
+			continue
+		}
+		if !movable(v) {
 			changed = append(changed, k)
 		}
+		came[anyFile(k)] = v
 	}
-	for k, v := range now {
-		if _, ok := was[k]; !ok && !movable(v) {
+	for k, v := range was {
+		w, ok := now[k]
+		if moved, other := came[anyFile(k)]; !ok && other {
+			w, ok = moved, true
+		}
+		if ok && w != v || !ok && !movable(v) {
 			changed = append(changed, k)
 		}
 	}
@@ -312,6 +332,14 @@ func declChanged(was, now map[string]string) string {
 	_, name, _ := strings.Cut(slices.Min(changed), " ")
 	file, decl, _ := strings.Cut(name, " ")
 	return file + ": " + strings.TrimSuffix(decl, ",")
+}
+
+// anyFile returns the name k of a declaration, "src file decl" or "test
+// file decl", without its file.
+func anyFile(k string) string {
+	side, name, _ := strings.Cut(k, " ")
+	_, decl, _ := strings.Cut(name, " ")
+	return side + " " + decl
 }
 
 // blockDigest hashes the text of every block of u's sources that lines ran.
@@ -325,6 +353,8 @@ func blockDigest(u *unit, lines coverage.Executed) string {
 	for _, file := range files {
 		src, starts := u.pkg.Sources[file], u.lines[file]
 		keyLine(h, "file %s\n", filepath.Base(file))
+		heads := u.headsOf(file)
+		ran := make([]bool, len(heads))
 		lines.Ran(file, func(start, end coverage.Pos) {
 			from, to := offsetOf(starts, start), offsetOf(starts, end)
 			if from < 0 || to < from || to > len(src) {
@@ -333,9 +363,74 @@ func blockDigest(u *unit, lines coverage.Executed) string {
 			}
 			keyLine(h, "block %d\n", to-from)
 			h.Write(src[from:to])
+			for i, head := range heads {
+				ran[i] = ran[i] || head.from <= from && from < head.to
+			}
 		})
+		for i, head := range heads {
+			if ran[i] {
+				keyLine(h, "head %d\n", len(head.text))
+				h.Write(head.text)
+			}
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// funcHead is what coverage counts in no block of the function between
+// from and to: its receiver, parameters and results, and the labels of its
+// cases, which a block starts after.
+type funcHead struct {
+	from, to int
+	text     []byte
+}
+
+// headsOf returns the heads of the functions of file, a source of u, which
+// it parses on the first call.
+func (u *unit) headsOf(file string) []funcHead {
+	u.headsMu.Lock()
+	defer u.headsMu.Unlock()
+	if heads, ok := u.heads[file]; ok {
+		return heads
+	}
+	if u.heads == nil {
+		u.heads = map[string][]funcHead{}
+	}
+	u.heads[file] = funcHeads(u.pkg.Sources[file])
+	return u.heads[file]
+}
+
+// funcHeads returns the heads of the functions src declares, and none for
+// a source that does not parse.
+func funcHeads(src []byte) []funcHead {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	at := func(p token.Pos) int { return fset.Position(p).Offset }
+	var heads []funcHead
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		head := funcHead{from: at(fn.Pos()), to: at(fn.End())}
+		head.text = append(head.text, src[head.from:at(fn.Body.Lbrace)]...)
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.CaseClause:
+				head.text = append(append(head.text, '\n'), src[at(n.Case):at(n.Colon)]...)
+			case *ast.CommClause:
+				head.text = append(append(head.text, '\n'), src[at(n.Case):at(n.Colon)]...)
+			case *ast.FuncLit:
+				head.text = append(append(head.text, '\n'), src[at(n.Pos()):at(n.Body.Lbrace)]...)
+			}
+			return true
+		})
+		heads = append(heads, head)
+	}
+	return heads
 }
 
 // offsetOf returns the byte offset of p, or -1 when no line of starts holds
