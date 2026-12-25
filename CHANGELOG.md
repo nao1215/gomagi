@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The Markdown report shows a score or a coverage below its threshold with enough digits to tell the two apart. Two of three mutants killed under `--min-score 66.7` read "below --min-score 66.7 (score 66.7%)", and now reads "score 66.67%".
 - Code that only a command the tests build runs is no longer NOT COVERED. A test that starts the command with `go build` or `go run` is measured once more with `-cover` in `GOFLAGS`, so the command writes what it ran and its mutants run that test. In a package whose tests build the command, 21 of 32 NOT COVERED mutants became 12 KILLED and 9 LIVED. The run took 30 s where it took 13 s, because those mutants now run.
 - `--cache` no longer misses on every run when `--output` writes the report into a package directory. The report was part of what the package's result depends on, so each run changed the key of the next. A package with one mutant took 0.5 s on each run and now takes 0.08 s from the second.
 - `--cache-mutants` sees a change to a test whose name the package and its external test package both use. Only the test in the file read last was hashed, so a mutant could keep the outcome it had before the other test changed.
