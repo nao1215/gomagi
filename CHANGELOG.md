@@ -15,6 +15,8 @@ All notable changes to this project are documented in this file. The format is b
 - A constant inside a larger constant expression, such as the `-` of `(200 - 100) / 2` returned as a `uint8`, is now compiled on its own when a mutant's value does not fit the type. The compiler computes `(200 + 100) / 2` exactly and gets 150. The shared binary added in `uint8`, got 22, and could report LIVED for a mutant the tests kill.
 - `--verify` no longer reports a mismatch for `NIL_ERRORS` on `return err`. Compiled on its own, the mutant wrote `return nil`, which left `err` unused where nothing else reads it, and read a parameter named `nil` where there is one.
 - A mutant inside a `len`, a `cap` or an `unsafe.Sizeof` that is a constant, as in `len([1]int{*p + 1})`, is compiled on its own. The program never computes such an argument. The shared binary did, so a nil `p` counted as a kill, and in an array length in a signature gomagi stopped with a panic of its own.
+- `GOFLAGS` with `-cover`, `-covermode`, `-coverpkg` or `-coverprofile` no longer breaks a run. With `-cover` gomagi found no mutant and reported a score of 0%, and with `-coverpkg` it failed to load the packages. gomagi measures coverage itself and now leaves those flags out of the go commands it starts.
+- `GOFLAGS=-race` no longer fails the coverage build with `-covermode must be "atomic"`.
 - A directory whose permissions a test changed gets them back when the run ends, as files already did.
 - `--verify` no longer fails on a function with a parameter named `true` or `false`. The mutants compiled on their own wrote `if false { ... }` and read the parameter.
 - `negate-conditions` no longer turns `!ready` into `!(!ready)` when `remove-not` already turns it into `ready`.

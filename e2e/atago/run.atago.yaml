@@ -38,6 +38,24 @@ scenarios:
             # whole suite and the recorder never runs.
             not_contains: survivors never changed a value
 
+  # CI jobs set GOFLAGS for their go test steps. With -cover gomagi found
+  # no mutant.
+  - name: GOFLAGS with coverage flags gives the result it gives without them
+    steps:
+      - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
+      - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
+      - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
+      - run:
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 .
+          cwd: calc
+          timeout: 120s
+          env:
+            GOFLAGS: -cover -covermode=atomic -coverpkg=./...
+      - assert:
+          exit_code: 0
+          stdout:
+            contains: "Killed: 22, Lived: 2, Not covered: 2"
+
   - name: --whole-suite runs the suite for a survivor unless the recorder saw no change
     steps:
       - fixture: {path: calc/go.mod, from: ../../testdata/calc/go.mod}
