@@ -664,10 +664,9 @@ func privateTemp(cmd *exec.Cmd, root string) (string, func(), error) {
 	// TMPDIR is os.TempDir on Unix; TMP and TEMP on Windows.
 	cmd.Env = append(cmd.Env, "TMPDIR="+tmp, "TMP="+tmp, "TEMP="+tmp)
 	return tmp, func() {
-		// Best effort: a test may leave files it made read-only, and what
-		// stays goes with gomagi's work directory when the run ends, so a
-		// failure here changes nothing about the run.
-		if err := os.RemoveAll(tmp); err != nil {
+		// Best effort: what stays goes with gomagi's work directory when
+		// the run ends, so a failure here changes nothing about the run.
+		if err := RemoveAll(tmp); err != nil {
 			return
 		}
 	}, nil

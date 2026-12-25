@@ -362,8 +362,8 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(tmp)   //nolint:errcheck // best-effort cleanup of a private temporary directory.
-	defer os.RemoveAll(tests) //nolint:errcheck // best-effort cleanup of a private temporary directory.
+	defer gotool.RemoveAll(tmp)   //nolint:errcheck // best-effort cleanup of a private temporary directory.
+	defer gotool.RemoveAll(tests) //nolint:errcheck // best-effort cleanup of a private temporary directory.
 	r := newRunner(o, tmp, len(pkgs))
 	r.tests = tests
 	r.testers = testers

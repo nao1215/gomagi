@@ -16,6 +16,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- gomagi now removes the temporary directory of a test that left a directory without permissions in it. A test that closes a directory with `os.Chmod(dir, 0)` and opens it again when it ends leaves it closed when a mutant stops the test first. A `gomagi-tests-` directory then stayed in the temporary directory after the run.
 - A test that fails beside a copy of itself, as one that serves on a fixed port does, now runs alone as well when it runs for the mutants of a package it imports. Those tests run last, one run at a time, and the other tests of a run still share the machine. A package whose other tests need what a colliding test does keeps its runs whole. Two such runs at once used to fail each other, and a mutant was KILLED by a test that had nothing to do with it. On chi that changed the outcome of three mutants from one run to the next.
 - In a package that has colliding tests and confirms each survivor with the whole suite, the suite now runs once for a survivor. It ran twice, first without the colliding tests and then whole, and the second run holds every test of the first. A copy of gin set up this way took 9m35s, down from 10m44s, with the same mutants killed.
 - A mutant that the whole suite decides is now reported when that run ends. It was reported only after the last mutant of its package, so a package whose survivors all run the suite, as gin does, printed nothing for minutes and then `no mutant finished in the last 6m29s`.
