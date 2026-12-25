@@ -68,8 +68,74 @@ func (f *finder) sameComparisons(x, y ast.Expr) [][]token.Token {
 		return [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	case f.leastOf(x, y):
 		return [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
+	case f.countsTo(x, y):
+		return [][]token.Token{{token.LSS, token.NEQ}}
+	case f.countsTo(y, x):
+		return [][]token.Token{{token.GTR, token.NEQ}}
 	}
 	return nil
+}
+
+// countsTo reports whether i < bound is the condition of a for statement
+// that i != bound would end at the same step: i starts at a constant not
+// above bound, grows by one and is set nowhere else, and bound is a
+// constant, or the length of a string or a slice that nothing replaces
+// while i starts at zero.
+func (f *finder) countsTo(i, bound ast.Expr) bool {
+	l := f.facts()
+	loop := l.bounds[i]
+	if loop == nil || loop != l.bounds[bound] || !f.neverNegative(i) {
+		return false
+	}
+	init, ok := loop.Init.(*ast.AssignStmt)
+	if !ok || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return false
+	}
+	counter, ok := init.Lhs[0].(*ast.Ident)
+	use, isUse := ast.Unparen(i).(*ast.Ident)
+	start := f.info.Types[init.Rhs[0]].Value
+	if !ok || !isUse || f.info.Uses[use] != f.info.Defs[counter] || start == nil {
+		return false
+	}
+	if end := f.info.Types[bound].Value; end != nil {
+		return end.Kind() == constant.Int && constant.Compare(start, token.LEQ, end)
+	}
+	return constant.Sign(start) == 0 && f.fixedLength(bound)
+}
+
+// fixedLength reports whether e is len(v) of a local string or slice v
+// that no statement replaces and no other code can write.
+func (f *finder) fixedLength(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return false
+	}
+	fun, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	if b, ok := f.info.Uses[fun].(*types.Builtin); !ok || b.Name() != "len" {
+		return false
+	}
+	v, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := f.info.Uses[v]
+	if obj == nil || !f.local(obj) {
+		return false
+	}
+	switch u := obj.Type().Underlying().(type) {
+	case *types.Slice:
+	case *types.Basic:
+		if u.Info()&types.IsString == 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	l := f.facts()
+	return !l.replaced[obj] && !l.exposed[obj]
 }
 
 // leastOf reports whether least is a constant that no value of other is

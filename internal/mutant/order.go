@@ -37,6 +37,12 @@ type locals struct {
 	// steps holds the post statements of the for statements that declare
 	// a variable of ranged, which are no writes that could make it negative.
 	steps map[ast.Stmt]bool
+	// replaced holds the variables that a statement sets as a whole, which
+	// s[i] = v does not do to s.
+	replaced map[types.Object]bool
+	// bounds holds, by the counter in its condition, the for statements
+	// that count a variable of ranged up to a bound.
+	bounds map[ast.Expr]*ast.ForStmt
 }
 
 // local reports whether obj is a variable declared in a function.
@@ -50,7 +56,7 @@ func (f *finder) facts() *locals {
 	if f.vars != nil {
 		return f.vars
 	}
-	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}}
+	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}}
 	f.vars = l
 	expose := func(e ast.Expr) {
 		if id := base(e); id != nil {
@@ -108,31 +114,46 @@ func (f *finder) write(l *locals, n ast.Node) {
 			}
 		}
 	case *ast.AssignStmt:
-		if !l.steps[n] {
-			set = n.Lhs
-		}
+		set = n.Lhs
 	case *ast.IncDecStmt:
 		if !l.steps[n] {
 			set = []ast.Expr{n.X}
 		}
-	case *ast.ForStmt:
-		if obj := f.counter(n); obj != nil {
-			l.ranged[obj] = true
-			l.steps[n.Post] = true
-		}
-	case *ast.RangeStmt:
-		set = []ast.Expr{n.Key, n.Value}
-		if key, ok := n.Key.(*ast.Ident); ok && n.Tok == token.DEFINE && indexed(f.info.TypeOf(n.X)) {
-			l.ranged[f.info.Defs[key]] = true
-		}
+	case *ast.ForStmt, *ast.RangeStmt:
+		set = f.loop(l, n)
 	}
 	for _, e := range set {
 		if id := base(e); id != nil {
 			if obj := f.info.Uses[id]; obj != nil {
 				l.written[obj] = true
+				if ast.Unparen(e) == ast.Expr(id) {
+					l.replaced[obj] = true
+				}
 			}
 		}
 	}
+}
+
+// loop notes in l the index or the counter that the for or range statement
+// n declares and that it alone sets, and returns what a range statement
+// sets.
+func (f *finder) loop(l *locals, n ast.Node) []ast.Expr {
+	switch n := n.(type) {
+	case *ast.ForStmt:
+		if obj := f.counter(n); obj != nil {
+			l.ranged[obj] = true
+			l.steps[n.Post] = true
+			if cond, ok := ast.Unparen(n.Cond).(*ast.BinaryExpr); ok {
+				l.bounds[cond.X], l.bounds[cond.Y] = n, n
+			}
+		}
+	case *ast.RangeStmt:
+		if key, ok := n.Key.(*ast.Ident); ok && n.Tok == token.DEFINE && indexed(f.info.TypeOf(n.X)) {
+			l.ranged[f.info.Defs[key]] = true
+		}
+		return []ast.Expr{n.Key, n.Value}
+	}
+	return nil
 }
 
 // counter returns the variable that n declares as i := c with a constant c
@@ -140,28 +161,34 @@ func (f *finder) write(l *locals, n ast.Node) {
 // nil. Below a bound, i++ cannot take i past the greatest value of its
 // type, as i += 3 can.
 func (f *finder) counter(n *ast.ForStmt) types.Object {
-	init, ok := n.Init.(*ast.AssignStmt)
-	if !ok || init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
-		return nil
-	}
-	id, ok := init.Lhs[0].(*ast.Ident)
-	if v := f.info.Types[init.Rhs[0]].Value; !ok || v == nil || v.Kind() != constant.Int || constant.Sign(v) < 0 {
-		return nil
-	}
-	obj := f.info.Defs[id]
+	obj := f.declared(n.Init)
 	is := func(e ast.Expr) bool {
 		use, ok := ast.Unparen(e).(*ast.Ident)
-		return ok && obj != nil && f.info.Uses[use] == obj
+		return ok && f.info.Uses[use] == obj
 	}
 	post, ok := n.Post.(*ast.IncDecStmt)
-	if !ok || post.Tok != token.INC || !is(post.X) {
+	if obj == nil || !ok || post.Tok != token.INC || !is(post.X) {
 		return nil
 	}
 	cond, ok := ast.Unparen(n.Cond).(*ast.BinaryExpr)
-	if !ok || !(cond.Op == token.LSS && is(cond.X) || cond.Op == token.GTR && is(cond.Y)) {
+	if ok && (cond.Op == token.LSS && is(cond.X) || cond.Op == token.GTR && is(cond.Y)) {
+		return obj
+	}
+	return nil
+}
+
+// declared returns the variable that init declares as i := c with an
+// integer constant c not below zero, or nil.
+func (f *finder) declared(init ast.Stmt) types.Object {
+	a, ok := init.(*ast.AssignStmt)
+	if !ok || a.Tok != token.DEFINE || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
 		return nil
 	}
-	return obj
+	id, ok := a.Lhs[0].(*ast.Ident)
+	if v := f.info.Types[a.Rhs[0]].Value; !ok || v == nil || v.Kind() != constant.Int || constant.Sign(v) < 0 {
+		return nil
+	}
+	return f.info.Defs[id]
 }
 
 // indexed reports whether a range over a value of type t counts from zero:

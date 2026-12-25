@@ -350,3 +350,77 @@ func g(n int, start int8) (r []bool) {
 		}
 	}
 }
+
+// TestFindLeavesOutTheBoundOfACountedLoop: a counter that starts at zero
+// and grows by one reaches a length that does not change before it passes
+// it, so i != len(s) stops the loop where i < len(s) does. Not so when the
+// loop sets the counter or what it measures, or starts past the bound.
+func TestFindLeavesOutTheBoundOfACountedLoop(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s, cut []int, str string, m map[int]int, n int) (r int) {
+	for i := 0; i < len(s); i++ {
+		s[i] = i
+	}
+	for i := 0; len(str) > i; i++ {
+		r++
+	}
+	for i := 2; i < 10; i++ {
+		r++
+	}
+	for i := 0; i < len(cut); i++ {
+		cut = cut[1:]
+	}
+	for i := 0; i < len(m); i++ {
+		delete(m, i)
+	}
+	for i := 0; i < n; i++ {
+		r++
+	}
+	for i := 3; i < len(s); i++ {
+		r++
+	}
+	for i := 0; i < len(str); i++ {
+		i += r
+	}
+	for i := 11; i < 10; i++ {
+		r++
+	}
+	for i := 0; i <= len(str); i++ {
+		r++
+	}
+	return r
+}
+
+func g(s []int) (r int) {
+	grow := func() { s = append(s, 1) }
+	for i := 0; i < len(s); i++ {
+		grow()
+	}
+	return r
+}
+`
+	all := "!= <= == > >="
+	want := map[int]string{
+		4:  "<= == > >=",
+		7:  "< <= == >=",
+		10: "<= == > >=",
+		13: all,
+		16: all,
+		19: all,
+		22: all,
+		25: all,
+		28: all,
+		31: "!= < == > >=",
+		39: all,
+	}
+	got := lineMutants(t, src, ReplaceComparisons)
+	for line, w := range want {
+		// The i++ of the line gets a mutant too.
+		tos := slices.DeleteFunc(got[line], func(to string) bool { return to == "--" })
+		if g := strings.Join(tos, " "); g != w {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
+}
