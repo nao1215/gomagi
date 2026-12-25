@@ -2341,7 +2341,7 @@ func TestSettleRunsTheTestsSetApart(t *testing.T) { //nolint:tparallel // t.Para
 			u := scriptUnit(bins[i], []string{"TestA", "TestB"}, []int{0})
 			u.apart = []int{1}
 			res := Mutant{ID: 1, Status: Lived}
-			if err := newRunner(Options{}, "", 1).settle(context.Background(), u, job{site: 0, m: mutant.Mutant{ID: 1}}, &res); err != nil {
+			if err := newRunner(Options{}, "", 1).settle(context.Background(), u, job{site: 0, m: mutant.Mutant{ID: 1}}, &res, false); err != nil {
 				t.Fatal(err)
 			}
 			if res.Status != Killed || res.SuiteOnly != c.suiteOnly {
@@ -3707,5 +3707,41 @@ func TestRunReportsAMutantWhenTheWholeSuiteDecidedIt(t *testing.T) {
 	// of Slow after it ran for the one of Quick.
 	if gap := slow.Sub(quick); gap < 300*time.Millisecond {
 		t.Errorf("the mutant of Quick was reported %s before the one of Slow, want over a second", gap)
+	}
+}
+
+// TestRunRunsTheSuiteOnceForASurvivorWithCollidingTests: a mutant that the
+// covering tests let live runs the whole suite alone, colliding tests
+// included. Until it ran only that, the suite without the colliding tests
+// ran for it first, on gin for every one of a thousand survivors.
+func TestRunRunsTheSuiteOnceForASurvivorWithCollidingTests(t *testing.T) {
+	dir := copyFixture(t, "apartsuite")
+	log := filepath.Join(t.TempDir(), "ran")
+	t.Setenv("APARTSUITE_LOG", log)
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, WholeSuite: true, copyDelay: 2 * time.Second, checkCollisions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(log) // #nosec G304 -- a file of the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := map[string]int{}
+	for id := range strings.FieldsSeq(string(raw)) {
+		ran[id]++
+	}
+	lived := 0
+	for _, m := range pkgs[0].Mutants {
+		if m.Status != Lived {
+			continue
+		}
+		lived++
+		// TestDouble does not cover Cap, so only the suite runs it.
+		if n := ran[strconv.Itoa(m.ID)]; n != 1 {
+			t.Errorf("TestDouble ran %d times with the mutant at %s, want once", n, place(m))
+		}
+	}
+	if lived != 1 {
+		t.Errorf("%d mutants lived, want the boundary of Cap alone", lived)
 	}
 }
