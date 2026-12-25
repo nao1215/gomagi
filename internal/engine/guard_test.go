@@ -569,14 +569,14 @@ func TestGuardRestoresThePermissionsOfADirectory(t *testing.T) {
 	write(t, filepath.Join(root, "p.go"), "package p\n")
 	dir := filepath.Join(root, "testdata", "d")
 	write(t, filepath.Join(dir, "f.txt"), "x\n")
-	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // G302: the fixture's own directory.
+	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- the fixture's own directory.
 		t.Fatal(err)
 	}
 	g, err := snapshot(root, t.TempDir(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: a directory, which needs its x bit.
+	if err := os.Chmod(dir, 0o700); err != nil { // #nosec G302 -- a directory, which needs its x bit.
 		t.Fatal(err)
 	}
 	got, err := g.undo()
