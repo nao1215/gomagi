@@ -307,3 +307,39 @@ func f(z complex128) int {
 		t.Errorf("got %v\nwant %v", got, want)
 	}
 }
+
+// TestFindSwitchesTheCountOfAShift: a constant count of a shift is untyped,
+// and uint holds every count, so the shared binary can switch it. A
+// constant shifted takes its type from the count's context and stays on
+// the one-at-a-time path.
+func TestFindSwitchesTheCountOfAShift(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(b []byte, n uint32) (uint32, int) {
+	n <<= 3
+	return uint32(b[0])<<16 | n, 1 << 4
+}
+`
+	want := map[string]struct {
+		fallback bool
+		typeArg  string
+	}{"3": {false, "uint"}, "16": {false, "uint"}}
+	seen := 0
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
+		w, ok := want[s.Text]
+		if s.Shape == ShapeNumber && s.Text == "4" && !s.Fallback {
+			t.Error("the count of a constant shifted is switched")
+		}
+		if s.Shape != ShapeNumber || !ok {
+			continue
+		}
+		seen++
+		if s.Fallback != w.fallback || s.TypeArg != w.typeArg {
+			t.Errorf("count %s: fallback %t with type %q, want %t with %q", s.Text, s.Fallback, s.TypeArg, w.fallback, w.typeArg)
+		}
+	}
+	if seen != len(want) {
+		t.Errorf("found %d of the %d counts", seen, len(want))
+	}
+}

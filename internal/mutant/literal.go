@@ -103,7 +103,7 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 	}
 	s := f.newSite(ShapeNumber, n.Kind, n.Pos(), n.End(), n.Pos())
 	s.Text = n.Value
-	f.nameResult(&s, n)
+	f.nameNumber(&s, n, stack)
 	one := constant.MakeInt64(1)
 	for _, op := range []token.Token{token.ADD, token.SUB} {
 		v := constant.BinaryOp(tv.Value, op, one)
@@ -127,6 +127,33 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 	// range, does not compile, though it runs in the switched binary.
 	s.CheckEach = checkedPlace(n, stack)
 	return s, len(s.Mutants) > 0
+}
+
+// nameNumber names the type of the number literal n as nameResult does,
+// and uint for the count of a shift, whose own type is untyped.
+func (f *finder) nameNumber(s *Site, n *ast.BasicLit, stack []ast.Node) {
+	f.nameResult(s, n)
+	if s.Fallback && f.shiftCount(n, stack) {
+		s.Fallback, s.TypeArg = false, "uint"
+	}
+}
+
+// shiftCount reports whether the integer literal n is the count of a shift
+// of a value that is no constant. The count is untyped, which no helper
+// can return, but a uint holds every count a shift accepts and shifts the
+// value as the untyped constant does. A constant shifted takes its type
+// from where the shift stands, which a typed count would change.
+func (f *finder) shiftCount(n *ast.BasicLit, stack []ast.Node) bool {
+	if n.Kind != token.INT || !holdsValue(types.Typ[types.Uint], constant.BinaryOp(f.info.Types[n].Value, token.ADD, constant.MakeInt64(1))) {
+		return false
+	}
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.BinaryExpr:
+		return shift(p.Op) && p.Y == n && f.info.Types[p.X].Value == nil
+	case *ast.AssignStmt:
+		return (p.Tok == token.SHL_ASSIGN || p.Tok == token.SHR_ASSIGN) && len(p.Rhs) == 1 && p.Rhs[0] == n
+	}
+	return false
 }
 
 // zeroable reports whether the float literal n can become 0.0: it does not
