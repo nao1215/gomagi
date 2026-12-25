@@ -252,6 +252,16 @@ var prefixes = map[float64]string{
 	-3: "m",
 	3:  "k",
 }
+
+var halves = map[float64]int{
+	2.5: 1,
+	0:   2,
+}
+
+var near = map[float32]int{
+	1.00000001: 1,
+	0:          2,
+}
 `
 	// What the key that starts each line becomes, by line.
 	got := map[int][]string{}
@@ -272,6 +282,12 @@ var prefixes = map[float64]string{
 		12: {"7 + 1", "7 - 1"},
 		// A key of a float type is an integer inside the minus sign.
 		17: {"3 + 1", "3 - 1"},
+		// 2.5 made zero would be the 0 below it.
+		21: {"2.5 + 1", "2.5 - 1"},
+		22: {"0 + 1"},
+		// As a float32 the key is 1, and 1.00000001 - 1 is still no zero.
+		// The 0 below it made 1 would be this key.
+		26: {"1.00000001 + 1", "1.00000001 - 1"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %v\nwant %v", got, want)

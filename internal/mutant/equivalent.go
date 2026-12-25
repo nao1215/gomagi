@@ -84,23 +84,38 @@ func (f *finder) sameComparisons(x, y ast.Expr) [][]token.Token {
 func (f *finder) countsTo(i, bound ast.Expr) bool {
 	l := f.facts()
 	loop := l.bounds[i]
-	if loop == nil || loop != l.bounds[bound] || !f.neverNegative(i) {
+	if loop == nil || loop != l.bounds[bound] {
 		return false
 	}
-	init, ok := loop.Init.(*ast.AssignStmt)
-	if !ok || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
-		return false
-	}
-	counter, ok := init.Lhs[0].(*ast.Ident)
-	use, isUse := ast.Unparen(i).(*ast.Ident)
-	start := f.info.Types[init.Rhs[0]].Value
-	if !ok || !isUse || f.info.Uses[use] != f.info.Defs[counter] || start == nil {
+	start := f.startOf(l, loop, i)
+	if start == nil {
 		return false
 	}
 	if end := f.info.Types[bound].Value; end != nil {
 		return end.Kind() == constant.Int && constant.Compare(start, token.LEQ, end)
 	}
 	return constant.Sign(start) == 0 && f.fixedLength(bound)
+}
+
+// startOf returns the constant that loop starts its counter i at, or nil
+// when i is not its counter or something besides its post statement sets
+// i: an unsigned counter, or one that only grows, is never below zero and
+// can still skip the bound.
+func (f *finder) startOf(l *locals, loop *ast.ForStmt, i ast.Expr) constant.Value {
+	init, ok := loop.Init.(*ast.AssignStmt)
+	if !ok || len(init.Lhs) != 1 || len(init.Rhs) != 1 {
+		return nil
+	}
+	counter, ok := init.Lhs[0].(*ast.Ident)
+	use, isUse := ast.Unparen(i).(*ast.Ident)
+	if !ok || !isUse {
+		return nil
+	}
+	obj := f.info.Defs[counter]
+	if obj == nil || f.info.Uses[use] != obj || !l.ranged[obj] || l.written[obj] || l.exposed[obj] {
+		return nil
+	}
+	return f.info.Types[init.Rhs[0]].Value
 }
 
 // fixedLength reports whether e is len(v) of a local string or slice v
@@ -168,8 +183,8 @@ func (f *finder) constantInt(e ast.Expr, v int64) bool {
 }
 
 // neverNegative reports whether e is a length, a capacity, a value of an
-// unsigned type or the index of a range statement that nothing else sets,
-// and no constant.
+// unsigned type, the index of a range statement that nothing else sets or
+// a counter that only grows, and no constant.
 func (f *finder) neverNegative(e ast.Expr) bool {
 	tv := f.info.Types[e]
 	if tv.Value != nil || tv.Type == nil {
@@ -181,7 +196,10 @@ func (f *finder) neverNegative(e ast.Expr) bool {
 	if id, ok := ast.Unparen(e).(*ast.Ident); ok {
 		obj := f.info.Uses[id]
 		l := f.facts()
-		return obj != nil && l.ranged[obj] && !l.written[obj] && !l.exposed[obj]
+		if obj == nil || !f.local(obj) || l.exposed[obj] {
+			return false
+		}
+		return l.ranged[obj] && !l.written[obj] || f.onlyGrows(l, obj)
 	}
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
@@ -193,6 +211,17 @@ func (f *finder) neverNegative(e ast.Expr) bool {
 	}
 	b, ok := f.info.Uses[id].(*types.Builtin)
 	return ok && (b.Name() == "len" || b.Name() == "cap")
+}
+
+// onlyGrows reports whether obj is an int or an int64 that starts at zero or
+// at a constant above it and that only v++ sets. A narrower type could
+// pass its greatest value.
+func (f *finder) onlyGrows(l *locals, obj types.Object) bool {
+	b, ok := obj.Type().Underlying().(*types.Basic)
+	if !ok || (b.Kind() != types.Int && b.Kind() != types.Int64) {
+		return false
+	}
+	return (l.started[obj] || l.bare[obj]) && !l.reset[obj]
 }
 
 // zeroVariable reports whether e names a local variable declared without a

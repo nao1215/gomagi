@@ -3623,6 +3623,9 @@ func TestOrderCoveringKeepsTheOrderOfTestsThatReportTheSameTime(t *testing.T) {
 	for _, duration := range [][]time.Duration{
 		{3 * time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond},
 		{2 * time.Millisecond, 4 * time.Millisecond, 3 * time.Millisecond},
+		// Two milliseconds apart on either side of a round number.
+		{101 * time.Millisecond, 99 * time.Millisecond, 100 * time.Millisecond},
+		{99 * time.Millisecond, 101 * time.Millisecond, 199 * time.Millisecond},
 	} {
 		u := &unit{
 			took:     []time.Duration{0, 0, 0},
