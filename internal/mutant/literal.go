@@ -110,7 +110,7 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 		switch {
 		case op == token.SUB && constant.Sign(tv.Value) == 0:
 		case op == token.SUB && divisor(n, stack) && constant.Compare(tv.Value, token.EQL, one):
-		case !holdsValue(f.info.TypeOf(n), v):
+		case !holdsValue(f.info.TypeOf(n), v) || f.pastArray(n, stack, v):
 		case f.otherCase(n, stack, f.written(n, op, one)):
 		default:
 			s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: op})
@@ -127,6 +127,53 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 	// range, does not compile, though it runs in the switched binary.
 	s.CheckEach = checkedPlace(n, stack)
 	return s, len(s.Mutants) > 0
+}
+
+// pastArray reports whether v, a value the literal n becomes, is an index
+// or a bound that its array, pointer to an array or constant string does
+// not have, or a bound on the wrong side of the other one. None compiles.
+func (f *finder) pastArray(n *ast.BasicLit, stack []ast.Node, v constant.Value) bool {
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.IndexExpr:
+		size, ok := f.fixedLen(p.X)
+		return ok && p.Index == n && constant.Compare(v, token.GEQ, size)
+	case *ast.SliceExpr:
+		if size, ok := f.fixedLen(p.X); ok && constant.Compare(v, token.GTR, size) {
+			return true
+		}
+		// The bounds of a slice are in order: low, high, max.
+		bounds := []ast.Expr{p.Low, p.High, p.Max}
+		at := slices.Index(bounds, ast.Expr(n))
+		for i, b := range bounds {
+			if b == nil || i == at || f.info.Types[b].Value == nil {
+				continue
+			}
+			if other := f.info.Types[b].Value; (i < at && constant.Compare(v, token.LSS, other)) || (i > at && constant.Compare(v, token.GTR, other)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fixedLen returns the length of x when the compiler knows it: x is an
+// array, a pointer to one or a constant string.
+func (f *finder) fixedLen(x ast.Expr) (constant.Value, bool) {
+	tv := f.info.Types[x]
+	if tv.Type == nil {
+		return nil, false
+	}
+	if tv.Value != nil && tv.Value.Kind() == constant.String {
+		return constant.MakeInt64(int64(len(constant.StringVal(tv.Value)))), true
+	}
+	t := types.Unalias(tv.Type).Underlying()
+	if ptr, ok := t.(*types.Pointer); ok {
+		t = types.Unalias(ptr.Elem()).Underlying()
+	}
+	if a, ok := t.(*types.Array); ok {
+		return constant.MakeInt64(a.Len()), true
+	}
+	return nil, false
 }
 
 // nameNumber names the type of the number literal n as nameResult does,
