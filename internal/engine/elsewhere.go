@@ -230,7 +230,7 @@ func (r *runner) measureTester(ctx context.Context, path string) {
 		return
 	}
 	// Every package has finished, so its notes go out at once.
-	u := &unit{rank: len(r.loaded), pool: r.pool, stall: r.stall, pkg: p, original: map[string]string{}}
+	u := &unit{rank: len(r.loaded), pool: r.pool, stall: r.stall, pkg: p, original: map[string]string{}, narrowed: r.opts.Include != nil}
 	u.work = filepath.Join(r.tmp, "tester"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
 	if err := os.MkdirAll(u.work, 0o750); err != nil {
 		return
