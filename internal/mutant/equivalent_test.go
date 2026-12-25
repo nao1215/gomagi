@@ -141,3 +141,44 @@ func TestFindLeavesOutTheZeroReturnOfAZeroVariable(t *testing.T) {
 		}
 	}
 }
+
+// TestFindLeavesOutLoopControlAtTheEndOfALoopBody: a break in a switch or
+// select leaves that statement, and when nothing follows it in the loop
+// body the next iteration starts, as after a continue. Swapping the two
+// there gives the same program.
+func TestFindLeavesOutLoopControlAtTheEndOfALoopBody(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"a break and a continue in the last switch", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tn++\n\t\t\tbreak\n\t\tcase x < 0:\n\t\t\tcontinue\n\t\t}\n\t}", 0},
+		{"a break under an if in a case", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tif x == 3 {\n\t\t\t\tbreak\n\t\t\t}\n\t\t\tn++\n\t\t}\n\t}", 0},
+		{"a statement after the switch", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tcontinue\n\t\t}\n\t\tn++\n\t}", 1},
+		{"the last select", "for range xs {\n\t\tselect {\n\t\tcase v := <-ch:\n\t\t\tn += v\n\t\t\tbreak\n\t\tdefault:\n\t\t\tcontinue\n\t\t}\n\t}", 0},
+		{"a switch that ends an if that ends the body", "for _, x := range xs {\n\t\tn++\n\t\tif x > 0 {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tbreak\n\t\t\t}\n\t\t} else {\n\t\t\tswitch x {\n\t\t\tcase -1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\t}\n\t}", 0},
+		{"a statement after the if", "for _, x := range xs {\n\t\tif x > 0 {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tn++\n\t}", 1},
+		{"a switch that ends a case of the last switch", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\tdefault:\n\t\t\tn++\n\t\t}\n\t}", 0},
+		{"a statement after the inner switch", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tn++\n\t\t}\n\t}", 1},
+		{"the last switch of an inner loop", "for range xs {\n\t\tfor _, x := range xs {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tn++\n\t}", 0},
+		{"a break of the loop itself", "for _, x := range xs {\n\t\tif x > 0 {\n\t\t\tbreak\n\t\t}\n\t}", 1},
+		{"a labeled switch", "for _, x := range xs {\n\tsw:\n\t\tswitch x {\n\t\tcase 1:\n\t\t\tbreak\n\t\tcase 2:\n\t\t\tbreak sw\n\t\t}\n\t}", 0},
+		{"a switch in the post statement's loop", "for i := 0; i < len(xs); i++ {\n\t\tswitch xs[i] {\n\t\tcase 1:\n\t\t\tcontinue\n\t\t}\n\t}", 0},
+		{"a switch in a function literal, not in its loop", "for range xs {\n\t\tfunc() {\n\t\t\tfor _, x := range xs {\n\t\t\t\tswitch x {\n\t\t\t\tcase 1:\n\t\t\t\t\tbreak\n\t\t\t\t}\n\t\t\t\tn++\n\t\t\t}\n\t\t}()\n\t}", 1},
+	}
+	for _, c := range cases {
+		src := "package p\n\nfunc f(xs []int, ch chan int) int {\n\tn := 0\n\t" + c.body + "\n\treturn n\n}\n"
+		got := 0
+		for _, s := range find(t, src) {
+			for _, m := range s.Mutants {
+				if m.Kind == InvertLoopCtrl {
+					got++
+				}
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: %d INVERT_LOOPCTRL mutants, want %d, in:\n%s", c.name, got, c.want, src)
+		}
+	}
+}
