@@ -3718,9 +3718,14 @@ func TestRunRunsTheSuiteOnceForASurvivorWithCollidingTests(t *testing.T) {
 	dir := copyFixture(t, "apartsuite")
 	log := filepath.Join(t.TempDir(), "ran")
 	t.Setenv("APARTSUITE_LOG", log)
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, WholeSuite: true, copyDelay: 2 * time.Second, checkCollisions: true})
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 4, MemoryLimit: 1 << 30, WholeSuite: true, Observer: &progress, copyDelay: 2 * time.Second, checkCollisions: true})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Without a colliding test the suite runs once anyway.
+	if p := progress.String(); !strings.Contains(p, "TestCap failed beside") {
+		t.Fatalf("TestCap was not found to collide:\n%s", p)
 	}
 	raw, err := os.ReadFile(log) // #nosec G304 -- a file of the test's own directory
 	if err != nil {

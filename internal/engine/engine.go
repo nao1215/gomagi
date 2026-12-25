@@ -3439,7 +3439,7 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant, first 
 	}
 	if outcome(res, run) {
 		res.SuiteOnly = res.Status == Killed && !u.anyCovers(j.site, res.KilledBy)
-		if first && !u.apartCovers(j.site, res.KilledBy) {
+		if first && res.Status == Killed && !u.apartCovers(j.site, res.KilledBy) {
 			res.SuiteOnly = true
 		}
 	}
