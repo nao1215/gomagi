@@ -332,6 +332,9 @@ func g(x uint32, uint int) uint32 {
 	seen := 0
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
 		w, ok := want[s.Text]
+		if s.Shape == ShapeNumber && s.Text == "4" {
+			t.Error("the count of a constant shift is a site of its own")
+		}
 		if s.Shape != ShapeNumber || !ok {
 			continue
 		}
