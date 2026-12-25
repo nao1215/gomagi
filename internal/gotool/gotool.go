@@ -44,7 +44,7 @@ func OverlayEnv(path string) string {
 func goFlags(flags string) []string {
 	var out []string
 	for flags = strings.TrimSpace(flags); flags != ""; flags = strings.TrimSpace(flags) {
-		end := strings.IndexAny(flags, " \t")
+		end := strings.IndexAny(flags, " \t\n\r")
 		if q := flags[0]; q == '\'' || q == '"' {
 			if i := strings.IndexByte(flags[1:], q); i >= 0 {
 				end = i + 2

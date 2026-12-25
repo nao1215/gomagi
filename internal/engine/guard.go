@@ -128,6 +128,9 @@ func (g *guard) sameAgain(rel string, e entry, d fs.DirEntry, u *undone) error {
 		return nil //nolint:nilerr // gone since the walk listed it; there is nothing to compare.
 	}
 	switch {
+	case e.dir && g.foreign[rel]:
+		// The directory of another package or module, whose own run puts
+		// it back: its tests may be running now.
 	case e.dir && info.Mode()&chmodBits != e.mode&chmodBits:
 		// The owner can write in it until what is in it is put back and
 		// what appeared in it is removed.

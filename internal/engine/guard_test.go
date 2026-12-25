@@ -643,3 +643,33 @@ func TestGuardRestoresAReadOnlyDirectoryAfterWhatIsInIt(t *testing.T) {
 		t.Errorf("the directory has mode %v (%v), want 0500", info.Mode().Perm(), err)
 	}
 }
+
+// TestGuardLeavesThePermissionsOfAnotherPackage: the directory of a
+// package below belongs to that package's run, whose tests may be running
+// when this one cleans up.
+func TestGuardLeavesThePermissionsOfAnotherPackage(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows keeps no permission bits for a directory")
+	}
+	root := t.TempDir()
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	sub := filepath.Join(root, "sub")
+	write(t, filepath.Join(sub, "sub.go"), "package sub\n")
+	if err := os.Chmod(sub, 0o755); err != nil { // #nosec G302 -- the fixture's own directory.
+		t.Fatal(err)
+	}
+	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sub, 0o700); err != nil { // #nosec G302 -- a directory, which needs its x bit.
+		t.Fatal(err)
+	}
+	if _, err := g.undo(); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(sub); err != nil || info.Mode().Perm() != 0o700 {
+		t.Errorf("the directory of the other package has mode %v (%v), want it left at 0700", info.Mode().Perm(), err)
+	}
+}
