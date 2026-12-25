@@ -1214,13 +1214,13 @@ func TestMutantRunRepeatsOnlyTheTestsThatFailed(t *testing.T) { //nolint:tparall
 		runs   []string
 	}{
 		{"a test that fails again alone kills after one more run of it alone", "TestAlways", false, []string{
-			"-test.count=1 -test.failfast",
-			"-test.count=1 -test.run ^(TestAlways)$",
+			"-test.count=1 -test.paniconexit0 -test.failfast",
+			"-test.count=1 -test.paniconexit0 -test.run ^(TestAlways)$",
 		}},
 		{"a test that passes alone kills when the first run's tests fail again", "TestOrder", false, []string{
-			"-test.count=1 -test.failfast",
-			"-test.count=1 -test.run ^(TestOrder)$",
-			"-test.count=1 -test.failfast",
+			"-test.count=1 -test.paniconexit0 -test.failfast",
+			"-test.count=1 -test.paniconexit0 -test.run ^(TestOrder)$",
+			"-test.count=1 -test.paniconexit0 -test.failfast",
 		}},
 	}
 	bins := make([]string, len(cases))
@@ -2181,7 +2181,7 @@ func TestEvaluateRunsTheSuiteOnlyForAMutantTheCoveringTestsLetLive(t *testing.T)
 		t.Skip("the script needs a POSIX shell")
 	}
 	// The whole suite runs with -test.failfast and no -test.run.
-	const suite = `"1 -test.count=1 -test.failfast"`
+	const suite = `"1 -test.count=1 -test.paniconexit0 -test.failfast"`
 	cases := []struct {
 		name      string
 		rules     string
@@ -2271,7 +2271,7 @@ func TestMutateReportsEachMutantOnce(t *testing.T) {
 	// runs only in the whole suite of settle.
 	bin := mutantScript(t, `"1 "*) `+failing("TestA")+`;;
 "2 "*-test.skip*) ;;
-"2 "*TestB*|"2 -test.count=1 -test.failfast") `+failing("TestB")+";;")
+"2 "*TestB*|"2 -test.count=1 -test.paniconexit0 -test.failfast") `+failing("TestB")+";;")
 	u := scriptUnit(bin, []string{"TestA", "TestB"}, []int{0}, []int{0}, []int{0}, nil, nil)
 	for i, m := range []mutant.Mutant{{ID: 1}, {ID: 2}, {ID: 3}, {ID: 4}, {ID: 5, NotViable: true}} {
 		u.sites[i].Mutants = []mutant.Mutant{m}
@@ -2790,9 +2790,9 @@ func TestSuiteRunSelectsTheStarters(t *testing.T) {
 		starters []int
 		want     []string
 	}{
-		{"the whole suite", true, nil, []string{"-test.count=1", "-test.failfast"}},
-		{"the whole suite even with starters", true, []int{1}, []string{"-test.count=1", "-test.failfast"}},
-		{"only the starters", false, []int{1}, []string{"-test.count=1", "-test.run", "^(TestB)$", "-test.failfast"}},
+		{"the whole suite", true, nil, []string{"-test.count=1", "-test.paniconexit0", "-test.failfast"}},
+		{"the whole suite even with starters", true, []int{1}, []string{"-test.count=1", "-test.paniconexit0", "-test.failfast"}},
+		{"only the starters", false, []int{1}, []string{"-test.count=1", "-test.paniconexit0", "-test.run", "^(TestB)$", "-test.failfast"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

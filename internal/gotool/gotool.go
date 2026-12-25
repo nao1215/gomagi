@@ -321,9 +321,14 @@ type Selection struct {
 	Timeout time.Duration
 }
 
-// Args returns the test binary flags of s.
+// Args returns the test binary flags of s, with the two the go command
+// adds to a binary it runs: an os.Exit(0) inside a test fails it, and a
+// -short in GOFLAGS reaches the tests.
 func (s Selection) Args() []string {
-	args := []string{"-test.count=1"}
+	args := []string{"-test.count=1", "-test.paniconexit0"}
+	if shortAsked(os.Getenv("GOFLAGS")) {
+		args = append(args, "-test.short")
+	}
 	if len(s.Only) > 0 {
 		args = append(args, "-test.run", exactly(s.Only))
 	}
@@ -343,6 +348,25 @@ func (s Selection) Args() []string {
 		args = append(args, "-test.timeout="+s.Timeout.String())
 	}
 	return args
+}
+
+// shortAsked reports whether goflags, the value of GOFLAGS, asks for
+// -short. The last of several decides, as for the go command.
+func shortAsked(goflags string) bool {
+	short := false
+	for f := range strings.FieldsSeq(goflags) {
+		name, value, set := strings.Cut(strings.TrimLeft(f, "-"), "=")
+		if name != "short" || !strings.HasPrefix(f, "-") {
+			continue
+		}
+		short = true
+		if set {
+			if b, err := strconv.ParseBool(value); err == nil {
+				short = b
+			}
+		}
+	}
+	return short
 }
 
 // exactly is the -test.run expression that matches the top-level tests
