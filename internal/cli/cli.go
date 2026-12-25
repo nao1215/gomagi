@@ -370,10 +370,21 @@ func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 	code := f.judgeScore(stderr, t)
 	if t.Killed+t.Lived+t.TimedOut+t.NotCovered > 0 {
 		if coverage := t.Coverage(); coverage < f.minCoverage {
-			code = diagnose(stderr, ExitThreshold, fmt.Sprintf("mutant coverage %.2f%% is below --min-coverage %.2f%%", coverage, f.minCoverage))
+			code = diagnose(stderr, ExitThreshold, "mutant coverage "+below(coverage, f.minCoverage, "--min-coverage"))
 		}
 	}
 	return code
+}
+
+// below says that got is below the threshold flag sets, with two digits
+// after the point, or as many more as it takes to tell the two apart.
+func below(got, threshold float64, flag string) string {
+	for digits := 2; ; digits++ {
+		g, t := strconv.FormatFloat(got, 'f', digits, 64), strconv.FormatFloat(threshold, 'f', digits, 64)
+		if g != t || digits == 9 {
+			return g + "% is below " + flag + " " + t + "%"
+		}
+	}
 }
 
 // judgeScore applies --min-score. A run in which no mutant was killed or
@@ -395,7 +406,7 @@ func (f *runFlags) judgeScore(stderr io.Writer, t report.Totals) int {
 		return exitAfter(printTo(stderr, "gomagi: no mutant was killed or lived; --min-score has nothing to judge\n"), ExitOK)
 	}
 	if score := t.Score(); score < f.minScore {
-		return diagnose(stderr, ExitThreshold, fmt.Sprintf("mutation score %.2f%% is below --min-score %.2f%%", score, f.minScore))
+		return diagnose(stderr, ExitThreshold, "mutation score "+below(score, f.minScore, "--min-score"))
 	}
 	return ExitOK
 }
