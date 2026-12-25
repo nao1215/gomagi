@@ -3832,3 +3832,42 @@ func TestRunSettlesACollidingTestThatStartsTheCommand(t *testing.T) {
 		}
 	}
 }
+
+// TestRunReachesCodeOnlyTheBuiltCommandRuns: when no test calls Double in
+// the test process, only the command TestBinary builds runs it. The
+// profile of the test binary shows nothing there, and the mutant was NOT
+// COVERED though the test fails with it.
+func TestRunReachesCodeOnlyTheBuiltCommandRuns(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "builds")
+	path := filepath.Join(dir, "main_test.go")
+	src, err := os.ReadFile(path) // #nosec G304 -- a file of the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := strings.Index(string(src), "func TestDouble")
+	to := strings.Index(string(src), "func TestBinary")
+	if from < 0 || to < from {
+		t.Fatal("the fixture has no TestDouble before TestBinary")
+	}
+	if err := os.WriteFile(path, append(src[:from:from], src[to:]...), 0o600); err != nil { // #nosec G703 -- a file of the test's own directory
+		t.Fatal(err)
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range pkgs[0].Mutants {
+		if place(m) != "13:35 ARITHMETIC_BASE" {
+			continue
+		}
+		found = true
+		if m.Status != Killed || !reflect.DeepEqual(m.KilledBy, []string{"TestBinary"}) {
+			t.Errorf("the mutant is %v by %v, want killed by TestBinary", m.Status, m.KilledBy)
+		}
+	}
+	if !found {
+		t.Error("the mutant of Double is missing")
+	}
+}
