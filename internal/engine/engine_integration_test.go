@@ -935,3 +935,26 @@ func TestRunCountsWhatGoTestWouldWhenTestMainHidesTheResult(t *testing.T) {
 		t.Errorf("got %v, want only %s to live", got, k)
 	}
 }
+
+// TestRunLetsLiveAMutantThatOnlyFailsOnWhatEarlierRunsLeft: a serving
+// process keeps the package variables earlier runs wrote. A mutant that
+// empties Reset fails TestAdd there and passes it in a process of its own,
+// where the total starts at zero, as it does under go test.
+func TestRunLetsLiveAMutantThatOnlyFailsOnWhatEarlierRunsLeft(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "resetstate", Options{Enable: []mutant.Kind{mutant.RemoveCalls, mutant.RemoveAssignments}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Status{
+		"11:10 ARITHMETIC_BASE /":         Killed,
+		"16:8 INVERT_ASSIGNMENTS -=":      Killed,
+		"16:8 REMOVE_SELF_ASSIGNMENTS =":  Lived,
+		"16:2 REMOVE_ASSIGNMENTS removed": Killed,
+		"22:2 REMOVE_CALLS removed":       Lived,
+		"26:2 REMOVE_ASSIGNMENTS removed": Lived,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}

@@ -531,9 +531,12 @@ func (r *runner) decideServe(ctx context.Context, u *unit) error {
 // findInit sets the mutants of u whose sites run before any test does, as
 // the package initializes or its TestMain sets up, which a serving process
 // does once without a mutant: a run of theirs there would test what the
-// mutant did not change, and fail where a process of its own passes. Their
-// runs start processes of their own. When the coverage build cannot tell
-// them, u does not serve.
+// mutant did not change, and fail where a process of its own passes. It
+// sets as well the mutants in functions that write package variables: a
+// serving process keeps what earlier runs wrote, and a mutant that leaves
+// out the write that starts a variable over fails there on what they left.
+// Their runs start processes of their own. When the coverage build cannot
+// tell the first, u does not serve.
 func (r *runner) findInit(ctx context.Context, u *unit) error {
 	children := filepath.Join(u.work, "covdata", "init")
 	if err := os.MkdirAll(children, 0o750); err != nil {
@@ -563,7 +566,7 @@ func (r *runner) findInit(ctx context.Context, u *unit) error {
 	for s := range u.sites {
 		// Coverage records no block for the initializer of a package
 		// variable, as in var t = a + b.
-		if !u.sites[s].Init && siteRuns(lines, &u.sites[s]) == 0 {
+		if !u.sites[s].Init && !u.sites[s].State && siteRuns(lines, &u.sites[s]) == 0 {
 			continue
 		}
 		for _, m := range u.sites[s].Mutants {
