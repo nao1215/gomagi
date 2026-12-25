@@ -58,7 +58,7 @@ func ServeMain(test []byte) ([]byte, bool, error) {
 	}
 	m := fn.Type.Params.List[0].Names[0].Name
 	uses, ok := servingUses(fn.Body, m)
-	if !ok || len(uses) == 0 {
+	if !ok || len(uses) == 0 || exitsWithoutResult(fn.Body, m) {
 		return nil, false, nil
 	}
 	out := slices.Clone(test)
@@ -108,6 +108,62 @@ func servingUses(body *ast.BlockStmt, m string) ([]ast.Node, bool) {
 	})
 	slices.SortFunc(uses, func(a, b ast.Node) int { return int(a.Pos() - b.Pos()) })
 	return uses, ok
+}
+
+// exitsWithoutResult reports whether body drops the result of m.Run() and
+// calls os.Exit after it. The process then ends with a code the tests did
+// not decide, as with m.Run() and then os.Exit(0), where a failing test
+// leaves go test passing. A serving run takes the result of m.Run() itself
+// and would count that failure, so such a TestMain is not served. Without
+// the os.Exit the testing package ends the process with the result.
+func exitsWithoutResult(body *ast.BlockStmt, m string) bool {
+	dropped := token.NoPos
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch {
+		case !dropped.IsValid():
+			if s, ok := n.(ast.Stmt); ok && dropsRun(s, m) {
+				dropped = n.Pos()
+			}
+		case n != nil && n.Pos() > dropped:
+			call, ok := n.(*ast.CallExpr)
+			found = ok && isExit(call)
+		}
+		return !found
+	})
+	return found
+}
+
+// dropsRun reports whether s is m.Run() or _ = m.Run(), which use the
+// result for nothing.
+func dropsRun(s ast.Stmt, m string) bool {
+	var e ast.Expr
+	switch s := s.(type) {
+	case *ast.ExprStmt:
+		e = s.X
+	case *ast.AssignStmt:
+		if len(s.Lhs) == 1 && len(s.Rhs) == 1 && blankName(s.Lhs[0]) {
+			e = s.Rhs[0]
+		}
+	}
+	call, ok := e.(*ast.CallExpr)
+	return ok && isRunOf(call, m)
+}
+
+// blankName reports whether e is the blank identifier.
+func blankName(e ast.Expr) bool {
+	id, ok := e.(*ast.Ident)
+	return ok && id.Name == "_"
+}
+
+// isExit reports whether call is os.Exit(...), as the source spells it.
+func isExit(call *ast.CallExpr) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok || sel.Sel.Name != "Exit" {
+		return false
+	}
+	x, ok := sel.X.(*ast.Ident)
+	return ok && x.Name == "os"
 }
 
 // isRunOf reports whether call is m.Run().

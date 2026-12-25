@@ -920,3 +920,18 @@ func TestRunStopsAGotoLoopByTheCount(t *testing.T) {
 		t.Errorf("a run waited for the time limit:\n%s", all)
 	}
 }
+
+// TestRunCountsWhatGoTestWouldWhenTestMainHidesTheResult: a TestMain that
+// drops the result of m.Run() and calls os.Exit(0) leaves go test passing
+// whatever the tests find, so its mutants live, in the shared binary as in
+// a build of their own.
+func TestRunCountsWhatGoTestWouldWhenTestMainHidesTheResult(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "hidemain", Options{Verify: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := "5:35 ARITHMETIC_BASE -"; got[k] != Lived || len(got) != 1 {
+		t.Errorf("got %v, want only %s to live", got, k)
+	}
+}
