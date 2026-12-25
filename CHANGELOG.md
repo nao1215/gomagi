@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--output` with a path in a directory that does not exist, or with the path of a directory, is refused before the run starts. The run used to finish first and then fail to write the report.
 - A shift by a constant written as a float or a complex number, as in `x << 2.0`, no longer makes the rewritten package fail to compile. Until now gomagi recovered by compiling every mutant on that line one at a time, which was slow.
 - A mutant in the send or the receive of a `select` case, such as the `+` of `case ch <- v + 1:`, is no longer NOT COVERED when tests run the `select`. Go's coverage counts the body of a case and not the case itself, so gomagi found no test for it.
 - A mutant no longer gets one outcome in the shared test binary and another compiled on its own when an expression reads a variable before a call that changes it, as in `c.n*2 + c.Next()`. The compiler calls `Next` first. The shared binary read `c.n` first, so a test could kill the mutant on a value the mutated program never computes. gomagi now compiles such a site one mutant at a time. In ten modules it checked, no site of the default kinds is of this form.

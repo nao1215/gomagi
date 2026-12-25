@@ -701,3 +701,45 @@ func TestDoubleDashAsFlagValue(t *testing.T) {
 		}
 	}
 }
+
+// TestRunRefusesAReportItCannotWriteBeforeItRuns: a run can take an hour,
+// and a report whose directory is missing would fail only after it.
+func TestRunRefusesAReportItCannotWriteBeforeItRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	kept := filepath.Join(dir, "kept.json")
+	if err := os.WriteFile(kept, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{
+		"a directory":         dir,
+		"a missing directory": filepath.Join(dir, "missing", "report.json"),
+		"a file as directory": filepath.Join(kept, "report.json"),
+	} {
+		var stdout, stderr bytes.Buffer
+		// The package pattern names nothing, so a run that got as far as
+		// loading would fail with another message.
+		code := Run(context.Background(), []string{"run", "--output", path, "./no/such/package"}, &stdout, &stderr)
+		if code != ExitUsage || !strings.Contains(stderr.String(), "--output") {
+			t.Errorf("%s: exit %d, stderr %q, want exit %d and a message about --output", name, code, stderr.String(), ExitUsage)
+		}
+	}
+	if err := checkOutput(filepath.Join(dir, "new.json")); err != nil {
+		t.Errorf("a new file in a directory that exists: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "new.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the check left new.json behind: %v", err)
+	}
+	if err := checkOutput(kept); err != nil {
+		t.Errorf("a file that exists: %v", err)
+	}
+	if b, err := os.ReadFile(kept); err != nil || string(b) != "old" { // #nosec G304 -- a file of the test.
+		t.Errorf("the check changed kept.json: %q %v", b, err)
+	}
+	if err := checkOutput(""); err != nil {
+		t.Errorf("no report: %v", err)
+	}
+	if err := checkOutput(os.DevNull); err != nil {
+		t.Errorf("the null device: %v", err)
+	}
+}

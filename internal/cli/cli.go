@@ -330,6 +330,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return diagnose(stderr, ExitUsage, err.Error())
 	}
+	if err := checkOutput(f.output); err != nil {
+		return diagnose(stderr, ExitUsage, err.Error())
+	}
 	if err := engine.DropCoverFlags(); err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
@@ -723,6 +726,32 @@ func exitAfter(err error, code int) int {
 		return ExitFailure
 	}
 	return code
+}
+
+// checkOutput reports why the report cannot be written to path, as far as
+// that shows before the run: its directory is missing or is no directory,
+// or path names a directory. A run can take an hour, and its report would
+// otherwise fail only at the end. It creates and changes nothing.
+func checkOutput(path string) error {
+	if path == "" {
+		return nil
+	}
+	path = filepath.Clean(path)
+	if info, err := os.Stat(path); err == nil {
+		if info.IsDir() {
+			return fmt.Errorf("--output %s is a directory", path)
+		}
+		return nil
+	}
+	parent := filepath.Dir(path)
+	info, err := os.Stat(parent)
+	if err != nil {
+		return fmt.Errorf("--output %s: %w", path, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("--output %s: %s is not a directory", path, parent)
+	}
+	return nil
 }
 
 // writeReport writes the report to path: HTML when it ends in .html,
