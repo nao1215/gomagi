@@ -390,3 +390,43 @@ func f(a id, p *[3]int, s []byte, m map[int]int) (byte, int, byte, int, []byte, 
 		t.Errorf("got\n%q, want\n%q", got, want)
 	}
 }
+
+// TestFindKeepsCallsOutOfPlacesThatNeedAConstant: the index of an element
+// of an array or slice literal must be a constant, a conversion to a type
+// parameter takes an untyped constant where it would not take an int, and
+// an element of a map has no address, whatever names the map's type, and
+// a comparison that is a defined boolean type is no bool. The shared build
+// cannot put a helper there, and found out by not compiling.
+func TestFindKeepsCallsOutOfPlacesThatNeedAConstant(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+const slot int = 3
+
+var table = []string{slot + 2: "x", (slot - 1) * 1: "y"}
+
+func one[T ~float64 | ~complex128]() T { return T(1 + 2) }
+
+func bump[M ~map[string]int](m M) {
+	m["x"]++
+	m["y"] += 2
+}
+
+type flag bool
+
+func less(a, b int) flag { return a < b }
+`
+	seen := 0
+	for _, s := range find(t, src) {
+		if s.Line != 5 && s.Line != 7 && s.Line != 10 && s.Line != 11 && s.Line != 16 {
+			continue
+		}
+		seen++
+		if !s.Fallback {
+			t.Errorf("the site of %v at %d:%d is switched in the shared build", s.Op, s.Line, s.Column)
+		}
+	}
+	if seen < 6 {
+		t.Errorf("found %d sites, want at least 6", seen)
+	}
+}
