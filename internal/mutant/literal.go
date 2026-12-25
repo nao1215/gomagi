@@ -133,8 +133,12 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 // and uint for the count of a shift, whose own type is untyped.
 func (f *finder) nameNumber(s *Site, n *ast.BasicLit, stack []ast.Node) {
 	f.nameResult(s, n)
-	if s.Fallback && f.shiftCount(n, stack) {
-		s.Fallback, s.TypeArg = false, "uint"
+	if !s.Fallback || !f.shiftCount(n, stack) {
+		return
+	}
+	// A function may have a variable of its own named uint.
+	if name, ok := f.typeName(types.Typ[types.Uint], n.Pos()); ok {
+		s.Fallback, s.TypeArg = false, name
 	}
 }
 
