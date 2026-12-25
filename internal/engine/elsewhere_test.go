@@ -911,3 +911,63 @@ func TestCollidingTestsSplit(t *testing.T) {
 		}
 	}
 }
+
+// TestImporterKillsWithTestsThatFailOnlyTogether: a test of the importing
+// package that fails on what another one left behind passes alone, so the
+// run of the failed test alone says nothing, and the two fail together
+// again. The tests of the package itself count such a kill.
+func TestImporterKillsWithTestsThatFailOnlyTogether(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	src := `package price
+
+import (
+	"testing"
+
+	"example.com/elsewhere/limit"
+)
+
+var delta int
+
+func TestStore(t *testing.T) {
+	delta = limit.Sum(1, 1) - 2
+}
+
+func TestRead(t *testing.T) {
+	_ = limit.Sum(0, 0)
+	if delta != 0 {
+		t.Fatal(delta)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "price", "price_test.go"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runElsewhereIn(t, dir, Options{})
+	sum := "8:11 ARITHMETIC_BASE -"
+	if want := "KILLED example.com/elsewhere/price TestRead"; got[sum] != want {
+		t.Errorf("the sum is %q, want %q", got[sum], want)
+	}
+}
+
+// TestMatrixNamesEveryImportingTestThatKills: --matrix reports which tests
+// kill which mutants, so the tests of an importing package all run, as the
+// covering tests of the package do, and do not stop at the first failure.
+func TestMatrixNamesEveryImportingTestThatKills(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	path := filepath.Join(dir, "price", "price_test.go")
+	src, err := os.ReadFile(path) // #nosec G304 -- a file of the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	src = append(src, "\nfunc TestDiscountAgain(t *testing.T) { TestDiscount(t) }\n"...)
+	if err := os.WriteFile(path, src, 0o600); err != nil { // #nosec G703 -- a file of the test's own directory
+		t.Fatal(err)
+	}
+	got, _ := runElsewhereIn(t, dir, Options{Matrix: true})
+	sum := "8:11 ARITHMETIC_BASE -"
+	if want := "KILLED example.com/elsewhere/price TestDiscount,TestDiscountAgain"; got[sum] != want {
+		t.Errorf("the sum is %q, want %q", got[sum], want)
+	}
+}
