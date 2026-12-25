@@ -381,7 +381,7 @@ func (f *runFlags) judge(stderr io.Writer, t report.Totals) int {
 func below(got, threshold float64, flag string) string {
 	for digits := 2; ; digits++ {
 		g, t := strconv.FormatFloat(got, 'f', digits, 64), strconv.FormatFloat(threshold, 'f', digits, 64)
-		if g != t || digits == 9 {
+		if g != t || digits == 15 {
 			return g + "% is below " + flag + " " + t + "%"
 		}
 	}
