@@ -363,6 +363,10 @@ const name = "abc"
 func f(a id, p *[3]int, s []byte, m map[int]int) (byte, int, byte, int, []byte, byte, []int) {
 	return a[11], p[2], s[11], m[2], a[:12], name[2], p[1:3]
 }
+
+func g(s []byte) []byte {
+	return s[2:3.0]
+}
 `
 	var got []string
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
@@ -388,6 +392,17 @@ func f(a id, p *[3]int, s []byte, m map[int]int) (byte, int, byte, int, []byte, 
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got\n%q, want\n%q", got, want)
+	}
+	// A float bound made zero would lie below the bound before it.
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
+		if s.Shape != ShapeNumber || s.Text != "3.0" {
+			continue
+		}
+		for _, m := range s.Mutants {
+			if _, to := s.Change(m); to == "0.0" {
+				t.Errorf("s[2:3.0] becomes s[2:0.0]")
+			}
+		}
 	}
 }
 

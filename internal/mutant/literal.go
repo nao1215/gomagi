@@ -230,7 +230,7 @@ func (f *finder) zeroable(n *ast.BasicLit, stack []ast.Node) bool {
 	if divisor(n, stack) || constant.Compare(constant.MakeFromLiteral(n.Value, n.Kind, 0), token.EQL, constant.MakeInt64(1)) {
 		return false
 	}
-	return !f.otherCase(n, stack, constant.MakeInt64(0))
+	return !f.otherCase(n, stack, constant.MakeInt64(0)) && !f.pastArray(n, stack, constant.MakeInt64(0))
 }
 
 // written returns the value of the literal n op y as the mutant spells it,
