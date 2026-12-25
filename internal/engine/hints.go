@@ -325,14 +325,17 @@ func (u *unit) runsByTest(elsewhere []int) (runs []int, total time.Duration) {
 	return runs, total
 }
 
-// roughly writes d in seconds under a minute, in whole minutes under an
-// hour, and in hours to a tenth past that.
+// roughly writes d in milliseconds under a second, in seconds under a
+// minute, in whole minutes under an hour, and in hours to a tenth past
+// that, each rounded first, so 59.6s is 1m and not 60s.
 func roughly(d time.Duration) string {
 	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()+0.5))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm", int(d.Minutes()+0.5))
+	case d.Round(time.Millisecond) < time.Second:
+		return fmt.Sprintf("%dms", d.Round(time.Millisecond).Milliseconds())
+	case d.Round(time.Second) < time.Minute:
+		return fmt.Sprintf("%ds", int(d.Round(time.Second).Seconds()))
+	case d.Round(time.Minute) < time.Hour:
+		return fmt.Sprintf("%dm", int(d.Round(time.Minute).Minutes()))
 	default:
 		return fmt.Sprintf("%.1fh", d.Hours())
 	}

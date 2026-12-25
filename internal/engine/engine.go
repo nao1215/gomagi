@@ -554,14 +554,11 @@ type runner struct {
 	// that must be the only one on the machine, such as one that includes a
 	// test that fails beside other test processes.
 	gate sync.RWMutex
-	// colliding holds, by import path, the tests of each package that fail
-	// beside other test processes, for the runs of those tests with the
-	// mutants of another package.
-	colliding   map[string][]string
+	// colliding holds, by import path, what is known of the tests of each
+	// package that fail beside other test processes, for the runs of
+	// those tests with the mutants of another package.
+	colliding   map[string]*collidingTests
 	collidingMu sync.Mutex
-	// aloneLocks holds, by import path, the lock of the runs of a package's
-	// colliding tests for the mutants of another package.
-	aloneLocks map[string]*sync.Mutex
 	// seq passes the observer calls on in the order of the packages, one
 	// call at a time.
 	seq *sequence
@@ -1526,10 +1523,11 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.apart = u.setApart()
-	r.noteColliding(u.pkg.ImportPath, u.collidingTests())
 	if err := r.checkApart(ctx, u); err != nil {
 		return err
 	}
+	// The suite passed without the tests set apart, or none are.
+	r.noteColliding(u.pkg.ImportPath, u.collidingTests(), len(u.apart) > 0)
 	if err := r.findStarters(ctx, u); err != nil {
 		return err
 	}
@@ -2593,54 +2591,61 @@ func (u *unit) collidingTests() []string {
 	return names
 }
 
+// collidingTests is what a run for the mutants of another package needs to
+// know of the tests of a package that fail beside other test processes.
+type collidingTests struct {
+	names []string
+	// separable reports that the other tests pass without them, so a run
+	// may leave them for later. Otherwise another test needs what one of
+	// them does, or every test collides.
+	separable bool
+	// mu is held shared by the runs that leave the colliding tests out
+	// and alone by a run that includes one.
+	mu sync.RWMutex
+}
+
 // noteColliding keeps the tests of the package at path that fail beside
-// other test processes.
-func (r *runner) noteColliding(path string, tests []string) {
+// other test processes, and whether the other tests pass without them.
+func (r *runner) noteColliding(path string, tests []string, separable bool) {
 	if len(tests) == 0 {
 		return
 	}
 	r.collidingMu.Lock()
 	defer r.collidingMu.Unlock()
 	if r.colliding == nil {
-		r.colliding = map[string][]string{}
+		r.colliding = map[string]*collidingTests{}
 	}
-	r.colliding[path] = tests
+	r.colliding[path] = &collidingTests{names: tests, separable: separable}
 }
 
-// aloneElsewhere waits until no other run of the colliding tests of the
-// package at path is under way and returns the function that ends this
-// one. Those runs come after every package ran its own mutants, so they
-// meet only each other: the tests fail beside a copy of their own suite,
-// and the runs of other tests need not wait for them.
-func (r *runner) aloneElsewhere(path string) func() {
-	r.collidingMu.Lock()
-	if r.aloneLocks == nil {
-		r.aloneLocks = map[string]*sync.Mutex{}
-	}
-	mu := r.aloneLocks[path]
-	if mu == nil {
-		mu = &sync.Mutex{}
-		r.aloneLocks[path] = mu
-	}
-	r.collidingMu.Unlock()
-	mu.Lock()
-	return mu.Unlock
-}
-
-// collidesElsewhere reports whether a run of the tests only names, all of
-// them when it names none, of the package at path includes one that fails
-// beside other test processes.
-func (r *runner) collidesElsewhere(path string, only []string) bool {
+// collidingOf returns what is known of the colliding tests of the package
+// at path, nil when none collide.
+func (r *runner) collidingOf(path string) *collidingTests {
 	r.collidingMu.Lock()
 	defer r.collidingMu.Unlock()
-	tests := r.colliding[path]
-	if only == nil {
-		return len(tests) > 0
+	return r.colliding[path]
+}
+
+// split returns the tests of only to run beside other runs and those to
+// run alone, and whether there is a run of each. A run of the whole suite,
+// which only names with no test, stays whole and runs alone, since its
+// tests may count on each other, and so does every run of a package whose
+// colliding tests cannot be left out. With c nil nothing collides.
+func (c *collidingTests) split(only []string) (shared, alone []string, hasShared, hasAlone bool) {
+	if c == nil {
+		return only, nil, true, false
 	}
-	return slices.ContainsFunc(only, func(name string) bool {
-		top, _, _ := strings.Cut(name, "/")
-		return slices.Contains(tests, top)
-	})
+	if only == nil || !c.separable {
+		return nil, only, false, true
+	}
+	for _, name := range only {
+		if top, _, _ := strings.Cut(name, "/"); slices.Contains(c.names, top) {
+			alone = append(alone, name)
+		} else {
+			shared = append(shared, name)
+		}
+	}
+	return shared, alone, len(shared) > 0, len(alone) > 0
 }
 
 // coverAlone runs, one at a time, the tests that failed or skipped beside
