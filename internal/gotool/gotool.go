@@ -552,19 +552,33 @@ func settle(res Result, bin string, cmd *exec.Cmd, err error, exceeded, stopped 
 		// status decides.
 		err = nil
 		if !cmd.ProcessState.Success() {
-			res.ExitCode = cmd.ProcessState.ExitCode()
-			return res, nil
+			return exited(res, cmd.ProcessState.ExitCode()), nil
 		}
 	}
 	if err == nil {
 		res.Passed = true
-		return res, nil
+		return exited(res, 0), nil
 	}
-	if exitErr, exited := errors.AsType[*exec.ExitError](err); exited {
-		res.ExitCode = exitErr.ExitCode()
-		return res, nil
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exited(res, exitErr.ExitCode()), nil
 	}
 	return res, fmt.Errorf("run %s: %w", bin, err)
+}
+
+// panicExit is the exit status of a Go program that panicked, as a test
+// binary past its -test.timeout does.
+const panicExit = 2
+
+// exited returns res for a process that ended on its own with the status
+// code. Only a panic leaves tests hung: a test can print the lines of
+// that panic itself, as the tests of a tool that reads test output do, and
+// pass or fail like any other.
+func exited(res Result, code int) Result {
+	res.ExitCode = code
+	if code != panicExit {
+		res.Hung = nil
+	}
+	return res
 }
 
 // inherited returns the environment of gomagi without the variables that
