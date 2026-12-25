@@ -904,6 +904,14 @@ func TestRunStopsAGotoLoopByTheCount(t *testing.T) {
 	if k := "24:7 CONDITIONALS_BOUNDARY <="; got[k] != Killed {
 		t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], Killed, got)
 	}
+	// Nor is a function that comes to a label once a call, called two
+	// million times: n < 0 -> n <= 0 skips adding a zero, and n%2 == 1 ->
+	// n%2 != 1 halves 1 to 0.
+	for k, w := range map[string]Status{"36:7 CONDITIONALS_BOUNDARY <=": Lived, "45:9 CONDITIONALS_NEGATION !=": Killed} {
+		if got[k] != w {
+			t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], w, got)
+		}
+	}
 	all := n.String()
 	if !strings.Contains(all, "stopped as endless loops") {
 		t.Errorf("no run stopped by the count:\n%s", all)

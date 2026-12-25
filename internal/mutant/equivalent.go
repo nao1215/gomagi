@@ -13,11 +13,18 @@ import (
 // and the constants of one expression prove are left out.
 
 // identities are the operators that give x with a zero on the right of an
-// integer x, and with a one.
+// integer x, and with a one on the right of an integer or a float.
 var (
 	zeroIdentities = []token.Token{token.ADD, token.SUB, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR}
 	oneIdentities  = []token.Token{token.MUL, token.QUO}
 )
+
+// realNumber reports whether t is an integer or floating-point type, or a
+// type parameter that holds only those. x * 1 and x / 1 are x for them; a
+// complex zero keeps the sign of its parts through * 1 and not through / 1.
+func realNumber(t types.Type) bool {
+	return t != nil && operable(t, types.IsInteger|types.IsFloat)
+}
 
 // dropSame takes out of s, the site of x op y, the mutants that give the
 // same value for every x and y: one identity for another, and against zero
@@ -29,7 +36,7 @@ func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 		same = f.sameComparisons(x, y, op)
 	case f.constantInt(y, 0) && integer(f.info.TypeOf(x)) && slices.Contains(zeroIdentities, op):
 		same = zeroIdentities
-	case f.constantInt(y, 1) && arithmetic(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
+	case f.constantInt(y, 1) && realNumber(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
 		same = oneIdentities
 	}
 	if same == nil {

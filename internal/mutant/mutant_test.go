@@ -1437,4 +1437,11 @@ func TestFindCountsTheStatementAGotoComesBackTo(t *testing.T) {
 			t.Errorf("%d:%d: Loops = %v, want %v", s.Line, s.Column, s.Loops, want)
 		}
 	}
+	// A label before the closing brace has no statement, and a coverage
+	// profile no block for it: nothing would say how often it ran.
+	for _, s := range find(t, "package p\n\nfunc f(n int) {\n\tif n < 0 {\n\t\tgoto done\n\t}\n\tn++\ndone:\n}\n") {
+		if len(s.Loops) != 0 {
+			t.Errorf("%d:%d: Loops = %v, want none for a label without a statement", s.Line, s.Column, s.Loops)
+		}
+	}
 }

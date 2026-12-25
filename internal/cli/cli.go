@@ -105,9 +105,9 @@ tests whose coverage reaches it.
   --min-coverage P          exit 3 when the share of mutants some test reaches, killed, lived or timed
                             out, is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
-                            mutant counts as killed (default 4096, or the memory of the machine
-                            or the container split among the workers when that is less, at
-                            least 512)
+                            mutant counts as killed (default 4096; on Linux, the memory of the
+                            machine or the container split among the workers when that is
+                            less, at least 512)
   --version                 print the version
   --help                    print this help
 

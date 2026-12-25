@@ -52,7 +52,8 @@ func machineMemory(read func(string) ([]byte, error)) uint64 {
 
 // limitFiles returns the files that hold the memory limits of the control
 // groups of this process: memory.max of its group and of every group above
-// it with cgroup v2, and the limit of the memory controller with v1.
+// it with cgroup v2, and memory.limit_in_bytes of the same groups under the
+// memory controller with v1.
 func limitFiles(read func(string) ([]byte, error)) []string {
 	b, err := read("/proc/self/cgroup")
 	if err != nil {
@@ -70,8 +71,12 @@ func limitFiles(read func(string) ([]byte, error)) []string {
 				files = append(files, path.Join(dir, "memory.max"))
 			}
 		case strings.Contains(","+parts[1]+",", ",memory,"):
-			// A container sees its own group at the root of the mount.
-			files = append(files, path.Join("/sys/fs/cgroup/memory", parts[2], "memory.limit_in_bytes"), "/sys/fs/cgroup/memory/memory.limit_in_bytes")
+			// A group above can hold the limit, and a container sees its
+			// own group at the root of the mount.
+			const root = "/sys/fs/cgroup/memory"
+			for dir := path.Join(root, parts[2]); strings.HasPrefix(dir, root); dir = path.Dir(dir) {
+				files = append(files, path.Join(dir, "memory.limit_in_bytes"))
+			}
 		}
 	}
 	return files

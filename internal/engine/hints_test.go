@@ -346,3 +346,22 @@ func TestTesterWarningsReachTheResult(t *testing.T) {
 		t.Errorf("warnings %q and %q, want none and the tester's", results[0].Warnings, results[1].Warnings)
 	}
 }
+
+// TestAdvisedFitsCachedWarningsToTheRun: a result from the cache may come
+// from a run with --diff or from one without, and its warning takes the
+// advice of the run that reads it.
+func TestAdvisedFitsCachedWarningsToTheRun(t *testing.T) {
+	t.Parallel()
+	whole := "TestSlow takes 10s and may run for 6 mutants, about 1m. " + adviceWhole
+	narrowed := "TestSlow takes 10s and may run for 6 mutants, about 1m. " + adviceNarrowed
+	other := "something else"
+	if got := advised([]string{whole, other}, true); !slices.Equal(got, []string{narrowed, other}) {
+		t.Errorf("for a run with --diff: %q", got)
+	}
+	if got := advised([]string{narrowed, whole}, false); !slices.Equal(got, []string{whole, whole}) {
+		t.Errorf("for a run of every line: %q", got)
+	}
+	if got := advised(nil, true); len(got) != 0 {
+		t.Errorf("no warnings: %q", got)
+	}
+}

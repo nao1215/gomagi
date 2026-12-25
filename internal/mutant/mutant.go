@@ -1387,10 +1387,14 @@ func (f *finder) loopBody(n ast.Node, stack []ast.Node) [4]int {
 // JumpTarget reports whether only a goto can name the label of n: break
 // and continue name the label of a for, switch or select statement, which
 // a goto seldom does. The statement of such a label starts a block of its
-// own in a coverage profile, so how often control came to it is known.
+// own in a coverage profile, so how often control came to it is known. A
+// label without a statement has no block, and does not count.
 func JumpTarget(n *ast.LabeledStmt) bool {
 	switch n.Stmt.(type) {
 	case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return false
+	case *ast.EmptyStmt:
+		// A label before a closing brace: a profile has no block for it.
 		return false
 	}
 	return true
