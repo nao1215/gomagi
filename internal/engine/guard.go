@@ -108,6 +108,10 @@ func snapshot(root, backup, moveTo string) (*guard, error) {
 	return g, nil
 }
 
+// chmodBits are the bits of a mode that os.Chmod sets: the permissions and
+// the setuid, setgid and sticky bits, which a shared directory carries.
+const chmodBits = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
+
 // sameAgain restores rel, which is still a directory or still none as e
 // records it, when it changed: the contents of a file, and the permissions
 // of a directory, which a test that checks a directory it cannot read
@@ -118,9 +122,9 @@ func (g *guard) sameAgain(rel string, e entry, d fs.DirEntry, u *undone) error {
 		return nil //nolint:nilerr // gone since the walk listed it; there is nothing to compare.
 	}
 	switch {
-	case e.dir && info.Mode().Perm() != e.mode.Perm():
+	case e.dir && info.Mode()&chmodBits != e.mode&chmodBits:
 		u.Restored = append(u.Restored, rel)
-		return os.Chmod(filepath.Join(g.root, filepath.FromSlash(rel)), e.mode.Perm())
+		return os.Chmod(filepath.Join(g.root, filepath.FromSlash(rel)), e.mode&chmodBits)
 	case !e.dir && g.changed(rel, e, info):
 		return g.put(rel, e, u)
 	}

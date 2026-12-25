@@ -569,7 +569,8 @@ func TestGuardRestoresThePermissionsOfADirectory(t *testing.T) {
 	write(t, filepath.Join(root, "p.go"), "package p\n")
 	dir := filepath.Join(root, "testdata", "d")
 	write(t, filepath.Join(dir, "f.txt"), "x\n")
-	if err := os.Chmod(dir, 0o755); err != nil { // #nosec G302 -- the fixture's own directory.
+	// The setgid bit of a shared directory is kept too.
+	if err := os.Chmod(dir, 0o755|fs.ModeSetgid); err != nil { // #nosec G302 -- the fixture's own directory.
 		t.Fatal(err)
 	}
 	g, err := snapshot(root, t.TempDir(), t.TempDir())
@@ -587,8 +588,8 @@ func TestGuardRestoresThePermissionsOfADirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.Mode().Perm() != 0o755 {
-		t.Errorf("the directory has mode %v, want 0755", info.Mode().Perm())
+	if want := 0o755 | fs.ModeSetgid; info.Mode()&chmodBits != want {
+		t.Errorf("the directory has mode %v, want %v", info.Mode()&chmodBits, want)
 	}
 	if !slices.Contains(got.Restored, "testdata/d") {
 		t.Errorf("undo = %+v, want testdata/d restored", got)
