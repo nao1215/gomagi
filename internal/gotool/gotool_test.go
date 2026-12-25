@@ -427,11 +427,11 @@ func TestSelectionArgs(t *testing.T) {
 		s    Selection
 		want []string
 	}{
-		{"the whole suite", Selection{}, []string{"-test.count=1"}},
-		{"covering tests, fastest first", Selection{Only: []string{"TestB", "TestA"}, FailFast: true}, []string{"-test.count=1", "-test.run", "^(TestB|TestA)$", "-test.failfast"}},
-		{"the whole suite, stopping at a failure", Selection{FailFast: true}, []string{"-test.count=1", "-test.failfast"}},
-		{"the suite without colliding tests", Selection{Skip: []string{"TestPort", "TestFile"}, FailFast: true}, []string{"-test.count=1", "-test.skip", "^(TestPort|TestFile)$", "-test.failfast"}},
-		{"one test with coverage", Selection{Only: []string{"TestA"}, Verbose: true, CoverProfile: "c.out"}, []string{"-test.count=1", "-test.run", "^(TestA)$", "-test.v", "-test.coverprofile", "c.out"}},
+		{"the whole suite", Selection{}, []string{"-test.count=1", "-test.paniconexit0"}},
+		{"covering tests, fastest first", Selection{Only: []string{"TestB", "TestA"}, FailFast: true}, []string{"-test.count=1", "-test.paniconexit0", "-test.run", "^(TestB|TestA)$", "-test.failfast"}},
+		{"the whole suite, stopping at a failure", Selection{FailFast: true}, []string{"-test.count=1", "-test.paniconexit0", "-test.failfast"}},
+		{"the suite without colliding tests", Selection{Skip: []string{"TestPort", "TestFile"}, FailFast: true}, []string{"-test.count=1", "-test.paniconexit0", "-test.skip", "^(TestPort|TestFile)$", "-test.failfast"}},
+		{"one test with coverage", Selection{Only: []string{"TestA"}, Verbose: true, CoverProfile: "c.out"}, []string{"-test.count=1", "-test.paniconexit0", "-test.run", "^(TestA)$", "-test.v", "-test.coverprofile", "c.out"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1112,6 +1112,34 @@ func TestToolKilled(t *testing.T) {
 	for out, want := range cases {
 		if got := toolKilled([]byte(out)); got != want {
 			t.Errorf("toolKilled(%q) = %v, want %v", out, got, want)
+		}
+	}
+}
+
+// TestArgsRunTheBinaryAsTheGoCommandDoes: go test makes an os.Exit(0)
+// inside a test a failure, and passes on a -short it reads in GOFLAGS. A
+// binary gomagi starts itself gets both, or a mutant that leaves a test
+// early passes, and a test the user skips with -short kills.
+func TestArgsRunTheBinaryAsTheGoCommandDoes(t *testing.T) {
+	for _, tc := range []struct {
+		goflags string
+		short   bool
+	}{
+		{"", false},
+		{"-mod=mod", false},
+		{"-short", true},
+		{"-mod=mod --short=true", true},
+		{"-short=false", false},
+		{"-short=1 -short=0", false},
+		{"-tags=short", false},
+	} {
+		t.Setenv("GOFLAGS", tc.goflags)
+		args := Selection{}.Args()
+		if !slices.Contains(args, "-test.paniconexit0") {
+			t.Errorf("GOFLAGS %q: %v has no -test.paniconexit0", tc.goflags, args)
+		}
+		if got := slices.Contains(args, "-test.short"); got != tc.short {
+			t.Errorf("GOFLAGS %q: -test.short is %t in %v, want %t", tc.goflags, got, args, tc.short)
 		}
 	}
 }
