@@ -781,7 +781,13 @@ func (r *runner) buildElsewhere(ctx context.Context, u *unit, t gotool.TestDeps)
 // it repeats; a run that hits a limit kills nothing here. Tests that fail
 // once and pass when repeated may have hidden a test after them, so the
 // tests j names run once more before the mutant lives.
+//
+// Runs that include a test that fails beside other test processes wait for
+// every other run, as they do for the mutants of their own package. Beside
+// a copy for another mutant the test fails, and fails again, and passes
+// without the mutant once the copy ended, which looked like a kill.
 func (r *runner) runElsewhere(ctx context.Context, u *unit, t gotool.TestDeps, bin string, j elsewhereJob) ([]string, error) {
+	defer r.hold(r.collidesElsewhere(t.ImportPath, j.only))()
 	env := append(overlayEnv(bin),
 		schemata.EnvActive+"="+strconv.Itoa(j.id),
 		schemata.EnvHitLimit+"="+strconv.FormatInt(hitLimit(j.runs), 10),

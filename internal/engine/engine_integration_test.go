@@ -113,7 +113,10 @@ func runMutants(t *testing.T, fixture string, o Options) ([]Mutant, error) {
 	t.Helper()
 	defer slot()()
 	dir := copyFixture(t, fixture)
-	o.Dir, o.Patterns, o.MemoryLimit = dir, []string{"."}, 1<<30
+	o.Dir, o.Patterns = dir, []string{"."}
+	if o.MemoryLimit == 0 {
+		o.MemoryLimit = 1 << 30
+	}
 	o.checkCollisions = colliding[fixture]
 	if o.Workers == 0 {
 		o.Workers = 2
