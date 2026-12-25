@@ -76,6 +76,22 @@ func (f *finder) fixedPlace(n ast.Expr, stack []ast.Node) bool {
 	return false
 }
 
+// fixedAbove reports whether the constant expression n, or a constant
+// expression that holds it, stands in a fixed place.
+func (f *finder) fixedAbove(n ast.Expr, stack []ast.Node) bool {
+	for i, parent := range slices.Backward(stack) {
+		if f.fixedPlace(n, stack[:i+1]) {
+			return true
+		}
+		e, ok := parent.(ast.Expr)
+		if !ok || f.info.Types[e].Value == nil {
+			return false
+		}
+		n = e
+	}
+	return false
+}
+
 // invertBoolean makes the predeclared true or false n the other.
 func (f *finder) invertBoolean(n *ast.Ident, stack []ast.Node) (Site, bool) {
 	c, ok := f.info.Uses[n].(*types.Const)
