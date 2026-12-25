@@ -260,10 +260,14 @@ func (u *unit) slowWarnings(elsewhere []int) []string {
 	slices.SortFunc(found, func(a, b slow) int {
 		return cmp.Or(cmp.Compare(b.cost, a.cost), strings.Compare(u.tests[a.test], u.tests[b.test]))
 	})
+	advice := "Speed it up, or pass --diff origin/main to mutate only changed lines."
+	if u.narrowed {
+		advice = "Speed it up to shorten the run."
+	}
 	var out []string
 	for _, f := range found[:min(len(found), hintSlowTests)] {
-		out = append(out, fmt.Sprintf("%s takes %s and may run for %d mutants, about %s. Speed it up, or pass --diff origin/main to mutate only changed lines.",
-			u.tests[f.test], roughly(u.duration[f.test]), runs[f.test], roughly(f.cost)))
+		out = append(out, fmt.Sprintf("%s takes %s and may run for %d mutants, about %s. %s",
+			u.tests[f.test], roughly(u.duration[f.test]), runs[f.test], roughly(f.cost), advice))
 	}
 	return out
 }
@@ -328,6 +332,13 @@ func (r *runner) reachedElsewhere(u *unit) []int {
 	for _, path := range paths {
 		if p := r.byPath[path]; p != nil {
 			addReached(out, p, t.sites[path], t.suite[path], !t.usable)
+		}
+	}
+	// The sites are those of the whole run; a shard runs one mutant in
+	// Count of them.
+	if n := r.opts.Shard.Count; n > 1 {
+		for i := range out {
+			out[i] = (out[i] + n - 1) / n
 		}
 	}
 	return out

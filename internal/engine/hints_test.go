@@ -177,6 +177,13 @@ func TestSlowWarningsNameTestsThatMayRunLong(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("warnings\n%q\nwant\n%q", got, want)
 	}
+	// A run that mutates only changed lines already is not told to.
+	u.narrowed = true
+	got = u.slowWarnings(nil)
+	want = []string{"TestSlow takes 10s and may run for 6 mutants, about 1m. Speed it up to shorten the run."}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("warnings of a run with --diff\n%q\nwant\n%q", got, want)
+	}
 }
 
 func TestSlowWarningsAreQuietWhenNothingStandsOut(t *testing.T) {
@@ -270,6 +277,11 @@ func TestReachedElsewhereCountsTheMutantsOfOtherPackages(t *testing.T) {
 	r.reach["m/q"].usable = false
 	if got, want := r.reachedElsewhere(u), []int{7, 7, 7}; !slices.Equal(got, want) {
 		t.Errorf("reachedElsewhere of an unusable reach = %v, want %v", got, want)
+	}
+	// A shard runs one mutant in Count, so about that share of them.
+	r.opts.Shard = Shard{Index: 1, Count: 4}
+	if got, want := r.reachedElsewhere(u), []int{2, 2, 2}; !slices.Equal(got, want) {
+		t.Errorf("reachedElsewhere of one shard in four = %v, want %v", got, want)
 	}
 	if got := r.reachedElsewhere(&unit{pkg: &load.Package{ImportPath: "m/none"}, tests: []string{"TestA"}}); !slices.Equal(got, []int{0}) {
 		t.Errorf("reachedElsewhere of a package that links none = %v", got)

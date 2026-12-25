@@ -796,6 +796,9 @@ type unit struct {
 	broken []string
 	// costs is what the mutants' runs took, for the hints.
 	costs costs
+	// narrowed reports that the run mutates only the lines a filter keeps,
+	// as with --diff.
+	narrowed bool
 	// apart lists the colliding tests when the other tests of the package
 	// do not collide and each colliding test passes alone. Mutants run
 	// without them side by side, and settle runs them afterwards.
@@ -821,7 +824,7 @@ type unit struct {
 
 func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, index, rank int) (Package, error) {
 	res := Package{ImportPath: p.ImportPath, Module: p.ModulePath, Dir: p.Dir}
-	u := &unit{index: index, rank: rank, pool: r.pool, stall: r.stall, pkg: p, sites: sites, lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
+	u := &unit{index: index, rank: rank, pool: r.pool, stall: r.stall, pkg: p, sites: sites, lines: lineStarts(p.Sources), original: map[string]string{}, logInputs: r.opts.CacheDir != "", narrowed: r.opts.Include != nil}
 	if mutant.Count(u.sites) == 0 {
 		r.started(u, Start{ImportPath: p.ImportPath, Module: p.ModulePath})
 		return res, nil

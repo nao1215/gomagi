@@ -1300,6 +1300,10 @@ func TestFindSendsReorderedReadsToSeparateBuilds(t *testing.T) {
 		{"a later result of the return", "func f(t *T) (int, int) { return t.n + 1, t.next() }", map[string]bool{"+": true}},
 		{"a call in the next statement", "func f(t *T) int { a := t.n + 1; return a - t.next() }", map[string]bool{"+": false, "-": false}},
 		{"a negated field before a call", "func f(t *T) int { return pure(-t.n) * t.next() }", map[string]bool{"-": false, "*": false}},
+		{"a local of the function literal that holds the site", "func f(t *T) func() int { return func() int { a := 1; return a*2 + t.next() } }", map[string]bool{"*": false, "+": false}},
+		{"a function of the package with plain arguments", "func bump(n int) int { g += n; return g }\n\nfunc f() int { return g*2 + bump(1) }", map[string]bool{"*": true}},
+		{"a dereference under a sign", "func f(t *T, p *int) int { return -*p*2 + t.next() }", map[string]bool{"*": true}},
+		{"a field through a pointer that no method is called on", "func f(t, u *T) int { return u.n*2 + t.next() }", map[string]bool{"*": true}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
