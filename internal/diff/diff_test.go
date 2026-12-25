@@ -36,7 +36,7 @@ deleted file mode 100644
 func TestParse(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/repo")
-	got, err := parse([]byte(unified), root)
+	got, err := parse([]byte(unified), at(root))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestParse(t *testing.T) {
 
 func TestParseRejectsAMalformedHunk(t *testing.T) {
 	t.Parallel()
-	if _, err := parse([]byte("+++ b/a.go\n@@ -1 +x @@\n"), "/repo"); err == nil {
+	if _, err := parse([]byte("+++ b/a.go\n@@ -1 +x @@\n"), at("/repo")); err == nil {
 		t.Error("Parse accepted a hunk without a line number")
 	}
 }
@@ -70,7 +70,7 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("+++ b/q.go\n@@ -1 +1,0 @@\n@@ x\n"))
 	f.Fuzz(func(t *testing.T, out []byte) {
 		root := filepath.FromSlash("/r")
-		lines, err := parse(out, root)
+		lines, err := parse(out, at(root))
 		if err != nil {
 			return
 		}
@@ -89,6 +89,11 @@ func FuzzParse(f *testing.F) {
 
 // repo commits files, by slash path, to a new git repository with the
 // extra config entries, then appends a line to each file. It returns the
+// at is the spelling of a repository whose top is the caller's directory.
+func at(root string) spelling {
+	return spelling{top: root, dir: root, below: "."}
+}
+
 // repository directory.
 func repo(t *testing.T, config []string, files ...string) string {
 	t.Helper()
@@ -146,6 +151,28 @@ func TestSinceThroughASymlink(t *testing.T) {
 	}
 	if !lines.Contains(filepath.Join(link, "sub", "a.go"), 3) {
 		t.Errorf("line 3 of a.go through the link is not reported as changed: %v", lines)
+	}
+}
+
+// TestSinceThroughASymlinkToADirectoryOfTheRepository: the link names a
+// directory below the top of the repository, so no directory above the
+// link holds the repository, and the changed lines of the files under the
+// link are still found under the path the caller used.
+func TestSinceThroughASymlinkToADirectoryOfTheRepository(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, nil, "sub/a.go", "sub/deep/b.go", "c.go")
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Join(dir, "sub"), link); err != nil {
+		t.Skipf("cannot make a symbolic link here: %v", err)
+	}
+	lines, err := Since(context.Background(), link, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{filepath.Join(link, "a.go"), filepath.Join(link, "deep", "b.go")} {
+		if !lines.Contains(file, 3) {
+			t.Errorf("line 3 of %s is not reported as changed: %v", file, lines)
+		}
 	}
 }
 
@@ -305,7 +332,7 @@ func TestSpelledLikeRejectsADirectoryOutsideTheTop(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			if root, err := spelledLike(c.dir, top); err == nil {
-				t.Errorf("spelledLike(%s, %s) = %s, want an error", c.dir, top, root)
+				t.Errorf("spelledLike(%s, %s) = %v, want an error", c.dir, top, root)
 			}
 		})
 	}
@@ -315,7 +342,7 @@ func TestParseReadsALongLine(t *testing.T) {
 	t.Parallel()
 	root := filepath.FromSlash("/repo")
 	out := "+++ b/a.go\n@@ -1 +1 @@\n+" + strings.Repeat("x", 70000) + "\n@@ -5 +5 @@\n"
-	got, err := parse([]byte(out), root)
+	got, err := parse([]byte(out), at(root))
 	if err != nil {
 		t.Fatal(err)
 	}

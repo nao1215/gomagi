@@ -67,8 +67,7 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	}
 	for name := range strings.SplitSeq(string(untracked), "\x00") {
 		if name != "" {
-			file := filepath.Join(root, filepath.FromSlash(name))
-			lines[file] = []lineRange{{Start: 1, End: math.MaxInt}}
+			lines[root.of(name)] = []lineRange{{Start: 1, End: math.MaxInt}}
 		}
 	}
 	return lines, nil
@@ -78,27 +77,45 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 // real directory, while gomagi names files by the path it was started in,
 // which may pass through a symbolic link (/var is /private/var on macOS) or
 // a short name on Windows; the same files must match either way.
-func spelledLike(dir, top string) (string, error) {
+func spelledLike(dir, top string) (spelling, error) {
 	realDir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", dir, err)
+		return spelling{}, fmt.Errorf("resolve %s: %w", dir, err)
 	}
 	realTop, err := filepath.EvalSymlinks(top)
 	if err != nil {
-		return "", fmt.Errorf("resolve %s: %w", top, err)
+		return spelling{}, fmt.Errorf("resolve %s: %w", top, err)
 	}
 	rel, err := filepath.Rel(realTop, realDir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("%s is not inside the repository %s", dir, top)
+		return spelling{}, fmt.Errorf("%s is not inside the repository %s", dir, top)
 	}
 	// Walk up from dir as many levels as dir lies below the top.
-	root := filepath.Clean(dir)
+	sp := spelling{top: filepath.Clean(dir), dir: filepath.Clean(dir), below: filepath.ToSlash(rel)}
 	if rel != "." {
-		for range strings.Count(filepath.ToSlash(rel), "/") + 1 {
-			root = filepath.Dir(root)
+		for range strings.Count(sp.below, "/") + 1 {
+			sp.top = filepath.Dir(sp.top)
 		}
 	}
-	return root, nil
+	return sp, nil
+}
+
+// spelling gives the files of a repository the paths the caller's
+// directory gives them. dir is that directory, below its path within the
+// repository with slashes, "." at the top, and top the directory that many
+// levels above dir.
+type spelling struct {
+	top, dir, below string
+}
+
+// of returns the path of the file git names name. A file under dir is
+// spelled from dir: when dir is a symbolic link to a directory of the
+// repository, the directories above the link are not the repository's.
+func (s spelling) of(name string) string {
+	if rest, ok := strings.CutPrefix(name, s.below+"/"); ok {
+		return filepath.Join(s.dir, filepath.FromSlash(rest))
+	}
+	return filepath.Join(s.top, filepath.FromSlash(name))
 }
 
 // newPath returns the path of the new file named in a +++ line, without its
@@ -120,7 +137,7 @@ func newPath(name string) (string, bool) {
 
 // parse reads a unified diff with zero context lines. Paths in the diff are
 // relative to root.
-func parse(out []byte, root string) (Lines, error) {
+func parse(out []byte, root spelling) (Lines, error) {
 	lines := Lines{}
 	var file string
 	sc := bufio.NewScanner(bytes.NewReader(out))
@@ -132,7 +149,7 @@ func parse(out []byte, root string) (Lines, error) {
 			file = ""
 		case file == "" && strings.HasPrefix(text, "+++ "):
 			if name, ok := newPath(strings.TrimPrefix(text, "+++ ")); ok {
-				file = filepath.Join(root, filepath.FromSlash(name))
+				file = root.of(name)
 			}
 		case strings.HasPrefix(text, "@@ ") && file != "":
 			r, err := hunk(text)
