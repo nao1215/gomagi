@@ -909,10 +909,12 @@ func (f *finder) branch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
 // a for without condition and without a break of its own, in a function
 // with results. Such a loop ends the function, which needs no return after
 // it; a break in it, mutated or switched, would make the function need one.
+// A break inside a switch or a select of the loop leaves that statement
+// and not the loop.
 func endsFunction(stack []ast.Node) bool {
 	for i, n := range slices.Backward(stack) {
 		switch n := n.(type) {
-		case *ast.RangeStmt:
+		case *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 			return false
 		case *ast.ForStmt:
 			label := ""

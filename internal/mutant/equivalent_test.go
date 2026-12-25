@@ -574,3 +574,69 @@ func f(x int, u uint8, y int) []bool {
 		}
 	}
 }
+
+// TestFindKeepsAContinueInsideASwitchOfAnEndlessLoop: in a for without
+// condition that ends its function, a continue made a break would leave
+// the function without a return, unless a switch stands between them. The
+// break then leaves the switch, and the code after it runs.
+func TestFindKeepsAContinueInsideASwitchOfAnEndlessLoop(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f() int {
+	n := 0
+	for {
+		n++
+		switch n {
+		case 1:
+			continue
+		}
+		return n
+	}
+}
+
+func g() int {
+	n := 0
+	for {
+		n++
+		if n == 1 {
+			continue
+		}
+		return n
+	}
+}
+`
+	got := lineMutants(t, src, InvertLoopCtrl)
+	if !slices.Contains(got[9], "break") {
+		t.Errorf("line 9 has %v, want a break", got[9])
+	}
+	if slices.Contains(got[20], "break") {
+		t.Errorf("line 20 has %v, and a break there leaves g without a return", got[20])
+	}
+}
+
+// TestFindKeepsArithmeticWithIota: an expression with iota has a value
+// for each constant that repeats it, so a 1 or a 0 it has for one of them
+// says nothing about the others.
+func TestFindKeepsArithmeticWithIota(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+const (
+	a = 6 * (2 - iota)
+	b
+)
+
+const (
+	c = 6 + (1 - iota)
+	d
+)
+`
+	got := lineMutants(t, src)
+	if !slices.Contains(got[4], "/") {
+		t.Errorf("line 4 has %v, want a /", got[4])
+	}
+	if !slices.Contains(got[9], "-") {
+		t.Errorf("line 9 has %v, want a -", got[9])
+	}
+}
