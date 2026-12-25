@@ -3379,8 +3379,9 @@ func (r *runner) runEach(ctx context.Context, u *unit, jobs []job, run func(cont
 }
 
 // apartFor returns the colliding tests that evaluate left out and j's
-// mutant still has to pass: all of them, or with --covering-only those
-// that cover its site.
+// mutant still has to pass: all of them where the whole suite checks a
+// survivor, and otherwise those that cover its site or start a process
+// that runs the package, whose profile says nothing of what that runs.
 func (r *runner) apartFor(u *unit, j job) []int {
 	if r.opts.Matrix || len(u.apart) == 0 {
 		return nil
@@ -3388,7 +3389,9 @@ func (r *runner) apartFor(u *unit, j job) []int {
 	if u.wholeSuite {
 		return u.apart
 	}
-	return slices.DeleteFunc(slices.Clone(u.apart), func(i int) bool { return !slices.Contains(u.covering[j.site], i) })
+	return slices.DeleteFunc(slices.Clone(u.apart), func(i int) bool {
+		return !slices.Contains(u.covering[j.site], i) && !slices.Contains(u.starters, i)
+	})
 }
 
 // settle runs again, one mutant at a time after every other run of the

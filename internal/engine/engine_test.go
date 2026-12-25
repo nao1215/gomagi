@@ -3750,3 +3750,41 @@ func TestRunRunsTheSuiteOnceForASurvivorWithCollidingTests(t *testing.T) {
 		t.Errorf("%d mutants lived, want the boundary of Cap alone", lived)
 	}
 }
+
+// TestRunSettlesACollidingTestThatStartsTheCommand: a test that builds the
+// command and holds a lock runs after the other runs, and the profile of
+// no test shows what the command it starts runs. Until settle counted it,
+// no run held it, and the mutant only it kills lived.
+func TestRunSettlesACollidingTestThatStartsTheCommand(t *testing.T) {
+	dir := copyFixture(t, "builds")
+	path := filepath.Join(dir, "main_test.go")
+	src, err := os.ReadFile(path) // #nosec G304 -- a file of the test's own directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := `func TestBinary(t *testing.T) {
+	if err := os.Mkdir("held", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove("held")
+	time.Sleep(300 * time.Millisecond)
+`
+	changed := strings.Replace(string(src), "func TestBinary(t *testing.T) {\n", held, 1)
+	changed = strings.Replace(changed, "import (\n", "import (\n\t\"os\"\n\t\"time\"\n", 1)
+	if err := os.WriteFile(path, []byte(changed), 0o600); err != nil { // #nosec G703 -- a file of the test's own directory
+		t.Fatal(err)
+	}
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress, copyDelay: 2 * time.Second, checkCollisions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := progress.String(); !strings.Contains(p, "TestBinary failed beside") {
+		t.Fatalf("TestBinary was not found to collide:\n%s", p)
+	}
+	for _, m := range pkgs[0].Mutants {
+		if place(m) == "13:35 ARITHMETIC_BASE" && (m.Status != Killed || !reflect.DeepEqual(m.KilledBy, []string{"TestBinary"})) {
+			t.Errorf("the mutant is %v by %v, want killed by TestBinary", m.Status, m.KilledBy)
+		}
+	}
+}
