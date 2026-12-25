@@ -3657,3 +3657,55 @@ func TestRunMovesAGoFileWrittenWhenTheTestsFailBeforeAnyMutant(t *testing.T) {
 // which that copy can start after the colliding test ended, does not turn
 // their mutants into kills.
 var colliding = map[string]bool{"selfcollide": true, "golist": true, "apartdep": true, "apartstate": true, "partcollide": true}
+
+// timed keeps when each mutant finished.
+type timed struct {
+	notes
+	mu   sync.Mutex
+	when map[int]time.Time
+	line map[int]int
+}
+
+func (o *timed) Finished(_ string, m Mutant) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.when[m.ID], o.line[m.ID] = time.Now(), m.Line
+}
+
+// TestRunReportsAMutantWhenTheWholeSuiteDecidedIt: a mutant the whole
+// suite decides is reported then, not when the last mutant of the package
+// is decided. Until it was, a package whose survivors all run the suite
+// reported nothing for minutes and looked stalled.
+func TestRunReportsAMutantWhenTheWholeSuiteDecidedIt(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "latesuite")
+	seen := &timed{when: map[int]time.Time{}, line: map[int]int{}}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30, WholeSuite: true, Observer: seen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lived := 0
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			if m.Status == Lived {
+				lived++
+			}
+		}
+	}
+	if lived != 2 || len(seen.when) != 2 {
+		t.Fatalf("%d lived with %d reports, want 2 and 2", lived, len(seen.when))
+	}
+	var quick, slow time.Time
+	for id, line := range seen.line {
+		if line == 7 {
+			quick = seen.when[id]
+		} else {
+			slow = seen.when[id]
+		}
+	}
+	// With one worker the suite, a second and a half, runs for the mutant
+	// of Slow after it ran for the one of Quick.
+	if gap := slow.Sub(quick); gap < 300*time.Millisecond {
+		t.Errorf("the mutant of Quick was reported %s before the one of Slow, want over a second", gap)
+	}
+}

@@ -3253,6 +3253,17 @@ func (s *schedule) run(ctx context.Context) error {
 	return s.err
 }
 
+// report tells the observer the outcome of job i once nothing can change
+// it: a mutant that lived and has colliding tests left to pass is reported
+// after those ran.
+func (s *schedule) report(i int) {
+	if s.out[i].Status == Lived && len(s.r.apartFor(s.u, s.jobs[i])) > 0 {
+		return
+	}
+	s.reported[i] = true
+	s.r.finished(s.u, s.out[i])
+}
+
 func (s *schedule) fail(err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -3270,6 +3281,9 @@ func (s *schedule) do(ctx context.Context, w int, t task) error {
 		r, u := s.r, s.u
 		res, err := r.confirm(ctx, u, s.jobs[i], s.out[i], u.bin, r.switchEnv(u, s.jobs[i]), s.jumped[i])
 		s.out[i] = res
+		if err == nil {
+			s.report(i)
+		}
 		return err
 	}
 	res, open, jumped, err := s.r.first(ctx, s.u, w, s.jobs[i])
@@ -3277,9 +3291,8 @@ func (s *schedule) do(ctx context.Context, w int, t task) error {
 		return err
 	}
 	s.out[i], s.jumped[i] = res, jumped
-	if !open && (res.Status != Lived || len(s.r.apartFor(s.u, s.jobs[i])) == 0) {
-		s.reported[i] = true
-		s.r.finished(s.u, res)
+	if !open {
+		s.report(i)
 	}
 	if open {
 		s.pending.Add(1)

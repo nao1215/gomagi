@@ -17,6 +17,7 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - A test that fails beside a copy of itself, as one that serves on a fixed port does, now runs alone as well when it runs for the mutants of a package it imports. Those tests run last, one run at a time, and the other tests of a run still share the machine. A package whose other tests need what a colliding test does keeps its runs whole. Two such runs at once used to fail each other, and a mutant was KILLED by a test that had nothing to do with it. On chi that changed the outcome of three mutants from one run to the next.
+- A mutant that the whole suite decides is now reported when that run ends. It was reported only after the last mutant of its package, so a package whose survivors all run the suite, as gin does, printed nothing for minutes and then `no mutant finished in the last 6m29s`.
 - The warning about a slow test wrote a test of under half a second as `takes 0s`. It now gives milliseconds, as in `takes 310ms and may run for 2327 mutants, about 12m`.
 - A data race is gone between the memory watch of a shared test process and the report of the run it stopped.
 - Outside Linux, `--memory-limit` now also stops a mutant that gomagi compiled on its own, as `--verify` does and as a mutant in a constant expression needs. Such a binary did not watch its memory, so a mutant that appends as it loops grew until the time limit, and once more for four times as long.
