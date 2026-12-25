@@ -1538,14 +1538,21 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 
 // orderCovering puts the covering tests of each site of u fastest first, by
 // the time each test reported, and by the time of its process where two
-// reported the same, as tests of a few milliseconds do.
+// reported the same and one process took a tenth of a second longer. A
+// smaller difference is that of two starts of a process, which changes
+// from run to run, and tests that close keep the order of their names, so
+// that the same test meets a mutant first in every run.
 func (u *unit) orderCovering() {
 	for s := range u.covering {
 		slices.SortStableFunc(u.covering[s], func(a, b int) int {
-			return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a], u.duration[b]))
+			return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a]/startNoise, u.duration[b]/startNoise), cmp.Compare(a, b))
 		})
 	}
 }
+
+// startNoise is the difference between the times of two processes below
+// which orderCovering takes them for equally fast.
+const startNoise = 100 * time.Millisecond
 
 // startMeasure sizes what measure records of u's tests and sites, and
 // returns the directory for the coverage of the processes they start.

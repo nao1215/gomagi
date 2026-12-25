@@ -3613,6 +3613,29 @@ func TestOrderCoveringTrustsTheTimeTheTestsReported(t *testing.T) {
 	}
 }
 
+// TestOrderCoveringKeepsTheOrderOfTestsThatReportTheSameTime: the time
+// the processes of two tests of no time took differs from one run to the
+// next. Ordered by it, another test ran first in the next run, and a mutant
+// that one test kills and the other hangs on was KILLED in one run and
+// TIMED OUT in the next.
+func TestOrderCoveringKeepsTheOrderOfTestsThatReportTheSameTime(t *testing.T) {
+	t.Parallel()
+	for _, duration := range [][]time.Duration{
+		{3 * time.Millisecond, 2 * time.Millisecond, 4 * time.Millisecond},
+		{2 * time.Millisecond, 4 * time.Millisecond, 3 * time.Millisecond},
+	} {
+		u := &unit{
+			took:     []time.Duration{0, 0, 0},
+			duration: duration,
+			covering: [][]int{{0, 1, 2}},
+		}
+		u.orderCovering()
+		if want := []int{0, 1, 2}; !slices.Equal(u.covering[0], want) {
+			t.Errorf("with %v: covering = %v, want %v", duration, u.covering[0], want)
+		}
+	}
+}
+
 // TestReachedEffect: a kind whose helper the recorder notes wherever it
 // runs, as a zeroed field or context, which may hold zero already, counts
 // as ran; one noted only where the value differs counts as changed.
