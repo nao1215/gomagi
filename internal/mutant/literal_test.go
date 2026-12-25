@@ -347,3 +347,46 @@ func g(x uint32, uint int) uint32 {
 		t.Errorf("found %d of the %d counts", seen, len(want))
 	}
 }
+
+// TestFindLeavesOutAnIndexPastAnArray: a constant index of an array, of a
+// pointer to one or of a constant string must lie below its length, and
+// the bound of a slice of one may equal it. A mutant past that does not
+// compile, and each cost a build of its own to find out.
+func TestFindLeavesOutAnIndexPastAnArray(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type id [12]byte
+
+const name = "abc"
+
+func f(a id, p *[3]int, s []byte, m map[int]int) (byte, int, byte, int, []byte, byte, []int) {
+	return a[11], p[2], s[11], m[2], a[:12], name[2], p[1:3]
+}
+`
+	var got []string
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
+		if s.Shape != ShapeNumber || s.Line != 8 {
+			continue
+		}
+		line := s.Text + ":"
+		for _, m := range s.Mutants {
+			_, to := s.Change(m)
+			line += " " + to
+		}
+		got = append(got, line)
+	}
+	want := []string{
+		"11: 11 - 1",        // a[11], the last element of the array
+		"2: 2 - 1",          // p[2], through a pointer
+		"11: 11 + 1 11 - 1", // s[11], a slice
+		"2: 2 + 1 2 - 1",    // m[2], a map
+		"12: 12 - 1",        // a[:12], the whole array
+		"2: 2 - 1",          // name[2], a constant string
+		"1: 1 + 1 1 - 1",    // p[1:3]
+		"3: 3 - 1",          // p[1:3]
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%q, want\n%q", got, want)
+	}
+}
