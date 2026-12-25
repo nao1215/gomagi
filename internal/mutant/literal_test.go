@@ -2,6 +2,7 @@ package mutant
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -169,5 +170,62 @@ func g() float32 { return 1.00000001 }
 	}
 	if want := map[string]int{"1.0": 2, "2.5": 3, "1e0": 2, "1.00000001": 3}; !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// TestFindLeavesOutACaseMadeEqualToAnother: two equal constant cases of one
+// switch do not compile, which gomagi found by a build of each mutant.
+func TestFindLeavesOutACaseMadeEqualToAnother(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s string, n int) int {
+	switch s {
+	case "", "=":
+		return 0
+	case ">":
+		return 1
+	}
+	switch n {
+	case 1:
+		return 1
+	case 2, 4:
+		return 2
+	}
+	switch {
+	case n == 3:
+		return 3
+	}
+	return 9
+}
+`
+	got := map[string][]string{}
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers, ChangeStrings) {
+		if s.Shape != ShapeNumber && s.Shape != ShapeString {
+			continue
+		}
+		key := s.Text + "@" + strconv.Itoa(s.Line)
+		got[key] = []string{}
+		for _, m := range s.Mutants {
+			_, to := s.Change(m)
+			got[key] = append(got[key], to)
+		}
+	}
+	want := map[string][]string{
+		// "=" and ">" would be the "" beside them; "" becomes "gomagi".
+		`""@5`: {`"gomagi"`},
+		"1@11": {"1 - 1"},
+		"2@13": {"2 + 1"},
+		"4@13": {"4 + 1", "4 - 1"},
+		"3@17": {"3 + 1", "3 - 1"},
+		"0@6":  {"0 + 1"},
+		"1@8":  {"1 + 1", "1 - 1"},
+		"1@12": {"1 + 1", "1 - 1"},
+		"2@14": {"2 + 1", "2 - 1"},
+		"3@18": {"3 + 1", "3 - 1"},
+		"9@20": {"9 + 1", "9 - 1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
 	}
 }
