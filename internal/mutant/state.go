@@ -8,34 +8,43 @@ import (
 
 // stateWriters returns the functions of files that write a package
 // variable, of this package or another: they assign to it, to a field or
-// an element of it, or clear it or delete from it. It adds the functions
-// that call one of those in the same package, however deep.
+// an element of it, or clear it, copy into it or delete from it. It adds
+// the functions that call one of those in the same package, however deep.
+// A function is a declaration, or the declaration of a package variable
+// that holds a function literal, as in var reset = func() { total = 0 }.
 //
 // A process that serves many runs keeps what earlier runs wrote there. A
 // mutant that drops such a write, as one that empties a Reset function
 // does, then fails a test in that process which it passes in a process of
 // its own, where the variables start at their zero values.
-func stateWriters(files []*ast.File, info *types.Info) map[*ast.FuncDecl]bool {
-	decls := map[types.Object]*ast.FuncDecl{}
+func stateWriters(files []*ast.File, info *types.Info) map[ast.Node]bool {
+	owners := map[types.Object]ast.Node{}
+	var all []ast.Node
 	for _, file := range files {
 		for _, d := range file.Decls {
-			if fn, ok := d.(*ast.FuncDecl); ok && fn.Body != nil {
-				decls[info.Defs[fn.Name]] = fn
+			switch d := d.(type) {
+			case *ast.FuncDecl:
+				if d.Body != nil {
+					owners[info.Defs[d.Name]] = d
+					all = append(all, d)
+				}
+			case *ast.GenDecl:
+				all = append(all, literalVars(d, info, owners)...)
 			}
 		}
 	}
-	writers := map[*ast.FuncDecl]bool{}
-	callers := map[*ast.FuncDecl][]*ast.FuncDecl{}
-	var queue []*ast.FuncDecl
-	for _, fn := range decls {
-		writes, callees := stateUse(fn, info)
+	writers := map[ast.Node]bool{}
+	callers := map[ast.Node][]ast.Node{}
+	var queue []ast.Node
+	for _, owner := range all {
+		writes, callees := stateUse(owner, info)
 		if writes {
-			writers[fn] = true
-			queue = append(queue, fn)
+			writers[owner] = true
+			queue = append(queue, owner)
 		}
 		for _, callee := range callees {
-			if decl := decls[callee]; decl != nil {
-				callers[decl] = append(callers[decl], fn)
+			if o := owners[callee]; o != nil {
+				callers[o] = append(callers[o], owner)
 			}
 		}
 	}
@@ -43,9 +52,42 @@ func stateWriters(files []*ast.File, info *types.Info) map[*ast.FuncDecl]bool {
 	return writers
 }
 
+// literalVars returns the specs of d, a declaration of package variables,
+// that hold a function literal, and sets each as the owner of its names.
+func literalVars(d *ast.GenDecl, info *types.Info, owners map[types.Object]ast.Node) []ast.Node {
+	var specs []ast.Node
+	if d.Tok != token.VAR {
+		return nil
+	}
+	for _, spec := range d.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok || !holdsLiteral(vs) {
+			continue
+		}
+		for _, name := range vs.Names {
+			owners[info.Defs[name]] = vs
+		}
+		specs = append(specs, vs)
+	}
+	return specs
+}
+
+// holdsLiteral reports whether a value of spec holds a function literal.
+func holdsLiteral(spec *ast.ValueSpec) bool {
+	found := false
+	for _, v := range spec.Values {
+		ast.Inspect(v, func(n ast.Node) bool {
+			_, lit := n.(*ast.FuncLit)
+			found = found || lit
+			return !found
+		})
+	}
+	return found
+}
+
 // spread adds to writers every function that reaches one of queue, the
 // writers known so far, through callers.
-func spread(writers map[*ast.FuncDecl]bool, queue []*ast.FuncDecl, callers map[*ast.FuncDecl][]*ast.FuncDecl) {
+func spread(writers map[ast.Node]bool, queue []ast.Node, callers map[ast.Node][]ast.Node) {
 	for len(queue) > 0 {
 		fn := queue[0]
 		queue = queue[1:]
@@ -58,10 +100,11 @@ func spread(writers map[*ast.FuncDecl]bool, queue []*ast.FuncDecl, callers map[*
 	}
 }
 
-// stateUse reports whether fn itself writes a package variable, and the
-// functions and methods it calls by name.
-func stateUse(fn *ast.FuncDecl, info *types.Info) (writes bool, callees []types.Object) {
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+// stateUse reports whether owner, a function declaration or the spec of a
+// package variable, itself writes a package variable, and the functions,
+// methods and variables it calls by name.
+func stateUse(owner ast.Node, info *types.Info) (writes bool, callees []types.Object) {
+	ast.Inspect(owner, func(n ast.Node) bool {
 		writes = writes || writesPackageVar(n, info)
 		if call, ok := n.(*ast.CallExpr); ok {
 			if callee := calleeOf(call, info); callee != nil {
@@ -75,16 +118,18 @@ func stateUse(fn *ast.FuncDecl, info *types.Info) (writes bool, callees []types.
 
 // inWriter reports whether stack, the nodes from a file down to a site,
 // passes through one of writers.
-func inWriter(writers map[*ast.FuncDecl]bool, stack []ast.Node) bool {
+func inWriter(writers map[ast.Node]bool, stack []ast.Node) bool {
 	if len(stack) < 2 {
 		return false
 	}
-	fn, ok := stack[1].(*ast.FuncDecl)
-	return ok && writers[fn]
+	if _, vars := stack[1].(*ast.GenDecl); vars && len(stack) > 2 {
+		return writers[stack[2]]
+	}
+	return writers[stack[1]]
 }
 
-// calleeOf returns the function or method call names, the generic one when
-// call instantiates it, or nil.
+// calleeOf returns the function, the method or the variable call names,
+// the generic function when call instantiates it, or nil.
 func calleeOf(call *ast.CallExpr, info *types.Info) types.Object {
 	fun := ast.Unparen(call.Fun)
 	switch x := fun.(type) {
@@ -100,8 +145,11 @@ func calleeOf(call *ast.CallExpr, info *types.Info) types.Object {
 	case *ast.SelectorExpr:
 		obj = info.Uses[x.Sel]
 	}
-	if fn, ok := obj.(*types.Func); ok {
-		return fn.Origin()
+	switch o := obj.(type) {
+	case *types.Func:
+		return o.Origin()
+	case *types.Var:
+		return o
 	}
 	return nil
 }
@@ -120,20 +168,32 @@ func writesPackageVar(n ast.Node, info *types.Info) bool {
 		}
 	case *ast.IncDecStmt:
 		return packageVar(n.X, info)
+	case *ast.RangeStmt:
+		// for total = range xs assigns; for total := range xs declares.
+		return n.Tok == token.ASSIGN && (n.Key != nil && packageVar(n.Key, info) || n.Value != nil && packageVar(n.Value, info))
 	case *ast.CallExpr:
-		id, ok := ast.Unparen(n.Fun).(*ast.Ident)
-		if !ok || len(n.Args) == 0 {
-			return false
-		}
-		if b, ok := info.Uses[id].(*types.Builtin); ok && (b.Name() == "clear" || b.Name() == "delete") {
-			return packageVar(n.Args[0], info)
-		}
+		return changesPackageVar(n, info)
 	}
 	return false
 }
 
-// packageVar reports whether e names a package variable or a field or an
-// element of one, as total, cache[k], conf.Name and os.Args do.
+// changesPackageVar reports whether call is a clear of, a copy into or a
+// delete from a package variable.
+func changesPackageVar(call *ast.CallExpr, info *types.Info) bool {
+	id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok || len(call.Args) == 0 {
+		return false
+	}
+	b, ok := info.Uses[id].(*types.Builtin)
+	if !ok || b.Name() != "clear" && b.Name() != "delete" && b.Name() != "copy" {
+		return false
+	}
+	return packageVar(call.Args[0], info)
+}
+
+// packageVar reports whether e names a package variable or a field, an
+// element or a slice of one, as total, cache[k], list[1:], conf.Name and
+// os.Args do.
 func packageVar(e ast.Expr, info *types.Info) bool {
 	for {
 		switch x := ast.Unparen(e).(type) {
@@ -146,6 +206,8 @@ func packageVar(e ast.Expr, info *types.Info) bool {
 			}
 			e = x.X
 		case *ast.IndexExpr:
+			e = x.X
+		case *ast.SliceExpr:
 			e = x.X
 		case *ast.StarExpr:
 			e = x.X

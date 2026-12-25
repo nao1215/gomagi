@@ -51,6 +51,27 @@ func callsMethod(a, b int) int {
 func callsGeneric(a, b int) int { return generic[int](a) + b }
 func generic[T any](v T) T      { total = 2; return v }
 
+func ranges(a, b int) int {
+	for total = range list {
+	}
+	return a + b
+}
+func slices(a, b int) int { clear(list[:]); return a + b }
+func copies(a, b int) int { copy(list[1:], list); return a + b }
+
+var inVar = func(a, b int) int { total = 3; return a + b }
+
+var plainVar = func(a, b int) int { return a + b }
+
+func callsVar(a, b int) int { return inVar(a, b) + a }
+
+func rangesLocal(a, b int) int {
+	for total := range list {
+		_ = total
+	}
+	return a + b
+}
+
 func reads(a, b int) int   { return total + a + b - total }
 func locals(a, b int) int  { total := a; total++; return total + b }
 func defines(a, b int) int { cache := map[string]int{}; cache["k"] = a; return a + b }
@@ -68,9 +89,11 @@ func shadows(a, b int) int {
 		"store": true, "assigns": true, "adds": true, "counts": true, "keys": true, "fields": true,
 		"elements": true, "derefs": true, "clears": true, "deletes": true, "others": true,
 		"inLiteral": true, "calls": true, "callsDeep": true, "callsMethod": true, "callsGeneric": true,
+		"ranges": true, "slices": true, "copies": true, "inVar": true, "callsVar": true,
+		"plainVar": false, "rangesLocal": false,
 		"set": false, "reads": false, "locals": false, "defines": false, "params": false, "shadows": false,
 	}
-	name := regexp.MustCompile(`^func (?:\([^)]*\) )?(\w+)`)
+	name := regexp.MustCompile(`^(?:func (?:\([^)]*\) )?|var )(\w+)(?:\(|\[| = func)`)
 	lines := strings.Split(src, "\n")
 	got := map[string]bool{}
 	for _, s := range find(t, src) {

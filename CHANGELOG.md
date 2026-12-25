@@ -15,6 +15,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A test that fails beside a copy of itself, as one that serves on a fixed port does, now runs alone as well when it runs for the mutants of a package it imports. Two such runs at once used to fail each other, and a mutant was KILLED by a test that had nothing to do with it. On chi that changed the outcome of three mutants from run to run.
 - Outside Linux, `--memory-limit` now also stops a mutant that gomagi compiled on its own, as `--verify` does and as a mutant in a constant expression needs. Such a binary did not watch its memory, so a mutant that appends as it loops grew until the time limit, and once more for four times as long.
 - A mutant in a function that writes a package variable, or that calls one of its package that does, is no longer KILLED on what earlier runs left in a shared test process. A mutant that empties a `Reset` function used to fail there on the total of the last run, while under `go test` the variable starts at zero and the test passes. Those mutants now run in a process of their own. They are 1 to 3% of the mutants of gin, gjson and chi.
 - In a package whose `TestMain` drops the result of `m.Run()` and then calls `os.Exit`, as with `os.Exit(0)`, mutants are no longer KILLED by tests whose failure `go test` does not report. They live, as they do compiled on their own, and `--verify` no longer reports a mismatch there.

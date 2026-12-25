@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -772,4 +773,54 @@ func countValues(m map[string]string, v string) int {
 		}
 	}
 	return n
+}
+
+// TestRunElsewhereRunsACollidingTestAlone: a test that fails beside a copy
+// of itself, as one that serves on a fixed port does, also fails beside a
+// copy that runs for another mutant. Such a failure repeats while the
+// other copy runs and is gone without the mutant once it ended, which
+// counted as a kill. The script stands for the test: it fails when the
+// directory it makes is there already.
+func TestRunElsewhereRunsACollidingTestAlone(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the script needs a POSIX shell")
+	}
+	cases := []struct {
+		name     string
+		only     []string
+		collided bool
+	}{
+		{"a test that collides runs alone", []string{"TestLock/sub"}, false},
+		{"every test of a package with one that collides runs alone", nil, false},
+		{"other tests share the machine", []string{"TestOther"}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			bin := filepath.Join(dir, "lock.test")
+			script := "#!/bin/sh\nif ! mkdir " + dir + "/lock 2>/dev/null; then touch " + dir + "/collided; exit 1; fi\nsleep 0.2\nrmdir " + dir + "/lock\n"
+			if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- a script the test runs
+				t.Fatal(err)
+			}
+			r := newRunner(Options{Workers: 4}, "", 1)
+			r.noteColliding("example.com/p", []string{"TestLock"})
+			u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Go(func() {
+					job := elsewhereJob{id: 7, only: c.only, timeout: 10 * time.Second}
+					if _, err := r.runElsewhere(context.Background(), u, gotool.TestDeps{ImportPath: "example.com/p", Dir: dir}, bin, job); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			wg.Wait()
+			_, err := os.Stat(filepath.Join(dir, "collided"))
+			if collided := err == nil; collided != c.collided {
+				t.Errorf("the copies collided: %t, want %t", collided, c.collided)
+			}
+		})
+	}
 }

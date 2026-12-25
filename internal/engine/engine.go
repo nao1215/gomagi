@@ -554,6 +554,11 @@ type runner struct {
 	// that must be the only one on the machine, such as one that includes a
 	// test that fails beside other test processes.
 	gate sync.RWMutex
+	// colliding holds, by import path, the tests of each package that fail
+	// beside other test processes, for the runs of those tests with the
+	// mutants of another package.
+	colliding   map[string][]string
+	collidingMu sync.Mutex
 	// seq passes the observer calls on in the order of the packages, one
 	// call at a time.
 	seq *sequence
@@ -1518,6 +1523,7 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 		return err
 	}
 	u.apart = u.setApart()
+	r.noteColliding(u.pkg.ImportPath, u.collidingTests())
 	if err := r.checkApart(ctx, u); err != nil {
 		return err
 	}
@@ -2571,6 +2577,47 @@ func (u *unit) exclusive(indexes []int) bool {
 		return slices.Contains(u.collides, true)
 	}
 	return slices.ContainsFunc(indexes, func(i int) bool { return u.collides[i] })
+}
+
+// collidingTests returns the names of the tests that collide.
+func (u *unit) collidingTests() []string {
+	var names []string
+	for i, c := range u.collides {
+		if c {
+			names = append(names, u.tests[i])
+		}
+	}
+	return names
+}
+
+// noteColliding keeps the tests of the package at path that fail beside
+// other test processes.
+func (r *runner) noteColliding(path string, tests []string) {
+	if len(tests) == 0 {
+		return
+	}
+	r.collidingMu.Lock()
+	defer r.collidingMu.Unlock()
+	if r.colliding == nil {
+		r.colliding = map[string][]string{}
+	}
+	r.colliding[path] = tests
+}
+
+// collidesElsewhere reports whether a run of the tests only names, all of
+// them when it names none, of the package at path includes one that fails
+// beside other test processes.
+func (r *runner) collidesElsewhere(path string, only []string) bool {
+	r.collidingMu.Lock()
+	defer r.collidingMu.Unlock()
+	tests := r.colliding[path]
+	if only == nil {
+		return len(tests) > 0
+	}
+	return slices.ContainsFunc(only, func(name string) bool {
+		top, _, _ := strings.Cut(name, "/")
+		return slices.Contains(tests, top)
+	})
 }
 
 // coverAlone runs, one at a time, the tests that failed or skipped beside
@@ -3878,10 +3925,6 @@ func overlayEnv(bin string) []string {
 // overlayName is the overlay file beside the binary built with it.
 const overlayName = "overlay.json"
 
-// guardName is the file of schemata.GuardFile in a package compiled with
-// one mutant applied.
-const guardName = "zz_gomagi_guard.go"
-
 // aloneEnv is the environment of a binary compiled for one mutant: the
 // memory its guard lets it hold.
 func (r *runner) aloneEnv() []string {
@@ -3895,22 +3938,17 @@ func (r *runner) buildSingle(ctx context.Context, u *unit, w int, site *mutant.S
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return "", false, fmt.Errorf("create worker directory: %w", err)
 	}
-	src := filepath.Join(dir, filepath.Base(site.File))
-	if err := os.WriteFile(src, mutant.Apply(u.pkg.Sources[site.File], site, m), 0o600); err != nil {
-		return "", false, fmt.Errorf("write mutant source: %w", err)
-	}
 	// The binary has no runtime of the shared one to watch its memory.
-	guard, err := schemata.GuardFile(u.pkg.Sources[site.File])
+	applied, err := schemata.WithGuard(mutant.Apply(u.pkg.Sources[site.File], site, m))
 	if err != nil {
 		return "", false, err
 	}
-	guardSrc := filepath.Join(dir, guardName)
-	if err := os.WriteFile(guardSrc, guard, 0o600); err != nil {
-		return "", false, fmt.Errorf("write the memory guard: %w", err)
+	src := filepath.Join(dir, filepath.Base(site.File))
+	if err := os.WriteFile(src, applied, 0o600); err != nil {
+		return "", false, fmt.Errorf("write mutant source: %w", err)
 	}
 	overlayFile := filepath.Join(dir, overlayName)
-	overlay := gotool.Overlay{site.File: src, filepath.Join(filepath.Dir(site.File), guardName): guardSrc}
-	if err := gotool.WriteOverlay(overlayFile, overlay); err != nil {
+	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
 		return "", false, err
 	}
 	bin := gotool.TestBinary(dir, u.pkg.ImportPath)

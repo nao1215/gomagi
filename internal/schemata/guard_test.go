@@ -6,14 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// TestGuardFileStopsAProcessThatHoldsTooMuch: the program appends until it
+// TestWithGuardStopsAProcessThatHoldsTooMuch: the program appends until it
 // holds 64 MiB and then ends. Under a limit of 16 MiB the guard stops it
 // first; under a limit above what it holds, or none, it ends on its own.
-func TestGuardFileStopsAProcessThatHoldsTooMuch(t *testing.T) {
+func TestWithGuardStopsAProcessThatHoldsTooMuch(t *testing.T) {
 	t.Parallel()
 	const src = `package main
 
@@ -29,12 +30,17 @@ func main() {
 	println("ended with", len(kept))
 }
 `
-	guard, err := GuardFile([]byte(src))
+	guard, err := WithGuard([]byte(src))
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Every line stays where it was, so a failure names the line it did.
+	lines, guarded := strings.Split(src, "\n"), strings.Split(string(guard), "\n")
+	if !strings.HasPrefix(guarded[0], lines[0]) || !slices.Equal(guarded[1:len(lines)-1], lines[1:len(lines)-1]) {
+		t.Errorf("the guard moved the lines of the source:\n%s", guard)
+	}
 	dir := t.TempDir()
-	files := map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.22\n"), "main.go": []byte(src), "zz_guard.go": guard}
+	files := map[string][]byte{"go.mod": []byte("module example.com/p\n\ngo 1.22\n"), "main.go": guard}
 	for name, b := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), b, 0o600); err != nil {
 			t.Fatal(err)
@@ -77,9 +83,9 @@ func main() {
 	}
 }
 
-func TestGuardFileRejectsWhatHasNoPackageClause(t *testing.T) {
+func TestWithGuardRejectsWhatHasNoPackageClause(t *testing.T) {
 	t.Parallel()
-	if _, err := GuardFile([]byte("func main() {}")); err == nil {
+	if _, err := WithGuard([]byte("func main() {}")); err == nil {
 		t.Error("no error for a file without a package clause")
 	}
 }
