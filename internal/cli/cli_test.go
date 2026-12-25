@@ -743,3 +743,27 @@ func TestRunRefusesAReportItCannotWriteBeforeItRuns(t *testing.T) {
 		t.Errorf("the null device: %v", err)
 	}
 }
+
+// TestRunDoesNotPassAThresholdInTheMarkdownOfAFailedRun changes the working
+// directory, so it does not run in parallel with the other tests of the
+// package. One package of two fails before any mutation, and the other
+// alone meets --min-score.
+func TestRunDoesNotPassAThresholdInTheMarkdownOfAFailedRun(t *testing.T) {
+	dir, err := filepath.Abs(filepath.Join("..", "..", "testdata", "mixed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	out := filepath.Join(t.TempDir(), "report.md")
+	var stdout, stderr bytes.Buffer
+	if code := Run(context.Background(), []string{"run", "--workers", "2", "--min-score", "100", "--output", out, "./..."}, &stdout, &stderr); code != ExitFailure {
+		t.Fatalf("code = %d, want %d; stderr %q", code, ExitFailure, stderr.String())
+	}
+	b, err := os.ReadFile(out) // #nosec G304 -- the report this test wrote
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); strings.Contains(got, "meets --min-score") || !strings.Contains(got, "The run failed") {
+		t.Errorf("the report of a failed run passes --min-score:\n%s", got)
+	}
+}

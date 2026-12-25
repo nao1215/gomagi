@@ -134,6 +134,8 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 type runFlags struct {
 	workers int
+	// failed reports that the run ended with an error.
+	failed bool
 	// memorySet reports that --memory-limit was given.
 	memorySet    bool
 	tags         string
@@ -349,6 +351,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
 	// Report what finished, then what failed.
+	f.failed = err != nil
 	if err := f.report(stdout, opts.Dir, pkgs, time.Since(start)); err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
@@ -614,7 +617,7 @@ func (f *runFlags) report(stdout io.Writer, dir string, pkgs []engine.Package, e
 // the merge GITHUB_SHA names.
 func (f *runFlags) markdown(dir string) report.Markdown {
 	info, ok := debug.ReadBuildInfo()
-	o := report.Markdown{Root: dir, Version: version(Version, info, ok), MinScore: f.minScore, MinCoverage: f.minCoverage, Diff: f.diff != ""}
+	o := report.Markdown{Root: dir, Version: version(Version, info, ok), MinScore: f.minScore, MinCoverage: f.minCoverage, Diff: f.diff != "", Failed: f.failed}
 	server, repo := os.Getenv("GITHUB_SERVER_URL"), os.Getenv("GITHUB_REPOSITORY")
 	sha := cmp.Or(headSHA(os.Getenv("GITHUB_EVENT_PATH")), os.Getenv("GITHUB_SHA"))
 	if os.Getenv("GITHUB_ACTIONS") != "true" || server == "" || repo == "" || sha == "" {

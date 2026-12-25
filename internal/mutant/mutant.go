@@ -467,7 +467,7 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 	var sites []Site
 	writers := stateWriters(files, info)
 	for _, file := range files {
-		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(file) {
+		if ast.IsGenerated(file) || importsC(file) || hasLineDirective(fset, file) {
 			continue
 		}
 		optional, critical := kinds.forFile(fset.Position(file.Package).Filename)
@@ -513,10 +513,11 @@ func Find(fset *token.FileSet, files []*ast.File, info *types.Info, pkg *types.P
 // hasLineDirective reports whether file moves its positions with a //line
 // or /*line comment. Positions would then name another file and line than
 // the source gomagi rewrites, and coverage reports them there too.
-func hasLineDirective(file *ast.File) bool {
+func hasLineDirective(fset *token.FileSet, file *ast.File) bool {
 	for _, g := range file.Comments {
 		for _, c := range g.List {
-			if strings.HasPrefix(c.Text, "//line ") || strings.HasPrefix(c.Text, "/*line ") {
+			// //line is a directive only at the start of a line.
+			if strings.HasPrefix(c.Text, "/*line ") || strings.HasPrefix(c.Text, "//line ") && fset.PositionFor(c.Slash, false).Column == 1 {
 				return true
 			}
 		}
