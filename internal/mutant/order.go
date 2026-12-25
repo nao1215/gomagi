@@ -43,6 +43,9 @@ type locals struct {
 	// bounds holds, by the counter in its condition, the for statements
 	// that count a variable of ranged up to a bound.
 	bounds map[ast.Expr]*ast.ForStmt
+	// started holds the variables declared with an integer constant not
+	// below zero, and reset those that a statement other than v++ sets.
+	started, reset map[types.Object]bool
 }
 
 // local reports whether obj is a variable declared in a function.
@@ -56,7 +59,7 @@ func (f *finder) facts() *locals {
 	if f.vars != nil {
 		return f.vars
 	}
-	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}}
+	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}, started: map[types.Object]bool{}, reset: map[types.Object]bool{}}
 	f.vars = l
 	expose := func(e ast.Expr) {
 		if id := base(e); id != nil {
@@ -73,6 +76,7 @@ func (f *finder) facts() *locals {
 			f.use(l, id, stack)
 		} else {
 			f.write(l, n)
+			f.start(l, n)
 		}
 		return true
 	})
@@ -106,6 +110,8 @@ func (f *finder) addressed(n ast.Node) ast.Expr {
 // value or sets.
 func (f *finder) write(l *locals, n ast.Node) {
 	var set []ast.Expr
+	// grows is whether n is v++, which leaves no v below what it was.
+	grows := false
 	switch n := n.(type) {
 	case *ast.ValueSpec:
 		if len(n.Values) == 0 {
@@ -116,6 +122,7 @@ func (f *finder) write(l *locals, n ast.Node) {
 	case *ast.AssignStmt:
 		set = n.Lhs
 	case *ast.IncDecStmt:
+		grows = n.Tok == token.INC
 		if !l.steps[n] {
 			set = []ast.Expr{n.X}
 		}
@@ -126,10 +133,37 @@ func (f *finder) write(l *locals, n ast.Node) {
 		if id := base(e); id != nil {
 			if obj := f.info.Uses[id]; obj != nil {
 				l.written[obj] = true
+				l.reset[obj] = l.reset[obj] || !grows
 				if ast.Unparen(e) == ast.Expr(id) {
 					l.replaced[obj] = true
 				}
 			}
+		}
+	}
+}
+
+// start notes in l the variables that the statement n declares with an
+// integer constant not below zero, as i := 0 and var i = 0.
+func (f *finder) start(l *locals, n ast.Node) {
+	var names, values []ast.Expr
+	switch n := n.(type) {
+	case *ast.AssignStmt:
+		if n.Tok == token.DEFINE {
+			names, values = n.Lhs, n.Rhs
+		}
+	case *ast.ValueSpec:
+		for _, name := range n.Names {
+			names = append(names, name)
+		}
+		values = n.Values
+	}
+	if len(names) != len(values) {
+		return
+	}
+	for i, name := range names {
+		id, ok := name.(*ast.Ident)
+		if v := f.info.Types[values[i]].Value; ok && v != nil && v.Kind() == constant.Int && constant.Sign(v) >= 0 {
+			l.started[f.info.Defs[id]] = true
 		}
 	}
 }

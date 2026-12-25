@@ -1538,14 +1538,31 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 
 // orderCovering puts the covering tests of each site of u fastest first, by
 // the time each test reported, and by the time of its process where two
-// reported the same and one process took a tenth of a second longer. A
-// smaller difference is that of two starts of a process, which changes
-// from run to run, and tests that close keep the order of their names, so
-// that the same test meets a mutant first in every run.
+// reported the same and one process took a tenth of a second longer than
+// the next faster one. A smaller difference is that of two starts of a
+// process, which changes from run to run, and tests that close keep the
+// order of their names, so that the same test meets a mutant first in
+// every run.
 func (u *unit) orderCovering() {
+	order := make([]int, len(u.took))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a], u.duration[b]))
+	})
+	// rank numbers the groups of tests that no gap of startNoise parts.
+	rank := make([]int, len(order))
+	for i := 1; i < len(order); i++ {
+		prev, t := order[i-1], order[i]
+		rank[t] = rank[prev]
+		if u.took[t] != u.took[prev] || u.duration[t]-u.duration[prev] >= startNoise {
+			rank[t]++
+		}
+	}
 	for s := range u.covering {
-		slices.SortStableFunc(u.covering[s], func(a, b int) int {
-			return cmp.Or(cmp.Compare(u.took[a], u.took[b]), cmp.Compare(u.duration[a]/startNoise, u.duration[b]/startNoise), cmp.Compare(a, b))
+		slices.SortFunc(u.covering[s], func(a, b int) int {
+			return cmp.Or(cmp.Compare(rank[a], rank[b]), cmp.Compare(a, b))
 		})
 	}
 }

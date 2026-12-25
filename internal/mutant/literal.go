@@ -111,7 +111,7 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 		case op == token.SUB && constant.Sign(tv.Value) == 0:
 		case op == token.SUB && divisor(n, stack) && constant.Compare(tv.Value, token.EQL, one):
 		case !holdsValue(f.info.TypeOf(n), v):
-		case f.otherCase(n, stack, v):
+		case f.otherCase(n, stack, f.written(n, op, one)):
 		default:
 			s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: op})
 		}
@@ -120,13 +120,43 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 	// unless it divides: a constant zero divisor does not compile. One is
 	// zero already when it is one less; the literal is compared as written,
 	// since a float32 near one rounds to it.
-	if n.Kind == token.FLOAT && constant.Sign(tv.Value) != 0 && !divisor(n, stack) && !constant.Compare(constant.MakeFromLiteral(n.Value, n.Kind, 0), token.EQL, one) {
+	if n.Kind == token.FLOAT && constant.Sign(tv.Value) != 0 && f.zeroable(n, stack) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: token.ILLEGAL})
 	}
 	// A value made equal to another case or key, or an index made out of
 	// range, does not compile, though it runs in the switched binary.
 	s.CheckEach = checkedPlace(n, stack)
 	return s, len(s.Mutants) > 0
+}
+
+// zeroable reports whether the float literal n can become 0.0: it does not
+// divide, is not one, which is zero already when it is one less, and no
+// other case or key is zero.
+func (f *finder) zeroable(n *ast.BasicLit, stack []ast.Node) bool {
+	if divisor(n, stack) || constant.Compare(constant.MakeFromLiteral(n.Value, n.Kind, 0), token.EQL, constant.MakeInt64(1)) {
+		return false
+	}
+	return !f.otherCase(n, stack, constant.MakeInt64(0))
+}
+
+// written returns the value of the literal n op y as the mutant spells it,
+// in the type of n. The value go/types holds for n is rounded to that
+// type already: a float32 1.00000001 is 1, and 1.00000001 - 1 is no zero.
+func (f *finder) written(n *ast.BasicLit, op token.Token, y constant.Value) constant.Value {
+	v := constant.BinaryOp(constant.MakeFromLiteral(n.Value, n.Kind, 0), op, y)
+	b, ok := f.info.TypeOf(n).Underlying().(*types.Basic)
+	if !ok || v.Kind() != constant.Int && v.Kind() != constant.Float {
+		return v
+	}
+	if b.Kind() == types.Float32 {
+		r, _ := constant.Float32Val(v)
+		return constant.MakeFloat64(float64(r))
+	}
+	if b.Kind() == types.Float64 {
+		r, _ := constant.Float64Val(v)
+		return constant.MakeFloat64(r)
+	}
+	return v
 }
 
 // changeString makes the string literal n empty, or "gomagi" when it is

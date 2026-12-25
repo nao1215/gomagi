@@ -400,6 +400,18 @@ func g(s []int) (r int) {
 	}
 	return r
 }
+
+func h(str string) (r int) {
+	for i := uint8(0); i < 10; i++ {
+		i += 2
+	}
+	for i := 0; i < len(str); i++ {
+		if str[i] == '\\' {
+			i++
+		}
+	}
+	return r
+}
 `
 	all := "!= <= == > >="
 	want := map[int]string{
@@ -414,12 +426,77 @@ func g(s []int) (r int) {
 		28: all,
 		31: "!= < == > >=",
 		39: all,
+		// An unsigned counter and one that only grows are never below
+		// zero, and the body still takes them past the bound.
+		46: all,
+		49: all,
 	}
 	got := lineMutants(t, src, ReplaceComparisons)
 	for line, w := range want {
 		// The i++ of the line gets a mutant too.
 		tos := slices.DeleteFunc(got[line], func(to string) bool { return to == "--" })
 		if g := strings.Join(tos, " "); g != w {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
+}
+
+// TestFindLeavesOutComparisonsOfACounter: an int that starts at a constant
+// not below zero and that only i++ sets is never below zero, as the count
+// of the entries of a map a loop has seen. Not so for a narrower type, which
+// i++ can take past its greatest value, or for one that another statement
+// sets.
+func TestFindLeavesOutComparisonsOfACounter(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(m map[string]int, n int) (r []bool) {
+	i := 0
+	for range m {
+		r = append(r, i > 0)
+		i++
+	}
+	var seen int64
+	for range m {
+		seen++
+		r = append(r, seen == 0)
+	}
+	var small int8
+	for range m {
+		small++
+		r = append(r, small > 0)
+	}
+	j := 0
+	for range m {
+		j++
+		r = append(r, j > 0)
+		j -= n
+	}
+	k := n
+	for range m {
+		k++
+		r = append(r, k > 0)
+	}
+	l := 0
+	for range m {
+		l += 2
+		r = append(r, l > 0)
+	}
+	return r
+}
+`
+	all := "!= < <= == >="
+	want := map[int]string{
+		6:  "< <= >=",
+		12: "!= < >=",
+		17: all,
+		22: all,
+		28: all,
+		33: all,
+	}
+	got := lineMutants(t, src, ReplaceComparisons)
+	for line, w := range want {
+		if g := strings.Join(got[line], " "); g != w {
 			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
 		}
 	}
