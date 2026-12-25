@@ -1058,3 +1058,23 @@ func TestCoverModeFollowsTheRaceDetector(t *testing.T) {
 		}
 	}
 }
+
+// TestToolKilled: a compiler or a linker that the kernel killed, as it
+// does when a container runs out of memory, says nothing about whether the
+// package compiles. Taken for a compile error, it made a mutant NOT VIABLE.
+func TestToolKilled(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"# example.com/p\n./p.go:3:9: undefined: x\n":                                                false,
+		"go build example.com/p: /usr/lib/go/pkg/tool/linux_amd64/compile: signal: killed\n":         true,
+		"# example.com/p.test\n/usr/lib/go/pkg/tool/linux_amd64/link: signal: killed\n":              true,
+		"go build runtime: /usr/lib/go/pkg/tool/linux_amd64/asm: signal: terminated\n":               true,
+		"# example.com/p\n./p.go:3:9: cannot use \"signal: killed\" (untyped string) as int value\n": false,
+		"": false,
+	}
+	for out, want := range cases {
+		if got := toolKilled([]byte(out)); got != want {
+			t.Errorf("toolKilled(%q) = %v, want %v", out, got, want)
+		}
+	}
+}

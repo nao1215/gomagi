@@ -25,6 +25,7 @@ All notable changes to this project are documented in this file. The format is b
 - A mutant inside a `len`, a `cap` or an `unsafe.Sizeof` that is a constant, as in `len([1]int{*p + 1})`, is compiled on its own. The program never computes such an argument. The shared binary did, so a nil `p` counted as a kill, and in an array length in a signature gomagi stopped with a panic of its own.
 - `GOFLAGS` with `-cover`, `-covermode`, `-coverpkg` or `-coverprofile` no longer breaks a run. With `-cover` gomagi found no mutant and reported a score of 0%, and with `-coverpkg` it failed to load the packages. gomagi measures coverage itself and now leaves those flags out of the go commands it starts.
 - `GOFLAGS=-race` no longer fails the coverage build with `-covermode must be "atomic"`.
+- A mutant is no longer NOT VIABLE when the kernel kills the compiler or the linker of its build, as it does when a container runs out of memory. The run stops with an error that says so.
 - A directory whose permissions a test changed gets them back when the run ends, as files already did.
 - `--verify` no longer fails on a function with a parameter named `true` or `false`. The mutants compiled on their own wrote `if false { ... }` and read the parameter.
 - `negate-conditions` no longer turns `!ready` into `!(!ready)` when `remove-not` already turns it into `ready`.
