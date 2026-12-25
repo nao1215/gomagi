@@ -229,3 +229,51 @@ func f(s string, n int) int {
 		t.Errorf("got %v\nwant %v", got, want)
 	}
 }
+
+// TestFindLeavesOutAKeyMadeEqualToAnother: two equal constant keys of one
+// composite literal do not compile either.
+func TestFindLeavesOutAKeyMadeEqualToAnother(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+var units = map[string]int{
+	"":   1,
+	"kb": 1000,
+}
+
+var names = map[int]string{
+	-3: "m",
+	3:  "k",
+	-6: "u",
+	7:  "x",
+}
+
+var prefixes = map[float64]string{
+	-3: "m",
+	3:  "k",
+}
+`
+	// What the key that starts each line becomes, by line.
+	got := map[int][]string{}
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers, ChangeStrings) {
+		if s.Column > 3 {
+			continue
+		}
+		for _, m := range s.Mutants {
+			_, to := s.Change(m)
+			got[s.Line] = append(got[s.Line], to)
+		}
+	}
+	want := map[int][]string{
+		4: {`"gomagi"`},
+		// "kb" would be the "" above it, and -3 the 3 below it.
+		10: {"3 + 1", "3 - 1"},
+		11: {"+"},
+		12: {"7 + 1", "7 - 1"},
+		// A key of a float type is an integer inside the minus sign.
+		17: {"3 + 1", "3 - 1"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v\nwant %v", got, want)
+	}
+}

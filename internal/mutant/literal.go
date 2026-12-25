@@ -226,35 +226,62 @@ func divisor(n ast.Expr, stack []ast.Node) bool {
 	return false
 }
 
-// otherCase reports whether n is a case of a switch on a value that has
-// another case equal to v: two equal constant cases do not compile.
+// otherCase reports whether n is a case of a switch on a value, or a key of
+// a composite literal, that has another case or key equal to v: two equal
+// constant cases or keys do not compile.
 func (f *finder) otherCase(n ast.Expr, stack []ast.Node, v constant.Value) bool {
-	if len(stack) < 3 {
-		return false
-	}
-	if _, ok := stack[len(stack)-1].(*ast.CaseClause); !ok {
-		return false
-	}
-	sw, ok := stack[len(stack)-3].(*ast.SwitchStmt)
-	if !ok || sw.Tag == nil {
-		return false
-	}
-	for _, st := range sw.Body.List {
-		clause, ok := st.(*ast.CaseClause)
-		if !ok {
+	for _, e := range beside(n, stack) {
+		c := f.info.Types[e].Value
+		if e == n || c == nil || !comparableKinds(c, v) || !types.Identical(f.info.TypeOf(e), f.info.TypeOf(n)) {
 			continue
 		}
-		for _, e := range clause.List {
-			c := f.info.Types[e].Value
-			if e == n || c == nil || c.Kind() != v.Kind() || !types.Identical(f.info.TypeOf(e), f.info.TypeOf(n)) {
-				continue
-			}
-			if constant.Compare(c, token.EQL, v) {
-				return true
-			}
+		if constant.Compare(c, token.EQL, v) {
+			return true
 		}
 	}
 	return false
+}
+
+// comparableKinds reports whether constant.Compare takes a and b: values of
+// one kind, or two numbers, as the 3 of a float key is an integer inside a
+// minus sign and a float on its own.
+func comparableKinds(a, b constant.Value) bool {
+	number := func(v constant.Value) bool {
+		return v.Kind() == constant.Int || v.Kind() == constant.Float || v.Kind() == constant.Complex
+	}
+	return a.Kind() == b.Kind() || number(a) && number(b)
+}
+
+// beside returns the cases of the switch on a value that n is a case of,
+// or the keys of the composite literal that n is a key of.
+func beside(n ast.Expr, stack []ast.Node) []ast.Expr {
+	if len(stack) < 3 {
+		return nil
+	}
+	var all []ast.Expr
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.CaseClause:
+		sw, ok := stack[len(stack)-3].(*ast.SwitchStmt)
+		if !ok || sw.Tag == nil {
+			return nil
+		}
+		for _, st := range sw.Body.List {
+			if clause, ok := st.(*ast.CaseClause); ok {
+				all = append(all, clause.List...)
+			}
+		}
+	case *ast.KeyValueExpr:
+		lit, ok := stack[len(stack)-2].(*ast.CompositeLit)
+		if !ok || p.Key != n {
+			return nil
+		}
+		for _, elt := range lit.Elts {
+			if kv, ok := elt.(*ast.KeyValueExpr); ok {
+				all = append(all, kv.Key)
+			}
+		}
+	}
+	return all
 }
 
 // checkedPlace reports whether n is a case of a switch, a key of a
