@@ -329,6 +329,28 @@ func TestCheckAcceptsTheLimits(t *testing.T) {
 	}
 }
 
+// TestParseRunTellsAGivenMemoryLimitFromTheDefault: only a run that names
+// no limit takes the one that fits the machine.
+func TestParseRunTellsAGivenMemoryLimitFromTheDefault(t *testing.T) {
+	t.Parallel()
+	f, err := parseRun([]string{"--workers", "2", "./..."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.memorySet || f.memoryLimit() != engine.DefaultMemoryLimit(2) {
+		t.Errorf("without the flag: set %v, limit %d, want the default %d", f.memorySet, f.memoryLimit(), engine.DefaultMemoryLimit(2))
+	}
+	for _, args := range [][]string{{"--memory-limit", "4096"}, {"--memory-limit=0", "./..."}} {
+		f, err := parseRun(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !f.memorySet || f.memoryLimit() != f.memory<<20 {
+			t.Errorf("%v: set %v, limit %d, want what the flag says", args, f.memorySet, f.memoryLimit())
+		}
+	}
+}
+
 func TestOptions(t *testing.T) {
 	t.Parallel()
 	cache, err := os.UserCacheDir()
@@ -343,10 +365,10 @@ func TestOptions(t *testing.T) {
 		cacheDir string
 		include  bool
 	}{
-		{"no packages", runFlags{memory: 256}, []string{"./..."}, 256 << 20, "", false},
-		{"named packages", runFlags{memory: 1, patterns: []string{"./a"}}, []string{"./a"}, 1 << 20, "", false},
-		{"--cache", runFlags{cache: true}, []string{"./..."}, 0, filepath.Join(cache, "gomagi"), false},
-		{"--diff", runFlags{diff: "HEAD"}, []string{"./..."}, 0, "", true},
+		{"no packages", runFlags{memory: 256, memorySet: true}, []string{"./..."}, 256 << 20, "", false},
+		{"named packages", runFlags{memory: 1, memorySet: true, patterns: []string{"./a"}}, []string{"./a"}, 1 << 20, "", false},
+		{"--cache", runFlags{cache: true, memorySet: true}, []string{"./..."}, 0, filepath.Join(cache, "gomagi"), false},
+		{"--diff", runFlags{diff: "HEAD", memorySet: true}, []string{"./..."}, 0, "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

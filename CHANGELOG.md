@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file. The format is b
   - Against zero, `==` to `<=` and `!=` to `>` (and back) for a `len`, a `cap` or an unsigned value, which is never below zero. `len(s) > 0` no longer gets `len(s) != 0` from `replace-comparisons`.
   - `x + 0` to `x - 0` and `x * 1` to `x / 1` (and back), with the bitwise operators and shifts that give `x` for a zero.
   - `zero-returns` on `return zero, false` after `var zero T`, when nothing writes `zero`.
+- Without `--memory-limit`, the limit of a test process follows the memory of the machine or the container. It is that memory split among the workers when that is less than 4096 MiB, and never below 512 MiB. A mutant compiled on its own can allocate without end until it reaches the limit, and in a container with 3 GiB the kernel killed a process of the run before the mutant reached 4096 MiB.
 
 ### Fixed
 

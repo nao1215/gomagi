@@ -34,7 +34,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--cache-mutants` | --cache, and in a package that changed, reuse the outcome of each mutant whose function, test files and the code its tests ran have not changed |
 | `--min-score P` | exit 3 when the mutation score, killed / (killed + lived), is below P percent; with P > 0, a run with mutants but none killed or lived also exits 3 |
 | `--min-coverage P` | exit 3 when the share of mutants some test reaches, killed, lived or timed out, is below P percent |
-| `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096) |
+| `--memory-limit MIB` | stop a test process that holds more than MIB MiB, 0 for no limit; the mutant counts as killed (default 4096, or the memory of the machine or the container split among the workers when that is less, at least 512) |
 | `--version` | print the version |
 | `--help` | print this help |
 <!-- END GENERATED: flags -->

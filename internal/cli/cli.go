@@ -105,7 +105,9 @@ tests whose coverage reaches it.
   --min-coverage P          exit 3 when the share of mutants some test reaches, killed, lived or timed
                             out, is below P percent
   --memory-limit MIB        stop a test process that holds more than MIB MiB, 0 for no limit; the
-                            mutant counts as killed (default 4096)
+                            mutant counts as killed (default 4096, or the memory of the machine
+                            or the container split among the workers when that is less, at
+                            least 512)
   --version                 print the version
   --help                    print this help
 
@@ -131,7 +133,9 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 type runFlags struct {
-	workers      int
+	workers int
+	// memorySet reports that --memory-limit was given.
+	memorySet    bool
 	tags         string
 	output       string
 	minScore     float64
@@ -249,6 +253,7 @@ func parseRun(args []string) (*runFlags, error) {
 		args = rest[1:]
 	}
 	f.patterns = append(f.patterns, trailing...)
+	fs.Visit(func(fl *flag.Flag) { f.memorySet = f.memorySet || fl.Name == "memory-limit" })
 	if err := f.conflict(); err != nil {
 		return nil, err
 	}
@@ -418,6 +423,15 @@ func (f *runFlags) check() (engine.Shard, error) {
 	return engine.Shard{Index: index, Count: count}, nil
 }
 
+// memoryLimit returns the memory limit of a test process in bytes: what
+// --memory-limit says, or the default for the machine and the workers.
+func (f *runFlags) memoryLimit() uint64 {
+	if f.memorySet {
+		return f.memory << 20
+	}
+	return engine.DefaultMemoryLimit(max(1, f.workers))
+}
+
 // maxMemoryMiB is the largest --memory-limit whose size in bytes fits in
 // 64 bits.
 const maxMemoryMiB = math.MaxUint64 >> 20
@@ -436,7 +450,7 @@ func (f *runFlags) options(ctx context.Context, observer engine.Observer) (engin
 	opts := engine.Options{
 		Dir: dir, Patterns: patterns, Tags: f.tags,
 		Workers: max(1, f.workers), Observer: observer,
-		MemoryLimit: f.memory << 20, Verify: f.verify, SkipSuite: f.coveringOnly, WholeSuite: f.wholeSuite, Matrix: f.matrix,
+		MemoryLimit: f.memoryLimit(), Verify: f.verify, SkipSuite: f.coveringOnly, WholeSuite: f.wholeSuite, Matrix: f.matrix,
 		Disable: f.mutators, Enable: f.optional,
 	}
 	if f.diff != "" {
