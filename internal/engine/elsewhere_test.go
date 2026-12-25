@@ -793,7 +793,6 @@ func TestRunElsewhereRunsACollidingTestAlone(t *testing.T) {
 	}{
 		{"a test that collides runs alone", []string{"TestLock/sub"}, false},
 		{"every test of a package with one that collides runs alone", nil, false},
-		{"other tests share the machine", []string{"TestOther"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -805,7 +804,7 @@ func TestRunElsewhereRunsACollidingTestAlone(t *testing.T) {
 				t.Fatal(err)
 			}
 			r := newRunner(Options{Workers: 4}, "", 1)
-			r.noteColliding("example.com/p", []string{"TestLock"})
+			r.noteColliding("example.com/p", []string{"TestLock"}, true)
 			u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
 			var wg sync.WaitGroup
 			for range 4 {
@@ -847,14 +846,18 @@ case "$*" in
 	sleep 0.2
 	rmdir lock ;;
 *)
-	if ! mkdir busy 2>/dev/null; then touch overlapped; else sleep 0.2; rmdir busy; fi ;;
+	# Stay until another run of the other tests is here too, or 10s.
+	touch here.$$
+	n=0
+	while [ "$(ls here.* | wc -l)" -lt 2 ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
+	if [ "$(ls here.* | wc -l)" -ge 2 ]; then touch overlapped; fi ;;
 esac
 `
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- a script the test runs
 		t.Fatal(err)
 	}
 	r := newRunner(Options{Workers: 4}, "", 1)
-	r.noteColliding("example.com/p", []string{"TestLock"})
+	r.noteColliding("example.com/p", []string{"TestLock"}, true)
 	u := &unit{pool: r.pool, sites: []mutant.Site{{}}}
 	var wg sync.WaitGroup
 	for range 4 {
@@ -870,6 +873,39 @@ esac
 		_, err := os.Stat(filepath.Join(dir, name))
 		if got := err == nil; got != want {
 			t.Errorf("%s: %t, want %t", name, got, want)
+		}
+	}
+}
+
+// TestCollidingTestsSplit: which tests of a run for another package's
+// mutants wait for the other runs.
+func TestCollidingTestsSplit(t *testing.T) {
+	t.Parallel()
+	separable := &collidingTests{names: []string{"TestLock"}, separable: true}
+	whole := &collidingTests{names: []string{"TestLock"}}
+	cases := []struct {
+		name          string
+		c             *collidingTests
+		only          []string
+		shared, alone []string
+		hasShared     bool
+		hasAlone      bool
+	}{
+		{"nothing collides", nil, []string{"TestA", "TestLock"}, []string{"TestA", "TestLock"}, nil, true, false},
+		{"nothing collides, the whole suite", nil, nil, nil, nil, true, false},
+		{"the colliding test waits", separable, []string{"TestA", "TestLock/sub", "TestB"}, []string{"TestA", "TestB"}, []string{"TestLock/sub"}, true, true},
+		{"only the colliding test", separable, []string{"TestLock"}, nil, []string{"TestLock"}, false, true},
+		{"no colliding test named", separable, []string{"TestA"}, []string{"TestA"}, nil, true, false},
+		{"the whole suite stays whole", separable, nil, nil, nil, false, true},
+		// Another test needs what the colliding one does, as TestDouble
+		// of the apartdep fixture needs the cleanup of TestOpen.
+		{"tests that cannot be left out keep the run whole", whole, []string{"TestA", "TestLock"}, nil, []string{"TestA", "TestLock"}, false, true},
+		{"a run without them waits too when they cannot be left out", whole, []string{"TestA"}, nil, []string{"TestA"}, false, true},
+	}
+	for _, c := range cases {
+		shared, alone, hasShared, hasAlone := c.c.split(c.only)
+		if !slices.Equal(shared, c.shared) || !slices.Equal(alone, c.alone) || hasShared != c.hasShared || hasAlone != c.hasAlone {
+			t.Errorf("%s: split = %v, %v, %t, %t; want %v, %v, %t, %t", c.name, shared, alone, hasShared, hasAlone, c.shared, c.alone, c.hasShared, c.hasAlone)
 		}
 	}
 }

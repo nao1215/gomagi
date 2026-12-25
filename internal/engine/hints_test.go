@@ -210,11 +210,19 @@ func TestSlowWarningsAreQuietWhenNothingStandsOut(t *testing.T) {
 func TestRoughly(t *testing.T) {
 	t.Parallel()
 	for d, want := range map[time.Duration]string{
-		1500 * time.Millisecond: "2s",
-		59 * time.Second:        "59s",
-		90 * time.Second:        "2m",
-		33 * time.Minute:        "33m",
-		150 * time.Minute:       "2.5h",
+		// A test of a third of a second that runs for thousands of mutants
+		// is worth a warning, and "takes 0s" told nothing.
+		310 * time.Millisecond:    "310ms",
+		4 * time.Microsecond:      "0ms",
+		999600 * time.Microsecond: "1s",
+		1500 * time.Millisecond:   "2s",
+		59 * time.Second:          "59s",
+		// What rounds to a full minute or hour is written as one.
+		59600 * time.Millisecond: "1m",
+		3599 * time.Second:       "1.0h",
+		90 * time.Second:         "2m",
+		33 * time.Minute:         "33m",
+		150 * time.Minute:        "2.5h",
 	} {
 		if got := roughly(d); got != want {
 			t.Errorf("roughly(%s) = %q, want %q", d, got, want)
