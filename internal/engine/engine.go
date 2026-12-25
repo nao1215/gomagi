@@ -559,6 +559,9 @@ type runner struct {
 	// mutants of another package.
 	colliding   map[string][]string
 	collidingMu sync.Mutex
+	// aloneLocks holds, by import path, the lock of the runs of a package's
+	// colliding tests for the mutants of another package.
+	aloneLocks map[string]*sync.Mutex
 	// seq passes the observer calls on in the order of the packages, one
 	// call at a time.
 	seq *sequence
@@ -2602,6 +2605,26 @@ func (r *runner) noteColliding(path string, tests []string) {
 		r.colliding = map[string][]string{}
 	}
 	r.colliding[path] = tests
+}
+
+// aloneElsewhere waits until no other run of the colliding tests of the
+// package at path is under way and returns the function that ends this
+// one. Those runs come after every package ran its own mutants, so they
+// meet only each other: the tests fail beside a copy of their own suite,
+// and the runs of other tests need not wait for them.
+func (r *runner) aloneElsewhere(path string) func() {
+	r.collidingMu.Lock()
+	if r.aloneLocks == nil {
+		r.aloneLocks = map[string]*sync.Mutex{}
+	}
+	mu := r.aloneLocks[path]
+	if mu == nil {
+		mu = &sync.Mutex{}
+		r.aloneLocks[path] = mu
+	}
+	r.collidingMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
 }
 
 // collidesElsewhere reports whether a run of the tests only names, all of
