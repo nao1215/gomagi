@@ -881,3 +881,34 @@ func TestRunOnCodeWrittenInRareWays(t *testing.T) {
 		}
 	}
 }
+
+// TestRunStopsAGotoLoopByTheCount: a mutant that makes a loop written with
+// a label and goto endless stops by the count of the loop's iterations, as
+// one that makes a for statement endless does, and does not wait for the
+// time limit.
+func TestRunStopsAGotoLoopByTheCount(t *testing.T) {
+	t.Parallel()
+	var n notes
+	// A step of 0 leaves the loop where it is, and the mutant itself runs
+	// once, before the loop. An i-- in Steps would run three hundred million
+	// times before its own count stopped it, so that kind is left out.
+	got, err := run(t, "gotoloop", Options{Observer: &n, Enable: []mutant.Kind{mutant.ChangeNumbers}, Disable: []mutant.Kind{mutant.IncrementDecrement}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k := "7:24 CHANGE_NUMBERS 1 - 1"; got[k] != TimedOut {
+		t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], TimedOut, got)
+	}
+	// A loop that ends is not stopped, however often it comes back: the
+	// count allows a hundred times the iterations of a run without a mutant.
+	if k := "24:7 CONDITIONALS_BOUNDARY <="; got[k] != Killed {
+		t.Errorf("%s: got %v, want %v (all: %v)", k, got[k], Killed, got)
+	}
+	all := n.String()
+	if !strings.Contains(all, "stopped as endless loops") {
+		t.Errorf("no run stopped by the count:\n%s", all)
+	}
+	if strings.Contains(all, "hit the time limit") {
+		t.Errorf("a run waited for the time limit:\n%s", all)
+	}
+}

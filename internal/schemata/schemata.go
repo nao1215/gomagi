@@ -80,6 +80,8 @@ type body struct {
 	labels         []label
 	// loops holds the loops in it, function literals included.
 	loops []loop
+	// jumps holds the offsets of the statements whose label a goto names.
+	jumps []int
 }
 
 // loop is a for statement's offsets: where it starts and ends, and the
@@ -121,6 +123,9 @@ func cloneable(src []byte) map[int]body {
 			case *ast.LabeledStmt:
 				id = n.Label
 				labeled[n.Stmt] = true
+				if mutant.JumpTarget(n) {
+					b.jumps = append(b.jumps, fset.Position(n.Stmt.Pos()).Offset)
+				}
 			case *ast.BranchStmt:
 				id = n.Label
 			case *ast.ForStmt:
@@ -208,6 +213,10 @@ func (b body) split(path string, src []byte, sites []*mutant.Site) edit {
 	}
 	for _, l := range b.loops {
 		es = append(es, l.count(start)...)
+	}
+	for _, offset := range b.jumps {
+		// A goto back to the label loops without a for statement.
+		es = append(es, edit{offset: offset - start, class: prefix, span: math.MaxInt, text: "_gomagiTick();"})
 	}
 	line := bytes.Count(src[:b.lbrace], []byte("\n")) + 1
 	column := b.lbrace - bytes.LastIndexByte(src[:b.lbrace], '\n') + 1

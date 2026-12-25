@@ -426,6 +426,11 @@ func TestRewriteKeepsTheOriginalBodyBesideTheSwitchedOne(t *testing.T) {
 			want: "package p\n\nfunc f(n int) int {if !_gomagiIn(1, 3) {\nL:\n\tfor n > 0 {\n\t\tn--\n\t\tcontinue L\n\t}\n\treturn n\n} else {\n//line /p/p.go:3:20\n\nL_gomagi:\n\tfor _gomagiGtr(1, 2, n , 0) {_gomagiTick();\n\t\t_gomagiDec(3, &(n))\n\t\tcontinue L_gomagi\n\t}\n\treturn n\n}}\n",
 		},
 		{
+			name: "the statement a goto comes back to counts, as a loop does",
+			src:  "package p\n\nfunc f(n int) int {\nL:\n\tn--\n\tif n > 0 {\n\t\tgoto L\n\t}\n\treturn n\n}\n",
+			want: "package p\n\nfunc f(n int) int {if !_gomagiIn(1, 3) {\nL:\n\tn--\n\tif n > 0 {\n\t\tgoto L\n\t}\n\treturn n\n} else {\n//line /p/p.go:3:20\n\nL_gomagi:\n\t_gomagiTick();_gomagiDec(1, &(n))\n\tif _gomagiGtr(2, 3, n , 0) {\n\t\tgoto L_gomagi\n\t}\n\treturn n\n}}\n",
+		},
+		{
 			name: "a function with a compiler directive keeps the helpers in place",
 			src:  "package p\n\n//go:noinline\nfunc f(a, b int) int { return a + b }\n",
 			want: "package p\n\n//go:noinline\nfunc f(a, b int) int { return _gomagiAdd(1, a , b) }\n",
