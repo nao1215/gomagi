@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -110,6 +111,7 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 		case op == token.SUB && constant.Sign(tv.Value) == 0:
 		case op == token.SUB && divisor(n, stack) && constant.Compare(tv.Value, token.EQL, one):
 		case !holdsValue(f.info.TypeOf(n), v):
+		case f.otherCase(n, stack, v):
 		default:
 			s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: op})
 		}
@@ -142,7 +144,8 @@ func (f *finder) changeString(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 		s.Replacement = `"gomagi"`
 	}
 	f.nameResult(&s, n)
-	if slices.Contains(f.optional, ChangeStrings) {
+	to, err := strconv.Unquote(s.Replacement)
+	if slices.Contains(f.optional, ChangeStrings) && err == nil && !f.otherCase(n, stack, constant.MakeString(to)) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeStrings, Forced: s.Replacement})
 	}
 	if unwrapped := unwrap(n.Value); unwrapped != n.Value && f.errorfFormat(n, stack) && slices.Contains(f.optional, UnwrapErrors) {
@@ -219,6 +222,37 @@ func divisor(n ast.Expr, stack []ast.Node) bool {
 		return p.Y == n && (p.Op == token.QUO || p.Op == token.REM)
 	case *ast.AssignStmt:
 		return slices.Contains(p.Rhs, n) && (p.Tok == token.QUO_ASSIGN || p.Tok == token.REM_ASSIGN)
+	}
+	return false
+}
+
+// otherCase reports whether n is a case of a switch on a value that has
+// another case equal to v: two equal constant cases do not compile.
+func (f *finder) otherCase(n ast.Expr, stack []ast.Node, v constant.Value) bool {
+	if len(stack) < 3 {
+		return false
+	}
+	if _, ok := stack[len(stack)-1].(*ast.CaseClause); !ok {
+		return false
+	}
+	sw, ok := stack[len(stack)-3].(*ast.SwitchStmt)
+	if !ok || sw.Tag == nil {
+		return false
+	}
+	for _, st := range sw.Body.List {
+		clause, ok := st.(*ast.CaseClause)
+		if !ok {
+			continue
+		}
+		for _, e := range clause.List {
+			c := f.info.Types[e].Value
+			if e == n || c == nil || c.Kind() != v.Kind() || !types.Identical(f.info.TypeOf(e), f.info.TypeOf(n)) {
+				continue
+			}
+			if constant.Compare(c, token.EQL, v) {
+				return true
+			}
+		}
 	}
 	return false
 }
