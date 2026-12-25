@@ -958,3 +958,22 @@ func TestRunLetsLiveAMutantThatOnlyFailsOnWhatEarlierRunsLeft(t *testing.T) {
 		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }
+
+// TestRunStopsAMutantCompiledOnItsOwnByItsMemory: where gomagi does not
+// read the memory of a test process, as outside Linux, a binary compiled
+// for one mutant has to watch its own. The mutant of growalone appends
+// without end and used to grow until the time limit.
+func TestRunStopsAMutantCompiledOnItsOwnByItsMemory(t *testing.T) {
+	t.Parallel()
+	mutants, err := runMutants(t, "growalone", Options{MemoryLimit: 64 << 20, noWatch: true, Disable: []mutant.Kind{mutant.ConditionalsNegation, mutant.InvertAssignments}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(mutants, func(m Mutant) bool { return m.Rebuilt })
+	if i < 0 || mutants[i].Line != 6 || mutants[i].To != "-" {
+		t.Fatalf("got %+v, want the mutant of step compiled on its own", mutants)
+	}
+	if m := mutants[i]; m.Status != Killed || !m.OutOfMemory {
+		t.Errorf("status %s, out of memory %t, want KILLED by the memory limit", m.Status, m.OutOfMemory)
+	}
+}
