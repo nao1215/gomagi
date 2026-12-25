@@ -619,6 +619,10 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		if n.Op != token.SUB {
 			return Site{}, false
 		}
+		// A key or a case that another one equals does not compile.
+		if v := f.info.Types[n.X].Value; v != nil && f.otherCase(n, stack, v) {
+			return Site{}, false
+		}
 		s := f.newSite(ShapeNegation, n.Op, n.Pos(), n.End(), n.OpPos)
 		s.Mutants = []Mutant{{Kind: InvertNegatives, From: token.SUB, To: token.ADD}}
 		f.constant(&s, n, stack)
