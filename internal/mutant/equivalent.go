@@ -28,40 +28,46 @@ func realNumber(t types.Type) bool {
 
 // dropSame takes out of s, the site of x op y, the mutants that give the
 // same value for every x and y: one identity for another, and against the
-// least value of the other side a comparison that cannot be told from op.
+// least value of the other side a comparison that cannot be told from op,
+// or from a mutant before it.
 func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
-	var same []token.Token
+	var classes [][]token.Token
 	switch {
 	case isComparison(op):
-		same = f.sameComparisons(x, y, op)
+		classes = f.sameComparisons(x, y)
 	case f.constantInt(y, 0) && integer(f.info.TypeOf(x)) && slices.Contains(zeroIdentities, op):
-		same = zeroIdentities
+		classes = [][]token.Token{zeroIdentities}
 	case f.constantInt(y, 1) && realNumber(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
-		same = oneIdentities
+		classes = [][]token.Token{oneIdentities}
 	}
-	if same == nil {
-		return
+	for _, same := range classes {
+		// The operator stands for its class, and otherwise the first
+		// mutant of a kind the run makes does.
+		taken := slices.Contains(same, op)
+		s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool {
+			if !slices.Contains(same, OperatorOf(m.To)) {
+				return false
+			}
+			if taken {
+				return true
+			}
+			taken = !slices.Contains(f.disabled, m.Kind)
+			return false
+		})
 	}
-	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return slices.Contains(same, OperatorOf(m.To)) })
 }
 
-// sameComparisons returns the comparison that x op y cannot be told from
-// when one side is the least value of the other: zero beside a value never
-// below it, or the empty string beside a string. There == is <= and != is
-// >, and with the least value on the left == is >= and != is <.
-func (f *finder) sameComparisons(x, y ast.Expr, op token.Token) []token.Token {
-	classes := [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
+// sameComparisons returns the comparisons that cannot be told from each
+// other when one of x and y is the least value of the other: zero beside a
+// value never below it, or the empty string beside a string. There == is
+// <= and != is >, and with the least value on the left == is >= and != is
+// <.
+func (f *finder) sameComparisons(x, y ast.Expr) [][]token.Token {
 	switch {
 	case f.leastOf(y, x):
+		return [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	case f.leastOf(x, y):
-		classes = [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
-	default:
-		return nil
-	}
-	for _, c := range classes {
-		if slices.Contains(c, op) {
-			return c
-		}
+		return [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
 	}
 	return nil
 }

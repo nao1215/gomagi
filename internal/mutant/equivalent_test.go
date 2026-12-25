@@ -1,6 +1,7 @@
 package mutant
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -48,16 +49,18 @@ func f(s []int, u uint8, n int, m map[int]int) []bool {
 	}
 }
 `
+	// Two mutants of one line that are the same program as each other
+	// are one mutant: of != and > for len(s) == 0, != stays.
 	want := map[int]string{
-		5:  "!= < > >=",
-		6:  "< <= == >=",
-		7:  "< <= == >=",
-		8:  "!= < > >=",
-		9:  "!= < <= >",
-		10: "<= == > >=",
-		11: "<= == > >=",
-		12: "!= < > >=",
-		13: "< <= == >=",
+		5:  "!= < >=",
+		6:  "< == >=",
+		7:  "< <= >=",
+		8:  "< > >=",
+		9:  "!= <= >",
+		10: "<= == >",
+		11: "<= > >=",
+		12: "!= < >=",
+		13: "< <= >=",
 		14: "!= < <= > >=",
 		15: "!= < <= == >=",
 		16: "!= < <= > >=",
@@ -97,16 +100,16 @@ func f[T ~string](s string, n name, v T, b []byte) []bool {
 }
 `
 	want := map[int]string{
-		9:  "!= < > >=",
-		10: "< <= == >=",
-		11: "!= < <= >",
-		12: "<= == > >=",
-		13: "!= < > >=",
+		9:  "!= < >=",
+		10: "< == >=",
+		11: "!= <= >",
+		12: "<= == >",
+		13: "!= < >=",
 		// A type parameter gets == and != only.
 		14: "==",
-		15: "< <= == >=",
+		15: "< <= >=",
 		16: "!= < <= > >=",
-		17: "!= < > >=",
+		17: "!= < >=",
 		// Two constants: the compiler folds the comparison, and whether a
 		// mutant of it compiles is not for this rule to say.
 		18: "!= < <= > >=",
@@ -116,6 +119,30 @@ func f[T ~string](s string, n name, v T, b []byte) []bool {
 		if g := strings.Join(got[line], " "); g != w {
 			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
 		}
+	}
+}
+
+// TestFindKeepsTheComparisonOfAKindTheRunMakes: of two mutants that are the
+// same program, the one of a kind the run leaves out is not the one to
+// keep, as the caller drops it.
+func TestFindKeepsTheComparisonOfAKindTheRunMakes(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s []int) bool {
+	return len(s) == 0
+}
+`
+	kinds := map[string]Kind{}
+	for _, s := range findWanted(t, [][2]string{{"p.go", src}}, Wanted{Optional: []Kind{ReplaceComparisons}, Disabled: []Kind{ConditionalsNegation}}) {
+		for _, m := range s.Mutants {
+			_, to := s.Change(m)
+			kinds[to] = m.Kind
+		}
+	}
+	want := map[string]Kind{"!=": ConditionalsNegation, ">": ReplaceComparisons, "<": ReplaceComparisons, ">=": ReplaceComparisons}
+	if !maps.Equal(kinds, want) {
+		t.Errorf("got %v, want %v", kinds, want)
 	}
 }
 
