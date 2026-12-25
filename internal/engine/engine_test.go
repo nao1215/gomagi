@@ -747,7 +747,7 @@ func TestRunOnFixtureShapes(t *testing.T) {
 		{"a package without test files has every mutant not covered", "notests", Shard{}, map[Status]int{NotCovered: 1}, "example.com/notests: no test files; 1 mutants not covered"},
 		{"a test that passes only after another one is used only in whole-suite runs", "together", Shard{}, map[Status]int{Killed: 1}, "example.com/together: TestAfterPrepare fails when run alone; it is used only in whole-suite runs"},
 		{"a mutant that overflows a constant is not viable", "minint", Shard{}, map[Status]int{NotViable: 1}, ""},
-		{"a shard with none of a package's mutants skips it", "order", Shard{Index: 1, Count: 2}, map[Status]int{}, ""},
+		{"a shard with none of a package's mutants skips it", "order", Shard{Index: 2, Count: 2}, map[Status]int{}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
