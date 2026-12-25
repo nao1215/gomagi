@@ -3639,6 +3639,24 @@ func TestOrderCoveringKeepsTheOrderOfTestsThatReportTheSameTime(t *testing.T) {
 	}
 }
 
+// TestOrderCoveringLooksOnlyAtTheTestsOfTheSite: the time of a test that
+// does not cover a site lies between those of two that do. A millisecond
+// more or less of it must not change which of the two runs first.
+func TestOrderCoveringLooksOnlyAtTheTestsOfTheSite(t *testing.T) {
+	t.Parallel()
+	for _, between := range []time.Duration{100 * time.Millisecond, 101 * time.Millisecond} {
+		u := &unit{
+			took:     []time.Duration{0, 0, 0},
+			duration: []time.Duration{199 * time.Millisecond, time.Millisecond, between},
+			covering: [][]int{{0, 1}},
+		}
+		u.orderCovering()
+		if want := []int{1, 0}; !slices.Equal(u.covering[0], want) {
+			t.Errorf("with %v between: covering = %v, want %v", between, u.covering[0], want)
+		}
+	}
+}
+
 // TestReachedEffect: a kind whose helper the recorder notes wherever it
 // runs, as a zeroed field or context, which may hold zero already, counts
 // as ran; one noted only where the value differs counts as changed.

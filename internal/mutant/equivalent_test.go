@@ -359,6 +359,8 @@ func TestFindLeavesOutTheBoundOfACountedLoop(t *testing.T) {
 	t.Parallel()
 	src := `package p
 
+import . "os"
+
 func f(s, cut []int, str string, m map[int]int, n int) (r int) {
 	for i := 0; i < len(s); i++ {
 		s[i] = i
@@ -401,6 +403,13 @@ func g(s []int) (r int) {
 	return r
 }
 
+func args() (r int) {
+	for i := 0; i < len(Args); i++ {
+		r++
+	}
+	return r
+}
+
 func h(str string) (r int) {
 	for i := uint8(0); i < 10; i++ {
 		i += 2
@@ -415,21 +424,23 @@ func h(str string) (r int) {
 `
 	all := "!= <= == > >="
 	want := map[int]string{
-		4:  "<= == > >=",
-		7:  "< <= == >=",
-		10: "<= == > >=",
-		13: all,
-		16: all,
-		19: all,
-		22: all,
-		25: all,
-		28: all,
-		31: "!= < == > >=",
-		39: all,
+		6:  "<= == > >=",
+		9:  "< <= == >=",
+		12: "<= == > >=",
+		15: all,
+		18: all,
+		21: all,
+		24: all,
+		27: all,
+		30: all,
+		33: "!= < == > >=",
+		41: all,
+		// Args is a variable of another package, which a call can set.
+		48: all,
 		// An unsigned counter and one that only grows are never below
 		// zero, and the body still takes them past the bound.
-		46: all,
-		49: all,
+		55: all,
+		58: all,
 	}
 	got := lineMutants(t, src, ReplaceComparisons)
 	for line, w := range want {
@@ -442,8 +453,8 @@ func h(str string) (r int) {
 }
 
 // TestFindLeavesOutComparisonsOfACounter: an int that starts at a constant
-// not below zero and that only i++ sets is never below zero, as the count
-// of the entries of a map a loop has seen. Not so for a narrower type, which
+// not below zero, and that only i++ and i = c with such a constant set, is
+// never below zero, as the count of the entries of a map a loop has seen. Not so for a narrower type, which
 // i++ can take past its greatest value, or for one that another statement
 // sets.
 func TestFindLeavesOutComparisonsOfACounter(t *testing.T) {
@@ -482,6 +493,24 @@ func f(m map[string]int, n int) (r []bool) {
 		l += 2
 		r = append(r, l > 0)
 	}
+	run := 0
+	for _, v := range m {
+		if v == 0 {
+			run = 0
+			continue
+		}
+		run++
+		r = append(r, run > 0)
+	}
+	back := 0
+	for range m {
+		back++
+		r = append(r, back > 0)
+		back = -1
+	}
+	last := int64(1<<63 - 1)
+	last++
+	r = append(r, last > 0)
 	return r
 }
 `
@@ -493,6 +522,11 @@ func f(m map[string]int, n int) (r []bool) {
 		22: all,
 		28: all,
 		33: all,
+		// Set back to a constant not below zero, and to one below it.
+		42: "< <= >=",
+		47: all,
+		// One more than the greatest int64 is the least.
+		52: all,
 	}
 	got := lineMutants(t, src, ReplaceComparisons)
 	for line, w := range want {
