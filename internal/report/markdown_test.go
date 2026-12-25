@@ -188,3 +188,42 @@ func TestWriteMarkdownKeepsWarningsWithinTheLimit(t *testing.T) {
 		t.Error("the warnings do not come before the lived mutants")
 	}
 }
+
+// TestVerdictOfARunThatFailed: the packages that finished can meet
+// --min-score while the run failed, and the report must not pass it.
+func TestVerdictOfARunThatFailed(t *testing.T) {
+	t.Parallel()
+	got := verdict(Markdown{MinScore: 80, Failed: true}, Totals{Total: 4, Killed: 4})
+	want := "The run failed, and this is what finished before it. None of 4 mutants lived (score 100.0%)."
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	got = verdict(Markdown{MinScore: 80, Failed: true}, Totals{Total: 4, Killed: 1, Lived: 3})
+	want = "The run failed, and this is what finished before it. 3 of 4 mutants lived, below --min-score 80 (score 25.0%)."
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestWriteMarkdownCountsBothMutantsOfAFoldedLine: two mutants that share
+// a line of the list are two lived mutants in what the fold says it holds.
+func TestWriteMarkdownCountsBothMutantsOfAFoldedLine(t *testing.T) {
+	t.Parallel()
+	var ms []engine.Mutant
+	for i := range markdownShown + 1 {
+		file := fmt.Sprintf("/m/f%02d.go", i)
+		ms = append(ms,
+			engine.Mutant{Kind: removeBlocks, File: file, Line: 3, Column: 1, From: "{ return 1 }", To: "{}", Status: engine.Lived},
+			engine.Mutant{Kind: zeroReturns, File: file, Line: 3, Column: 1, From: "return 1", To: "return 0", Status: engine.Lived})
+	}
+	var b strings.Builder
+	if err := WriteMarkdown(&b, Markdown{Root: "/m"}, []engine.Package{{Mutants: ms}}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(b.String(), "\n- ") != markdownShown+1 {
+		t.Fatalf("the pairs do not share a line each:\n%s", b.String())
+	}
+	if !strings.Contains(b.String(), "<summary>2 more lived mutants</summary>") {
+		t.Errorf("the fold does not count both mutants of its line:\n%s", b.String())
+	}
+}

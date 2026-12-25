@@ -1445,3 +1445,15 @@ func TestFindCountsTheStatementAGotoComesBackTo(t *testing.T) {
 		}
 	}
 }
+
+// TestFindKeepsAFileWithACommentThatOnlyLooksLikeALineDirective: //line
+// moves positions only at the start of a line.
+func TestFindKeepsAFileWithACommentThatOnlyLooksLikeALineDirective(t *testing.T) {
+	t.Parallel()
+	if sites := find(t, "package p\n\nfunc f(n int) int {\n\t//line virtual.go:100\n\treturn n * 2\n}\n"); len(sites) == 0 {
+		t.Error("an indented //line comment kept every mutant of its file away")
+	}
+	if sites := find(t, "package p\n\nfunc f(n int) int {\n\t/*line virtual.go:100*/ return n * 2\n}\n"); len(sites) != 0 {
+		t.Error("a /*line directive inside a line did not skip its file")
+	}
+}

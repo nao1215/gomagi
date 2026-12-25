@@ -29,6 +29,9 @@ type Markdown struct {
 	// Diff reports that only the changed lines were mutated, as --diff
 	// does.
 	Diff bool
+	// Failed reports that the run ended with an error, so the packages
+	// reported are those that finished before it.
+	Failed bool
 	// Link returns the URL of a line of a file, by its path relative to
 	// Root, or "" to show the place without a link.
 	Link func(path string, line int) string
@@ -54,7 +57,7 @@ func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 	var b strings.Builder
 	b.WriteString(MarkdownMarker + "\n## Mutation testing\n\n" + verdict(o, Count(pkgs)) + "\n")
 	warnings := writeWarnings(&b, pkgs)
-	items := livedItems(o, pkgs)
+	items, mutants := livedItems(o, pkgs)
 	if len(items) > 0 {
 		b.WriteString("\n")
 	}
@@ -62,11 +65,12 @@ func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 	folded := false
 	for i, item := range items {
 		if room -= len(item) + 1; room < 0 {
-			fmt.Fprintf(&b, "\n%d more lived %s not shown.\n", len(items)-i, plural(len(items)-i, "mutant is", "mutants are"))
+			fmt.Fprintf(&b, "\n%d more lived %s not shown.\n", sum(mutants[i:]), plural(sum(mutants[i:]), "mutant is", "mutants are"))
 			break
 		}
 		if i == markdownShown {
-			fmt.Fprintf(&b, "\n<details><summary>%d more lived %s</summary>\n\n", len(items)-markdownShown, plural(len(items)-markdownShown, "mutant", "mutants"))
+			more := sum(mutants[markdownShown:])
+			fmt.Fprintf(&b, "\n<details><summary>%d more lived %s</summary>\n\n", more, plural(more, "mutant", "mutants"))
 			folded = true
 		}
 		b.WriteString(item + "\n")
@@ -85,6 +89,15 @@ func WriteMarkdown(w io.Writer, o Markdown, pkgs []engine.Package) error {
 // tests ran lived, against --min-score, and the coverage when it falls
 // below --min-coverage.
 func verdict(o Markdown, t Totals) string {
+	if o.Failed {
+		// What finished can meet a threshold that the run does not.
+		rest := o
+		rest.Failed = false
+		if t.Killed+t.Lived > 0 && t.Score() >= o.MinScore {
+			rest.MinScore = 0
+		}
+		return "The run failed, and this is what finished before it. " + verdict(rest, t)
+	}
 	where := ""
 	if o.Diff {
 		where = " on the changed lines"
@@ -130,8 +143,9 @@ func coverageBelow(o Markdown, t Totals) string {
 }
 
 // livedItems returns a list item for each lived mutant, those of the
-// packages --critical names first, each group by file and line.
-func livedItems(o Markdown, pkgs []engine.Package) []string {
+// packages --critical names first, each group by file and line, and how
+// many mutants each item stands for: two when it reports a pair.
+func livedItems(o Markdown, pkgs []engine.Package) (items []string, mutants []int) {
 	var all []livedItem
 	for _, p := range pkgs {
 		with, folded := pairs(p.Mutants)
@@ -144,11 +158,20 @@ func livedItems(o Markdown, pkgs []engine.Package) []string {
 	slices.SortStableFunc(all, func(a, b livedItem) int {
 		return cmp.Or(-boolCompare(a.critical, b.critical), strings.Compare(a.file, b.file), a.line-b.line)
 	})
-	items := make([]string, len(all))
-	for i, l := range all {
-		items[i] = l.text
+	for _, l := range all {
+		items = append(items, l.text)
+		mutants = append(mutants, l.mutants)
 	}
-	return items
+	return items, mutants
+}
+
+// sum adds up ns.
+func sum(ns []int) int {
+	total := 0
+	for _, n := range ns {
+		total += n
+	}
+	return total
 }
 
 // livedItem is the list item of a lived mutant, with what orders it.
@@ -157,6 +180,8 @@ type livedItem struct {
 	file     string
 	line     int
 	text     string
+	// mutants is how many mutants the item reports.
+	mutants int
 }
 
 // newLivedItem returns the item of ms[i], with the mutant with names for
@@ -169,8 +194,10 @@ func newLivedItem(o Markdown, ms []engine.Mutant, i int, with map[int]int) lived
 		place = "[" + place + "](" + url + ")"
 	}
 	text := "- " + place + " " + code(m.From) + " to " + code(m.To)
+	mutants := 1
 	if j, ok := with[i]; ok {
 		text += ", and " + code(ms[j].From) + " to " + code(ms[j].To)
+		mutants = 2
 	}
 	if len(m.CoveredBy) > 0 {
 		text += ", covered by " + m.CoveredBy[0]
@@ -178,7 +205,7 @@ func newLivedItem(o Markdown, ms []engine.Mutant, i int, with map[int]int) lived
 			text += " +" + strconv.Itoa(more)
 		}
 	}
-	return livedItem{m.Critical, path, m.Line, text}
+	return livedItem{m.Critical, path, m.Line, text, mutants}
 }
 
 // link returns the URL of a line, or "" without o.Link.
