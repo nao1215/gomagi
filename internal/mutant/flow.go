@@ -160,7 +160,33 @@ func (f *finder) removeDefault(n *ast.SelectStmt, stack []ast.Node) (Site, bool)
 		s.Split = f.fset.Position(clause.Colon).Offset + 1
 		s.Text, s.Replacement = "select default", "removed"
 		s.Mutants = []Mutant{{Kind: RemoveSelectCases}}
+		// A local that only the default reads is unused without it, which
+		// does not compile; the switched binary keeps the default.
+		s.CheckEach = f.readsLocal(clause.Body)
 		return s, true
 	}
 	return Site{}, false
+}
+
+// readsLocal reports whether one of stmts names a local variable declared
+// outside them.
+func (f *finder) readsLocal(stmts []ast.Stmt) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	start, end := stmts[0].Pos(), stmts[len(stmts)-1].End()
+	found := false
+	for _, st := range stmts {
+		ast.Inspect(st, func(n ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || found {
+				return !found
+			}
+			if obj := f.info.Uses[id]; obj != nil && f.local(obj) && (obj.Pos() < start || obj.Pos() >= end) {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
 }

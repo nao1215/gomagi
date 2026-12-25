@@ -115,8 +115,9 @@ func (f *finder) changeNumber(n *ast.BasicLit, stack []ast.Node) (Site, bool) {
 		}
 	}
 	// A float other than zero also becomes zero, as go-mutesting makes it,
-	// unless it divides: a constant zero divisor does not compile.
-	if n.Kind == token.FLOAT && constant.Sign(tv.Value) != 0 && !divisor(n, stack) {
+	// unless it divides: a constant zero divisor does not compile. One is
+	// zero already when it is one less.
+	if n.Kind == token.FLOAT && constant.Sign(tv.Value) != 0 && !divisor(n, stack) && !constant.Compare(tv.Value, token.EQL, one) {
 		s.Mutants = append(s.Mutants, Mutant{Kind: ChangeNumbers, From: n.Kind, To: token.ILLEGAL})
 	}
 	// A value made equal to another case or key, or an index made out of

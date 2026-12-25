@@ -1,6 +1,7 @@
 package mutant
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"testing"
@@ -147,4 +148,23 @@ func TestApplyLiteralMutants(t *testing.T) {
 		"package p\n\nfunc f(n int) (int, bool) {\n\treturn n + 15, ((true) && (0 != 0))\n}\n",
 	}
 	checkApplied(t, src, want, ChangeNumbers, InvertBooleans)
+}
+
+// TestFindMakesAFloatOfOneZeroOnce: 1.0 less one is the zero the float
+// also becomes, so the two were one mutant counted twice.
+func TestFindMakesAFloatOfOneZeroOnce(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f() (float64, float64, float64) {
+	return 1.0, 2.5, 1e0
+}
+`
+	got := map[string]int{}
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
+		got[s.Text] = len(s.Mutants)
+	}
+	if want := map[string]int{"1.0": 2, "2.5": 3, "1e0": 2}; !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
 }
