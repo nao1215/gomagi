@@ -151,7 +151,8 @@ func TestApplyLiteralMutants(t *testing.T) {
 }
 
 // TestFindMakesAFloatOfOneZeroOnce: 1.0 less one is the zero the float
-// also becomes, so the two were one mutant counted twice.
+// also becomes, so the two were one mutant counted twice. A float32 that only rounds to
+// one keeps both: less one, it is not zero.
 func TestFindMakesAFloatOfOneZeroOnce(t *testing.T) {
 	t.Parallel()
 	src := `package p
@@ -159,12 +160,14 @@ func TestFindMakesAFloatOfOneZeroOnce(t *testing.T) {
 func f() (float64, float64, float64) {
 	return 1.0, 2.5, 1e0
 }
+
+func g() float32 { return 1.00000001 }
 `
 	got := map[string]int{}
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, ChangeNumbers) {
 		got[s.Text] = len(s.Mutants)
 	}
-	if want := map[string]int{"1.0": 2, "2.5": 3, "1e0": 2}; !maps.Equal(got, want) {
+	if want := map[string]int{"1.0": 2, "2.5": 3, "1e0": 2, "1.00000001": 3}; !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
