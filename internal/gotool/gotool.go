@@ -39,6 +39,64 @@ func OverlayEnv(path string) string {
 	return "GOFLAGS=" + strings.TrimSpace(os.Getenv("GOFLAGS")+" "+flag)
 }
 
+// goFlags splits the value of GOFLAGS into its fields as the go command
+// does: at spaces, but for a field that is quoted whole.
+func goFlags(flags string) []string {
+	var out []string
+	for flags = strings.TrimSpace(flags); flags != ""; flags = strings.TrimSpace(flags) {
+		end := strings.IndexAny(flags, " \t")
+		if q := flags[0]; q == '\'' || q == '"' {
+			if i := strings.IndexByte(flags[1:], q); i >= 0 {
+				end = i + 2
+			}
+		}
+		if end < 0 || end > len(flags) {
+			end = len(flags)
+		}
+		out = append(out, flags[:end])
+		flags = flags[end:]
+	}
+	return out
+}
+
+// flagOf returns the name and the value of the GOFLAGS field f, without
+// its dashes and quotes.
+func flagOf(f string) (name, value string) {
+	if len(f) > 1 && (f[0] == '\'' || f[0] == '"') && f[len(f)-1] == f[0] {
+		f = f[1 : len(f)-1]
+	}
+	name, value, _ = strings.Cut(strings.TrimLeft(f, "-"), "=")
+	return name, value
+}
+
+// WithoutCover returns the value flags of GOFLAGS without the flags that
+// ask for coverage. gomagi measures coverage itself, in one build; with
+// them every build would be instrumented, and the sources that packages
+// are loaded from would be the instrumented ones, which hold no mutant.
+func WithoutCover(flags string) string {
+	var kept []string
+	for _, f := range goFlags(flags) {
+		switch name, _ := flagOf(f); name {
+		case "cover", "covermode", "coverpkg", "coverprofile":
+		default:
+			kept = append(kept, f)
+		}
+	}
+	return strings.Join(kept, " ")
+}
+
+// coverMode returns the coverage mode for a build under the GOFLAGS value
+// flags: count, or atomic with the race detector, which accepts no other
+// and counts as count does.
+func coverMode(flags string) string {
+	for _, f := range goFlags(flags) {
+		if name, value := flagOf(f); name == "race" && value != "false" && value != "0" {
+			return "atomic"
+		}
+	}
+	return "count"
+}
+
 // WriteOverlay writes o as a go command overlay file at path.
 func WriteOverlay(path string, o Overlay) error {
 	b, err := json.Marshal(struct {
@@ -93,7 +151,7 @@ func (e *BuildError) Error() string {
 func BuildTest(ctx context.Context, o BuildOptions) error {
 	args := []string{"test", "-c", "-vet=off", "-o", o.Output}
 	if o.Cover {
-		args = append(args, "-cover", "-covermode=count")
+		args = append(args, "-cover", "-covermode="+coverMode(os.Getenv("GOFLAGS")))
 		if o.CoverPkg != "" {
 			args = append(args, "-coverpkg="+o.CoverPkg)
 		}

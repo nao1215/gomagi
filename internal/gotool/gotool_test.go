@@ -1015,3 +1015,44 @@ func TestCancellationDuringBuildAndExecution(t *testing.T) {
 		t.Error("expected a build error")
 	}
 }
+
+// TestWithoutCover: gomagi measures coverage itself, so the coverage flags
+// of GOFLAGS go, and the others stay as they are written, quotes included.
+func TestWithoutCover(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{"-cover", ""},
+		{"-race -cover -tags=a", "-race -tags=a"},
+		{"--cover=true -covermode=atomic -coverpkg=./... -coverprofile=c.out -v", "-v"},
+		{"'-ldflags=-X main.v=1 -s' -cover", "'-ldflags=-X main.v=1 -s'"},
+		{"-covermode atomic", "atomic"},
+		{"-tags=cover -mod=mod", "-tags=cover -mod=mod"},
+		{"\"-coverpkg=a b\" -count=1", "-count=1"},
+	}
+	for _, c := range cases {
+		if got := WithoutCover(c.in); got != c.want {
+			t.Errorf("WithoutCover(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// TestCoverModeFollowsTheRaceDetector: the go command takes only the
+// atomic mode with -race, which counts as the count mode does.
+func TestCoverModeFollowsTheRaceDetector(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"":               "count",
+		"-v":             "count",
+		"-race":          "atomic",
+		"-tags=a --race": "atomic",
+		"-race=true":     "atomic",
+		"-race=false":    "count",
+		"-tags=race":     "count",
+	}
+	for flags, want := range cases {
+		if got := coverMode(flags); got != want {
+			t.Errorf("coverMode(%q) = %q, want %q", flags, got, want)
+		}
+	}
+}
