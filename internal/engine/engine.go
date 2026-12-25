@@ -14,7 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
+	"hash/crc32"
 	"io/fs"
 	"maps"
 	"os"
@@ -1063,9 +1063,8 @@ func (r *runner) shard(sites []mutant.Site, path string) []mutant.Site {
 	if r.opts.Shard.Count == 0 {
 		return sites
 	}
-	h := fnv.New32a()
-	h.Write([]byte(path))
-	seen := int(h.Sum32() % uint32(r.opts.Shard.Count)) // #nosec G115 -- Count is positive
+	// Half the checksum fits an int of any size.
+	seen := int(crc32.ChecksumIEEE([]byte(path))>>1) % r.opts.Shard.Count
 	var out []mutant.Site
 	for _, s := range sites {
 		var kept []mutant.Mutant
