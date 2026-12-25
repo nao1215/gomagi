@@ -27,8 +27,8 @@ func realNumber(t types.Type) bool {
 }
 
 // dropSame takes out of s, the site of x op y, the mutants that give the
-// same value for every x and y: one identity for another, and against zero
-// a comparison that a value never below zero cannot tell from op.
+// same value for every x and y: one identity for another, and against the
+// least value of the other side a comparison that cannot be told from op.
 func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 	var same []token.Token
 	switch {
@@ -46,13 +46,14 @@ func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 }
 
 // sameComparisons returns the comparison that x op y cannot be told from
-// when one side is zero and the other never below it: there == is <= and
-// != is >, and with the zero on the left == is >= and != is <.
+// when one side is the least value of the other: zero beside a value never
+// below it, or the empty string beside a string. There == is <= and != is
+// >, and with the least value on the left == is >= and != is <.
 func (f *finder) sameComparisons(x, y ast.Expr, op token.Token) []token.Token {
 	classes := [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	switch {
-	case f.constantInt(y, 0) && f.neverNegative(x):
-	case f.constantInt(x, 0) && f.neverNegative(y):
+	case f.leastOf(y, x):
+	case f.leastOf(x, y):
 		classes = [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
 	default:
 		return nil
@@ -63,6 +64,21 @@ func (f *finder) sameComparisons(x, y ast.Expr, op token.Token) []token.Token {
 		}
 	}
 	return nil
+}
+
+// leastOf reports whether least is a constant that no value of other is
+// below: zero for a length, a capacity or an unsigned number, and the
+// empty string for a string that is no constant.
+func (f *finder) leastOf(least, other ast.Expr) bool {
+	if f.constantInt(least, 0) {
+		return f.neverNegative(other)
+	}
+	c := f.info.Types[least].Value
+	if c == nil || c.Kind() != constant.String || constant.StringVal(c) != "" {
+		return false
+	}
+	tv := f.info.Types[other]
+	return tv.Value == nil && tv.Type != nil && operable(tv.Type, types.IsString)
 }
 
 // constantInt reports whether e is a constant equal to v.
