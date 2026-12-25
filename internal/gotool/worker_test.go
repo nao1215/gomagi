@@ -168,3 +168,33 @@ func TestWorkerRunsOneTestPerRequest(t *testing.T) {
 		t.Errorf("a run out of time: alive %v, timed out %v, %v", alive, res.TimedOut, err)
 	}
 }
+
+// TestWorkerThatEndedIsNotTimedOutByAChildItLeft: a test that started a
+// process and then ended the worker, as one that panics does, leaves the
+// process holding the worker's output. The run ended with the worker, with
+// its exit status, and did not wait for the time limit.
+func TestWorkerThatEndedIsNotTimedOutByAChildItLeft(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in worker is a shell script")
+	}
+	ctx := context.Background()
+	w, err := StartWorker(ctx, Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", `read -r req <&3; sleep 30 & exit 1`}, TempRoot: t.TempDir()}, "SERVE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	res, _, alive, err := w.Run(ctx, WorkerRequest{Test: "TestX"}, 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TimedOut || res.Passed || res.ExitCode != 1 || alive {
+		t.Errorf("timed out %v, passed %v, exit code %d, alive %v; want a run that ended with status 1", res.TimedOut, res.Passed, res.ExitCode, alive)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the run took %s, as long as the child the worker left", took)
+	}
+	if err := w.Close(); err != nil {
+		t.Error(err)
+	}
+}

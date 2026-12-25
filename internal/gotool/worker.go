@@ -39,10 +39,12 @@ type Worker struct {
 	tmp        string
 	removeTemp func()
 	stop       context.CancelFunc
-	// ends receives each run's last line, and done is closed once the
-	// process ended and its output was read; waitErr and readErr hold what
+	// ends receives each run's last line. exited is closed once the
+	// process ended, and done once its output was read as well, which a
+	// process it started may hold open; waitErr and readErr hold what
 	// ending it returned.
 	ends    chan []byte
+	exited  chan struct{}
 	done    chan struct{}
 	waitErr error
 	readErr error
@@ -94,7 +96,7 @@ func StartWorker(ctx context.Context, r Run, serve string) (*Worker, error) {
 	cmd.Stdout, cmd.Stderr = outW, outW
 	w := &Worker{
 		cmd: cmd, g: g, in: in, token: token, tmp: tmp, removeTemp: removeTemp, stop: stop,
-		ends: make(chan []byte, 1), done: make(chan struct{}),
+		ends: make(chan []byte, 1), exited: make(chan struct{}), done: make(chan struct{}),
 		out: &limitedBuffer{limit: maxOutput}, outMu: make(chan struct{}, 1),
 	}
 	if err := cmd.Start(); err != nil {
@@ -116,6 +118,10 @@ func StartWorker(ctx context.Context, r Run, serve string) (*Worker, error) {
 		w.over = true
 		w.killErr = g.kill()
 	})
+	go func() {
+		w.waitErr = cmd.Wait()
+		close(w.exited)
+	}()
 	go w.read(outR)
 	return w, nil
 }
@@ -158,7 +164,7 @@ func (w *Worker) read(r *os.File) {
 		}
 		if err != nil {
 			w.readErr = r.Close()
-			w.waitErr = w.cmd.Wait()
+			<-w.exited
 			return
 		}
 	}
@@ -190,6 +196,24 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 		return w.finished(start, end)
 	case <-w.done:
 		return w.ended(start, false)
+	case <-w.exited:
+		// The output stays open while a process the tests started holds
+		// it. Execute gives such a process as long before it stops it.
+		select {
+		case <-w.done:
+		case <-time.After(w.cmd.WaitDelay):
+			if err := stopLeftovers(w.g, w.tmp); err != nil {
+				return Result{}, 0, false, err
+			}
+			<-w.done
+		}
+		// A process that ended after its run ended it, as before.
+		select {
+		case end := <-w.ends:
+			return w.finished(start, end)
+		default:
+			return w.ended(start, false)
+		}
 	case <-limit.C:
 		ranAfter, after, afterKnown := schedTimes(w.cmd.Process.Pid)
 		if err := w.g.kill(); err != nil {
