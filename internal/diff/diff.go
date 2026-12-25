@@ -8,8 +8,10 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -46,7 +48,7 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	// The prefixes and unquoted paths Parse reads are set here, whatever the
 	// user's git configuration says, and --end-of-options keeps a revision
 	// that starts with a dash from being read as an option.
-	out, err := git(ctx, dir, "-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff",
+	out, err := git(ctx, dir, "-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
 		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base, "--")
 	if err != nil {
 		return nil, err
@@ -191,6 +193,8 @@ func hunk(header string) (lineRange, error) {
 func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...) // #nosec G204 -- fixed git subcommands and the revision the user named.
 	cmd.Dir = dir
+	// GIT_DIFF_OPTS sets the context lines over --unified.
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_DIFF_OPTS=") })
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

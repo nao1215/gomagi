@@ -372,3 +372,39 @@ func TestHunk(t *testing.T) {
 		}
 	}
 }
+
+// TestSinceIgnoresTheUsersDiffEnvironment: GIT_DIFF_OPTS sets the context
+// lines over --unified, and the lines around a change are no change.
+func TestSinceIgnoresTheUsersDiffEnvironment(t *testing.T) {
+	t.Setenv("GIT_DIFF_OPTS", "--unified=5")
+	dir := repo(t, nil, "a.go")
+	lines, err := Since(context.Background(), dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "a.go")
+	if lines.Contains(file, 1) || !lines.Contains(file, 3) {
+		t.Errorf("want line 3 of a.go and not line 1, got %v", lines)
+	}
+}
+
+// TestSinceReadsTheFileAndNotItsTextConversion: a textconv filter gives
+// git diff other lines than the file has.
+func TestSinceReadsTheFileAndNotItsTextConversion(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the filter is a shell command")
+	}
+	dir := repo(t, []string{"diff.body.textconv=tail -n +2"}, "a.go")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "info", "attributes"), []byte("a.go diff=body\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := Since(context.Background(), dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "a.go")
+	if lines.Contains(file, 1) || !lines.Contains(file, 3) {
+		t.Errorf("want line 3 of a.go and not line 1, got %v", lines)
+	}
+}
