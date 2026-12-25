@@ -68,6 +68,10 @@ func (f *finder) sameComparisons(x, y ast.Expr) [][]token.Token {
 		return [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	case f.leastOf(x, y):
 		return [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
+	case f.mostOf(y, x):
+		return [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
+	case f.mostOf(x, y):
+		return [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	case f.countsTo(x, y):
 		return [][]token.Token{{token.LSS, token.NEQ}}
 	case f.countsTo(y, x):
@@ -154,11 +158,12 @@ func (f *finder) fixedLength(e ast.Expr) bool {
 }
 
 // leastOf reports whether least is a constant that no value of other is
-// below: zero for a length, a capacity or an unsigned number, and the
+// below: zero for a length, a capacity, an unsigned number or a number
+// under a mask, and the
 // empty string for a string that is no constant.
 func (f *finder) leastOf(least, other ast.Expr) bool {
 	if f.constantInt(least, 0) {
-		return f.neverNegative(other)
+		return f.neverNegative(other) || f.maskOf(other) != nil
 	}
 	c := f.info.Types[least].Value
 	if c == nil || c.Kind() != constant.String || constant.StringVal(c) != "" {
@@ -166,6 +171,29 @@ func (f *finder) leastOf(least, other ast.Expr) bool {
 	}
 	tv := f.info.Types[other]
 	return tv.Value == nil && tv.Type != nil && operable(tv.Type, types.IsString)
+}
+
+// mostOf reports whether most is a constant that no value of other is
+// above: the mask of other, a number masked by it.
+func (f *finder) mostOf(most, other ast.Expr) bool {
+	c := f.info.Types[most].Value
+	mask := f.maskOf(other)
+	return c != nil && mask != nil && c.Kind() == constant.Int && constant.Compare(c, token.EQL, mask)
+}
+
+// maskOf returns the constant c of e when e is x&c or c&x with a c above
+// zero, which leaves a number from zero to c, or nil.
+func (f *finder) maskOf(e ast.Expr) constant.Value {
+	b, ok := ast.Unparen(e).(*ast.BinaryExpr)
+	if !ok || b.Op != token.AND || f.info.Types[e].Value != nil {
+		return nil
+	}
+	for _, side := range []ast.Expr{b.X, b.Y} {
+		if c := f.info.Types[side].Value; c != nil && c.Kind() == constant.Int && constant.Sign(c) > 0 {
+			return c
+		}
+	}
+	return nil
 }
 
 // constantInt reports whether e is a constant equal to v.
