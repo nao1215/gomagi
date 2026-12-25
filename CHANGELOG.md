@@ -27,6 +27,7 @@ All notable changes to this project are documented in this file. The format is b
 - `GOFLAGS=-race` no longer fails the coverage build with `-covermode must be "atomic"`.
 - A mutant is no longer NOT VIABLE when the kernel kills the compiler or the linker of its build, as it does when a container runs out of memory. The run stops with an error that says so.
 - The warning about a slow test no longer suggests `--diff` in a run that already uses it.
+- A mutant that makes a loop written with a label and `goto` endless stops by the count of the loop's iterations, as one in a `for` statement does. It waited for the time limit before.
 - A directory whose permissions a test changed gets them back when the run ends, as files already did.
 - `--verify` no longer fails on a function with a parameter named `true` or `false`. The mutants compiled on their own wrote `if false { ... }` and read the parameter.
 - `negate-conditions` no longer turns `!ready` into `!(!ready)` when `remove-not` already turns it into `ready`.

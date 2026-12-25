@@ -1419,3 +1419,22 @@ func k(s []int, p *int) int { return len(s[*p+1:]) }
 		t.Errorf("no + site on lines %v", want)
 	}
 }
+
+// TestFindCountsTheStatementAGotoComesBackTo: a goto to a label loops
+// without a for statement, so the statement after the label counts among
+// the loops of the function. The label of a for statement does not: its
+// body counts already.
+func TestFindCountsTheStatementAGotoComesBackTo(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int) int {\nL:\n\tn--\n\tif n > 0 {\n\t\tgoto L\n\t}\nM:\n\tfor n < 3 {\n\t\tn++\n\t\tcontinue M\n\t}\n\treturn n\n}\n"
+	sites := find(t, src)
+	if len(sites) == 0 {
+		t.Fatal("no sites")
+	}
+	want := [][4]int{{5, 2, 5, 5}, {10, 12, 13, 2}}
+	for _, s := range sites {
+		if !slices.Equal(s.Loops, want) {
+			t.Errorf("%d:%d: Loops = %v, want %v", s.Line, s.Column, s.Loops, want)
+		}
+	}
+}

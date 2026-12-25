@@ -330,7 +330,8 @@ type Site struct {
 	Body [4]int
 	// Loops holds the braces of the bodies of the loops in the top-level
 	// function declaration around the site, function literals included,
-	// as Body holds them. A mutant can make any of them endless, and they
+	// as Body holds them, and the start and end of each statement whose
+	// label a goto names. A mutant can make any of them endless, and they
 	// run, while it is active, in the switched copy of the function, which
 	// counts their iterations.
 	Loops [][4]int
@@ -1383,8 +1384,21 @@ func (f *finder) loopBody(n ast.Node, stack []ast.Node) [4]int {
 	return [4]int{}
 }
 
+// JumpTarget reports whether only a goto can name the label of n: break
+// and continue name the label of a for, switch or select statement, which
+// a goto seldom does. The statement of such a label starts a block of its
+// own in a coverage profile, so how often control came to it is known.
+func JumpTarget(n *ast.LabeledStmt) bool {
+	switch n.Stmt.(type) {
+	case *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+		return false
+	}
+	return true
+}
+
 // funcLoops returns the braces of the loop bodies of the top-level function
-// declaration in stack, or nil.
+// declaration in stack, with the statements a goto can come back to, or
+// nil.
 func (f *finder) funcLoops(stack []ast.Node) [][4]int {
 	for _, n := range stack {
 		fn, ok := n.(*ast.FuncDecl)
@@ -1402,6 +1416,12 @@ func (f *finder) funcLoops(stack []ast.Node) [][4]int {
 				body = n.Body
 			case *ast.RangeStmt:
 				body = n.Body
+			case *ast.LabeledStmt:
+				// A goto to the label makes a loop of what follows it.
+				if JumpTarget(n) {
+					from, to := f.fset.Position(n.Stmt.Pos()), f.fset.Position(n.Stmt.End())
+					loops = append(loops, [4]int{from.Line, from.Column, to.Line, to.Column})
+				}
 			}
 			if body != nil {
 				open, closing := f.fset.Position(body.Lbrace), f.fset.Position(body.Rbrace)
