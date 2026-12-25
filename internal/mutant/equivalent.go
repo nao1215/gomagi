@@ -35,6 +35,9 @@ func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 	switch {
 	case isComparison(op):
 		classes = f.sameComparisons(x, y)
+	case f.usesIota(y):
+		// The value go/types holds for y is the one of the last constant
+		// that repeats it, and the others have their own.
 	case f.constantInt(y, 0) && integer(f.info.TypeOf(x)) && slices.Contains(zeroIdentities, op):
 		classes = [][]token.Token{zeroIdentities}
 	case f.constantInt(y, 1) && realNumber(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
@@ -55,6 +58,19 @@ func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 			return false
 		})
 	}
+}
+
+// usesIota reports whether e reads iota, the counter of a constant
+// declaration.
+func (f *finder) usesIota(e ast.Expr) bool {
+	found := false
+	ast.Inspect(e, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && f.info.Uses[id] == types.Universe.Lookup("iota") {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // sameComparisons returns the comparisons that cannot be told from each
