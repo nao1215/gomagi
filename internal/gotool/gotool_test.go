@@ -1029,6 +1029,8 @@ func TestWithoutCover(t *testing.T) {
 		{"-covermode atomic", "atomic"},
 		{"-tags=cover -mod=mod", "-tags=cover -mod=mod"},
 		{"\"-coverpkg=a b\" -count=1", "-count=1"},
+		// The go command splits at a line break too.
+		{"-cover=true\n-tags=extra\r-v", "-tags=extra -v"},
 	}
 	for _, c := range cases {
 		if got := WithoutCover(c.in); got != c.want {
