@@ -865,3 +865,26 @@ func TestDeclChangedFollowsAnImportThatNamesAnotherPackage(t *testing.T) {
 		}
 	}
 }
+
+// TestDeclsOfKeepsBothTestsOfOneName: a package and its external test
+// package may each hold a test of the same name, and both run. A change to
+// either is a change of that name's tests, whichever file is read last.
+func TestDeclsOfKeepsBothTestsOfOneName(t *testing.T) {
+	t.Parallel()
+	hashOf := func(inner string) string {
+		t.Helper()
+		tests := map[string][]byte{"TestAdd": nil}
+		for _, f := range [][2]string{
+			{"test a_test.go", "package p\nfunc TestAdd(t *testing.T) { " + inner + " }\n"},
+			{"test b_test.go", "package p_test\nfunc TestAdd(t *testing.T) { _ = 1 }\n"},
+		} {
+			if err := declsOf(map[string]string{}, f[0], []byte(f[1]), tests); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return string(tests["TestAdd"])
+	}
+	if hashOf("_ = Add(2, 1)") == hashOf("if Add(2, 1) != 3 { t.Fatal() }") {
+		t.Error("a change to the test read first left the hash of the name as it was")
+	}
+}

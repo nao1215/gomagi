@@ -240,8 +240,11 @@ func (d *declScan) testFileFunc(i int, f *ast.FuncDecl) {
 	if f.Recv != nil && len(f.Recv.List) > 0 {
 		name = types.ExprString(f.Recv.List[0].Type) + "." + name
 	}
-	if _, ok := d.tests[name]; ok && f.Recv == nil {
+	if earlier, ok := d.tests[name]; ok && f.Recv == nil {
 		h := sha256.New()
+		// A package and its external test package may each hold a test of
+		// this name, and both run.
+		h.Write(earlier)
 		tokensOf(h, d.text(f.Pos(), f.End()))
 		if strings.HasPrefix(name, "Example") {
 			// The comment that ends an example says what it must print.
