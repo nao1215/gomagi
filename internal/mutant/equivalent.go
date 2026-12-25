@@ -116,3 +116,66 @@ func (f *finder) zeroVariable(e ast.Expr, dst types.Type) bool {
 	l := f.facts()
 	return l.bare[obj] && !l.written[obj] && !l.exposed[obj]
 }
+
+// endsIteration reports whether the break or continue that stack leads to
+// stands in a switch or select statement after which the loop body ends. A
+// break there leaves the statement and the next iteration starts, as after
+// a continue, so one in place of the other is the same program.
+func endsIteration(stack []ast.Node) bool {
+	i := len(stack) - 1
+	for ; i >= 0; i-- {
+		switch stack[i].(type) {
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+			return lastOfLoopBody(stack[:i], stack[i])
+		case *ast.ForStmt, *ast.RangeStmt, *ast.FuncLit, *ast.FuncDecl:
+			return false
+		}
+	}
+	return false
+}
+
+// lastOfLoopBody reports whether nothing runs between the end of child and
+// the end of the body of the loop around it, with stack the nodes around
+// child: each statement on the way out is the last of its block or clause.
+func lastOfLoopBody(stack []ast.Node, child ast.Node) bool {
+	for _, parent := range slices.Backward(stack) {
+		switch p := parent.(type) {
+		case *ast.BlockStmt:
+			if !lastStatement(p.List, child) {
+				return false
+			}
+		case *ast.CaseClause:
+			if !lastStatement(p.Body, child) {
+				return false
+			}
+		case *ast.CommClause:
+			if !lastStatement(p.Body, child) {
+				return false
+			}
+		case *ast.IfStmt:
+			if child != p.Body && child != p.Else {
+				return false
+			}
+		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.LabeledStmt:
+			// The end of one of them is the end of what holds it.
+		case *ast.ForStmt:
+			return child == p.Body
+		case *ast.RangeStmt:
+			return child == p.Body
+		default:
+			return false
+		}
+		child = parent
+	}
+	return false
+}
+
+// lastStatement reports whether child ends list, or is a clause of a
+// switch or select statement, none of which runs on into the next.
+func lastStatement(list []ast.Stmt, child ast.Node) bool {
+	switch child.(type) {
+	case *ast.CaseClause, *ast.CommClause:
+		return true
+	}
+	return len(list) > 0 && list[len(list)-1] == child
+}

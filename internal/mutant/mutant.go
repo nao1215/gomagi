@@ -881,6 +881,9 @@ func (f *finder) branch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) {
 	if n.Tok == token.CONTINUE && endsFunction(stack) {
 		return Site{}, false
 	}
+	if endsIteration(stack) {
+		return Site{}, false
+	}
 	to := token.BREAK
 	if n.Tok == token.BREAK {
 		to = token.CONTINUE
