@@ -101,8 +101,9 @@ func (f *finder) constantInt(e ast.Expr, v int64) bool {
 	}
 }
 
-// neverNegative reports whether e is a length, a capacity or a value of an
-// unsigned type, and no constant.
+// neverNegative reports whether e is a length, a capacity, a value of an
+// unsigned type or the index of a range statement that nothing else sets,
+// and no constant.
 func (f *finder) neverNegative(e ast.Expr) bool {
 	tv := f.info.Types[e]
 	if tv.Value != nil || tv.Type == nil {
@@ -110,6 +111,11 @@ func (f *finder) neverNegative(e ast.Expr) bool {
 	}
 	if b, ok := tv.Type.Underlying().(*types.Basic); ok && b.Info()&types.IsUnsigned != 0 {
 		return true
+	}
+	if id, ok := ast.Unparen(e).(*ast.Ident); ok {
+		obj := f.info.Uses[id]
+		l := f.facts()
+		return obj != nil && l.ranged[obj] && !l.written[obj] && !l.exposed[obj]
 	}
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
