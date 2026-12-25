@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- gomagi no longer makes three kinds of mutant that are the same program as the original, which no test can kill. Across ten modules that removes 726 of 98,615 mutants with every kind on, and 4 with the default kinds.
+  - Against zero, `==` to `<=` and `!=` to `>` (and back) for a `len`, a `cap` or an unsigned value, which is never below zero. `len(s) > 0` no longer gets `len(s) != 0` from `replace-comparisons`.
+  - `x + 0` to `x - 0` and `x * 1` to `x / 1` (and back), with the bitwise operators and shifts that give `x` for a zero.
+  - `zero-returns` on `return zero, false` after `var zero T`, when nothing writes `zero`.
+
 ### Fixed
 
 - A shift by a constant written as a float or a complex number, as in `x << 2.0`, no longer makes the rewritten package fail to compile. Until now gomagi recovered by compiling every mutant on that line one at a time, which was slow.

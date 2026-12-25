@@ -1,0 +1,111 @@
+package mutant
+
+import (
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"slices"
+)
+
+// A mutant that is the program it came from can never be killed. It costs
+// a run of the tests and counts against the score. The few that the types
+// and the constants of one expression prove are left out.
+
+// identities are the operators that give x with a zero on the right of an
+// integer x, and with a one.
+var (
+	zeroIdentities = []token.Token{token.ADD, token.SUB, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR}
+	oneIdentities  = []token.Token{token.MUL, token.QUO}
+)
+
+// dropSame takes out of s, the site of x op y, the mutants that give the
+// same value for every x and y: one identity for another, and against zero
+// a comparison that a value never below zero cannot tell from op.
+func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
+	var same []token.Token
+	switch {
+	case isComparison(op):
+		same = f.sameComparisons(x, y, op)
+	case f.constantInt(y, 0) && integer(f.info.TypeOf(x)) && slices.Contains(zeroIdentities, op):
+		same = zeroIdentities
+	case f.constantInt(y, 1) && arithmetic(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
+		same = oneIdentities
+	}
+	if same == nil {
+		return
+	}
+	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return slices.Contains(same, OperatorOf(m.To)) })
+}
+
+// sameComparisons returns the comparison that x op y cannot be told from
+// when one side is zero and the other never below it: there == is <= and
+// != is >, and with the zero on the left == is >= and != is <.
+func (f *finder) sameComparisons(x, y ast.Expr, op token.Token) []token.Token {
+	classes := [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
+	switch {
+	case f.constantInt(y, 0) && f.neverNegative(x):
+	case f.constantInt(x, 0) && f.neverNegative(y):
+		classes = [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
+	default:
+		return nil
+	}
+	for _, c := range classes {
+		if slices.Contains(c, op) {
+			return c
+		}
+	}
+	return nil
+}
+
+// constantInt reports whether e is a constant equal to v.
+func (f *finder) constantInt(e ast.Expr, v int64) bool {
+	c := f.info.Types[e].Value
+	if c == nil {
+		return false
+	}
+	switch c.Kind() {
+	case constant.Int, constant.Float:
+		return constant.Compare(c, token.EQL, constant.MakeInt64(v))
+	default:
+		return false
+	}
+}
+
+// neverNegative reports whether e is a length, a capacity or a value of an
+// unsigned type, and no constant.
+func (f *finder) neverNegative(e ast.Expr) bool {
+	tv := f.info.Types[e]
+	if tv.Value != nil || tv.Type == nil {
+		return false
+	}
+	if b, ok := tv.Type.Underlying().(*types.Basic); ok && b.Info()&types.IsUnsigned != 0 {
+		return true
+	}
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	b, ok := f.info.Uses[id].(*types.Builtin)
+	return ok && (b.Name() == "len" || b.Name() == "cap")
+}
+
+// zeroVariable reports whether e names a local variable declared without a
+// value, as var zero T, that nothing writes, so that it holds the zero
+// value of dst, its type.
+func (f *finder) zeroVariable(e ast.Expr, dst types.Type) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := f.info.Uses[id]
+	if obj == nil || !f.local(obj) || !types.Identical(obj.Type(), dst) {
+		return false
+	}
+	l := f.facts()
+	return l.bare[obj] && !l.written[obj] && !l.exposed[obj]
+}

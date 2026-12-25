@@ -172,7 +172,7 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		// Each test ran once while it was measured, so a test that holds a
 		// fixed resource never met a copy of itself until two mutants ran it
 		// at once, and the one that lost was counted as killed.
-		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:13 ARITHMETIC_BASE": Lived, "17:17 ARITHMETIC_BASE": Lived}, false, false},
+		{"selfcollide", map[string]Status{"8:7 CONDITIONALS_BOUNDARY": Lived, "8:7 CONDITIONALS_NEGATION": Killed, "17:10 ARITHMETIC_BASE": Lived, "17:15 ARITHMETIC_BASE": Lived, "17:22 ARITHMETIC_BASE": Lived}, false, false},
 		// Triple runs only in a child process of the test, whose coverage
 		// went to a directory no one read, so its mutant was not covered.
 		{"childonly", map[string]Status{"8:11 ARITHMETIC_BASE": Killed}, false, false},

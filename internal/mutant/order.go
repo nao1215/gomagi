@@ -27,6 +27,9 @@ type locals struct {
 	// reads counts the places that use a variable, which an assignment to
 	// it with = or := is not. The compiler rejects a variable with none.
 	reads map[types.Object]int
+	// bare holds the variables declared without a value, as var zero T,
+	// and written those that a statement sets after their declaration.
+	bare, written map[types.Object]bool
 }
 
 // local reports whether obj is a variable declared in a function.
@@ -40,7 +43,7 @@ func (f *finder) facts() *locals {
 	if f.vars != nil {
 		return f.vars
 	}
-	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}}
+	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}}
 	f.vars = l
 	expose := func(e ast.Expr) {
 		if id := base(e); id != nil {
@@ -62,10 +65,39 @@ func (f *finder) facts() *locals {
 			}
 		case *ast.Ident:
 			f.use(l, n, stack)
+		default:
+			f.write(l, n)
 		}
 		return true
 	})
 	return l
+}
+
+// write notes in l the variables that the statement n declares without a
+// value or sets.
+func (f *finder) write(l *locals, n ast.Node) {
+	var set []ast.Expr
+	switch n := n.(type) {
+	case *ast.ValueSpec:
+		if len(n.Values) == 0 {
+			for _, name := range n.Names {
+				l.bare[f.info.Defs[name]] = true
+			}
+		}
+	case *ast.AssignStmt:
+		set = n.Lhs
+	case *ast.IncDecStmt:
+		set = []ast.Expr{n.X}
+	case *ast.RangeStmt:
+		set = []ast.Expr{n.Key, n.Value}
+	}
+	for _, e := range set {
+		if id := base(e); id != nil {
+			if obj := f.info.Uses[id]; obj != nil {
+				l.written[obj] = true
+			}
+		}
+	}
 }
 
 // pointerMethod reports whether n selects a method with a pointer receiver.

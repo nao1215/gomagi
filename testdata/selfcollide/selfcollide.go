@@ -14,5 +14,9 @@ func Cap(n int) int {
 // Same returns n through operators whose mutants change nothing for the
 // value the test passes, so they live.
 func Same(n int) int {
-	return n*1 + 0 - 0
+	return n*one + zero - zero
 }
+
+// one and zero are variables, so that no mutant of Same is the same
+// program for every value they may hold, and gomagi makes each.
+var one, zero = 1, 0
