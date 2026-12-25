@@ -310,7 +310,7 @@ scenarios:
       - fixture: {path: shop/limit/limit_test.go, from: ../../testdata/elsewhere/limit/limit_test.go}
       - fixture: {path: shop/price/price.go, from: ../../testdata/elsewhere/price/price.go}
       - fixture: {path: shop/price/price_test.go, from: ../../testdata/elsewhere/price/price_test.go}
-      # The first shard holds two mutants of limit and none of price.
+      # The first shard holds one mutant of limit and none of price.
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 1/2 --output first.json ./...
           cwd: shop
@@ -318,14 +318,12 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 2, Lived: 0, Not covered: 0"
+            contains: "Killed: 0, Lived: 0, Not covered: 1"
           file:
             path: shop/first.json
             json:
-              - path: "$.files['limit/limit.go'].mutants[0].killedBy[0]"
-                equals: TestDiscount
-              - path: "$.files['limit/limit.go'].mutants[1].killedBy[0]"
-                equals: TestDiscount
+              - path: "$.files['limit/limit.go'].mutants[0].status"
+                equals: NoCoverage
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 2/2 --output second.json ./...
           cwd: shop
@@ -333,12 +331,14 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 1, Lived: 0, Not covered: 1"
+            contains: "Killed: 3, Lived: 0, Not covered: 0"
           file:
             path: shop/second.json
             json:
-              - path: "$.files['limit/limit.go'].mutants[0].status"
-                equals: NoCoverage
+              - path: "$.files['limit/limit.go'].mutants[0].killedBy[0]"
+                equals: TestDiscount
+              - path: "$.files['limit/limit.go'].mutants[1].killedBy[0]"
+                equals: TestDiscount
 
   - name: --covering-only leaves the tests of other packages out
     steps:

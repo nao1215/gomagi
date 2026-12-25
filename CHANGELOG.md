@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `--shard K/N` counts the mutants of each package by themselves, from a start that the import path of the package gives. A mutant added to one package used to move the mutants of every later package to other shards, so a job that keeps its own `--cache` ran those packages again. The sizes of the shards can now differ by up to one mutant for each package, and a mutant may be in another shard than before.
 - gomagi no longer makes three kinds of mutant that are the same program as the original, which no test can kill. Across ten modules that removes 726 of 98,615 mutants with every kind on, and 4 with the default kinds.
   - Against zero, `==` to `<=` and `!=` to `>` (and back) for a `len`, a `cap` or an unsigned value, which is never below zero. `len(s) > 0` no longer gets `len(s) != 0` from `replace-comparisons`.
   - `x + 0` to `x - 0` and `x * 1` to `x / 1` (and back), with the bitwise operators and shifts that give `x` for a zero.

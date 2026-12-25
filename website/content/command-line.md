@@ -28,7 +28,7 @@ Packages are go package patterns such as `./...`, the default, or `./shell`. Fla
 | `--tags TAG,...` | build tags |
 | `--output FILE` | also write a report to FILE: HTML when FILE ends in .html, Markdown when it ends in .md, JSON otherwise |
 | `--matrix` | run every covering test of a mutant and report which tests kill which mutants |
-| `--shard K/N` | run only the K-th of N equal parts of the mutants, for N parallel CI jobs |
+| `--shard K/N` | run only the K-th of N parts of the mutants, for N parallel CI jobs |
 | `--verify N` | per package, compile N switched mutants on their own and fail when an outcome differs |
 | `--cache` | reuse the result of a package whose code, tests, go.mod and flags have not changed since a run with --cache, kept in the user cache directory |
 | `--cache-mutants` | --cache, and in a package that changed, reuse the outcome of each mutant whose function, test files and the code its tests ran have not changed |
