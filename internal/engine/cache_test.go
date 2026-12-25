@@ -301,6 +301,40 @@ func TestRunCachesAPackageWhoseTestsWriteIntoItsDirectory(t *testing.T) {
 	}
 }
 
+// TestRunCachesAPackageThatHoldsTheReport: a report written into the package
+// directory, as --output report.html does from there, is not part of what
+// the package's result depends on, so the next run reads the result back.
+func TestRunCachesAPackageThatHoldsTheReport(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "leftover")
+	cache := t.TempDir()
+	report := filepath.Join(dir, "report.html")
+	run := func(output string) string {
+		t.Helper()
+		var progress notes
+		if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Output: output, Observer: &progress}); err != nil {
+			t.Fatal(err)
+		}
+		return progress.String()
+	}
+	run(report)
+	for _, text := range []string{"first", "second"} {
+		if err := os.WriteFile(report, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := run(report); !strings.Contains(got, "from the cache") {
+			t.Errorf("with the report %q in the directory the run did not read the result back:\n%s", text, got)
+		}
+	}
+	// Any other file there still counts.
+	if err := os.WriteFile(filepath.Join(dir, "other.html"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(report); strings.Contains(got, "from the cache") {
+		t.Errorf("a new file beside the report did not change the key:\n%s", got)
+	}
+}
+
 // statuses returns each mutant's place and outcome.
 func statuses(pkgs []Package) map[string]Status {
 	out := map[string]Status{}

@@ -49,19 +49,40 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 	if err != nil {
 		return "", err
 	}
-	if err := hashLocalDeps(h, p.ModuleDir, dirs, files); err != nil {
+	if err := hashLocalDeps(h, p.ModuleDir, dirs, files, resolved(r.opts.Output)); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// hashLocalDeps hashes package trees and any build inputs outside those trees.
-func hashLocalDeps(h hash.Hash, root string, dirs, files []string) error {
+// resolved returns the absolute path of the file at path with the links of
+// its directory followed, as walkPackage names files, or "" for none. The
+// file itself need not exist.
+func resolved(path string) string {
+	if path == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return ""
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, filepath.Base(abs))
+}
+
+// hashLocalDeps hashes package trees and any build inputs outside those
+// trees, leaving out the file at skip, which is the report of the run.
+func hashLocalDeps(h hash.Hash, root string, dirs, files []string, skip string) error {
 	hashed := make(map[string]bool)
 	for _, dir := range dirs {
 		err := walkPackage(dir, gotool.ForeignDir, func(rel string, d fs.DirEntry) error {
 			name := filepath.Join(relTo(root, dir), rel)
 			switch {
+			case skip != "" && filepath.Base(rel) == filepath.Base(skip) && resolved(filepath.Join(dir, rel)) == skip:
+				return nil
 			case d.Type()&fs.ModeSymlink != 0:
 				// A test reads through the link, so where it points is
 				// part of the code under test.

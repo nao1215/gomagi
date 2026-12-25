@@ -26,6 +26,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--cache` no longer misses on every run when `--output` writes the report into a package directory. The report was part of what the package's result depends on, so each run changed the key of the next. A package with one mutant took 0.5 s on each run and now takes 0.08 s from the second.
+- `--cache-mutants` sees a change to a test whose name the package and its external test package both use. Only the test in the file read last was hashed, so a mutant could keep the outcome it had before the other test changed.
 - A test that both fails beside a copy of itself and starts the command it tests, as one that builds the binary and serves on a fixed port does, now runs for every survivor of its package. No run held it, so a mutant only it kills was reported LIVED.
 - A survivor is now KILLED when two tests of a package that imports it fail only together, as when one stores what the other reads. The failed test passed when it ran again alone, so gomagi took the failure for a flaky one.
 - With `--matrix`, the tests of an importing package no longer stop at the first failure. The report named one test as the only one to kill a mutant that a second test of that package kills too.
