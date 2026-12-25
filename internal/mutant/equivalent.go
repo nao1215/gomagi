@@ -31,6 +31,13 @@ func realNumber(t types.Type) bool {
 // least value of the other side a comparison that cannot be told from op,
 // or from a mutant before it.
 func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
+	if f.zeroInteger(y) && !f.usesIota(y) {
+		// An integer divided by a constant zero does not compile.
+		s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool {
+			to := OperatorOf(m.To)
+			return to == token.QUO || to == token.REM
+		})
+	}
 	var classes [][]token.Token
 	switch {
 	case isComparison(op):
