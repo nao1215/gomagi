@@ -101,6 +101,13 @@ func f(x, y int, z float64) (int, float64) {
 			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
 		}
 	}
+	// A complex zero keeps its sign through * 1 and loses it through / 1.
+	complexes := lineMutants(t, "package p\n\nfunc f[T ~complex64 | ~float64](z complex128, v T) (complex128, T) {\n\tz = z * 1\n\tv = v / 1\n\treturn z, v\n}\n")
+	for line, w := range map[int]string{4: "/", 5: "*"} {
+		if g := strings.Join(complexes[line], " "); g != w {
+			t.Errorf("complex line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
 	wide := lineMutants(t, src, ReplaceArithmetic)
 	if g := strings.Join(wide[6], " "); g != "% * /" {
 		t.Errorf("x + 0 with replace-arithmetic: mutants to %q, want %q", g, "% * /")
@@ -123,6 +130,9 @@ func TestFindLeavesOutTheZeroReturnOfAZeroVariable(t *testing.T) {
 		"func f() (int, bool) {\n\tvar zero = 3\n\treturn zero, false\n}\n":                                          1,
 		"func f(xs []int) (int, bool) {\n\tvar last int\n\tfor _, last = range xs {\n\t}\n\treturn last, false\n}\n": 1,
 		"func f() (any, bool) {\n\tvar zero int\n\treturn zero, false\n}\n":                                          1,
+		// A slice of an array writes through to it.
+		"func f(src []byte) ([1]byte, bool) {\n\tvar zero [1]byte\n\tcopy(zero[:], src)\n\treturn zero, false\n}\n":                            1,
+		"func f(src []byte) (struct{ b [1]byte }, bool) {\n\tvar zero struct{ b [1]byte }\n\tcopy(zero.b[0:], src)\n\treturn zero, false\n}\n": 1,
 	}
 	for body, want := range cases {
 		got := optionalMutants(t, "package p\n\n"+body, ZeroReturns)

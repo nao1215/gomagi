@@ -53,24 +53,40 @@ func (f *finder) facts() *locals {
 		}
 	}
 	ast.PreorderStack(f.file, nil, func(n ast.Node, stack []ast.Node) bool {
-		switch n := n.(type) {
-		case *ast.UnaryExpr:
-			if n.Op == token.AND {
-				expose(n.X)
-			}
-		case *ast.SelectorExpr:
-			// v.M() with a pointer receiver takes the address of v.
-			if f.pointerMethod(n) {
-				expose(n.X)
-			}
-		case *ast.Ident:
-			f.use(l, n, stack)
-		default:
+		if e := f.addressed(n); e != nil {
+			expose(e)
+		}
+		if id, ok := n.(*ast.Ident); ok {
+			f.use(l, id, stack)
+		} else {
 			f.write(l, n)
 		}
 		return true
 	})
 	return l
+}
+
+// addressed returns the operand that n lets other code write through, or
+// nil: that of &v, of v[:] when v is an array, which shares it with whoever
+// gets the slice, and of v.M with a pointer receiver.
+func (f *finder) addressed(n ast.Node) ast.Expr {
+	switch n := n.(type) {
+	case *ast.UnaryExpr:
+		if n.Op == token.AND {
+			return n.X
+		}
+	case *ast.SliceExpr:
+		if t := f.info.TypeOf(n.X); t != nil {
+			if _, ok := t.Underlying().(*types.Array); ok {
+				return n.X
+			}
+		}
+	case *ast.SelectorExpr:
+		if f.pointerMethod(n) {
+			return n.X
+		}
+	}
+	return nil
 }
 
 // write notes in l the variables that the statement n declares without a

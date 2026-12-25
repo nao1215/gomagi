@@ -27,3 +27,25 @@ next:
 	}
 	return i
 }
+
+var total int
+
+// Add adds n to the total unless it is negative, leaving through a label
+// that has no statement.
+func Add(n int) {
+	if n < 0 {
+		goto done
+	}
+	total += n
+done:
+}
+
+// Half halves n, leaving early through a label with a statement.
+func Half(n int) int {
+	if n%2 == 1 {
+		goto odd
+	}
+	return n / 2
+odd:
+	return (n + 1) / 2
+}

@@ -15,3 +15,16 @@ func TestSteps(t *testing.T) {
 		t.Errorf("Steps = %d", got)
 	}
 }
+
+// TestLabelsRunOften comes to both labels two million times, more than the
+// lowest count that stops a loop as endless.
+func TestLabelsRunOften(t *testing.T) {
+	sum := 0
+	for range 2_000_000 {
+		Add(0)
+		sum += Half(1)
+	}
+	if total != 0 || sum != 2_000_000 {
+		t.Errorf("total = %d, sum = %d", total, sum)
+	}
+}

@@ -260,14 +260,41 @@ func (u *unit) slowWarnings(elsewhere []int) []string {
 	slices.SortFunc(found, func(a, b slow) int {
 		return cmp.Or(cmp.Compare(b.cost, a.cost), strings.Compare(u.tests[a.test], u.tests[b.test]))
 	})
-	advice := "Speed it up, or pass --diff origin/main to mutate only changed lines."
+	advice := adviceWhole
 	if u.narrowed {
-		advice = "Speed it up to shorten the run."
+		advice = adviceNarrowed
 	}
 	var out []string
 	for _, f := range found[:min(len(found), hintSlowTests)] {
 		out = append(out, fmt.Sprintf("%s takes %s and may run for %d mutants, about %s. %s",
 			u.tests[f.test], roughly(u.duration[f.test]), runs[f.test], roughly(f.cost), advice))
+	}
+	return out
+}
+
+// The advice that ends the warning about a slow test: in a run of every
+// line, and in one that mutates only some, as with --diff.
+const (
+	adviceWhole    = "Speed it up, or pass --diff origin/main to mutate only changed lines."
+	adviceNarrowed = "Speed it up to shorten the run."
+)
+
+// advised returns warnings, which may come from the cache of a run of the
+// other sort, with the advice of this run.
+func advised(warnings []string, narrowed bool) []string {
+	from, to := adviceNarrowed, adviceWhole
+	if narrowed {
+		from, to = to, from
+	}
+	if len(warnings) == 0 {
+		return warnings
+	}
+	out := make([]string, len(warnings))
+	for i, w := range warnings {
+		out[i] = w
+		if rest, ok := strings.CutSuffix(w, from); ok {
+			out[i] = rest + to
+		}
 	}
 	return out
 }

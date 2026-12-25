@@ -20,6 +20,7 @@ func TestMemoryTotal(t *testing.T) {
 		{"limit of a parent", map[string]string{"/proc/meminfo": meminfo, "/proc/self/cgroup": "0::/user.slice/a.scope\n", "/sys/fs/cgroup/user.slice/a.scope/memory.max": "max\n", "/sys/fs/cgroup/user.slice/memory.max": "2147483648\n"}, 2 << 30},
 		{"a container sees its group as the root", map[string]string{"/proc/meminfo": meminfo, "/proc/self/cgroup": "0::/\n", "/sys/fs/cgroup/memory.max": "1073741824\n"}, 1 << 30},
 		{"cgroup v1", map[string]string{"/proc/meminfo": meminfo, "/proc/self/cgroup": "5:memory:/docker/x\n", "/sys/fs/cgroup/memory/memory.limit_in_bytes": "536870912\n"}, 512 << 20},
+		{"cgroup v1 limit of a parent", map[string]string{"/proc/meminfo": meminfo, "/proc/self/cgroup": "5:cpu,memory:/parent/child\n", "/sys/fs/cgroup/memory/parent/child/memory.limit_in_bytes": "9223372036854771712\n", "/sys/fs/cgroup/memory/parent/memory.limit_in_bytes": "1073741824\n", "/sys/fs/cgroup/memory/memory.limit_in_bytes": "9223372036854771712\n"}, 1 << 30},
 		{"a limit above the machine", map[string]string{"/proc/meminfo": meminfo, "/proc/self/cgroup": "0::/\n", "/sys/fs/cgroup/memory.max": "9223372036854771712\n"}, 16000000 << 10},
 		{"nothing to read", nil, 0},
 	}

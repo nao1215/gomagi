@@ -835,6 +835,7 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 	r.keepKey(p.ImportPath, key, ok, cached.InputsHash)
 	if ok && len(cached.Again) == 0 {
 		r.restoreReach(ctx, u, cached.Reach)
+		cached.Result.Warnings = advised(cached.Result.Warnings, u.narrowed)
 		r.replay(u, cached.Result)
 		return cached.Result, nil
 	}
