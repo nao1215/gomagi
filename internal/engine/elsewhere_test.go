@@ -846,11 +846,13 @@ case "$*" in
 	sleep 0.2
 	rmdir lock ;;
 *)
-	# Stay until another run of the other tests is here too, or 10s.
+	# Stay until another run of the other tests is here too, or 10s. A
+	# run that gives up takes its mark with it, so a later run cannot
+	# take it for one that is still here.
 	touch here.$$
 	n=0
 	while [ "$(ls here.* | wc -l)" -lt 2 ] && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done
-	if [ "$(ls here.* | wc -l)" -ge 2 ]; then touch overlapped; fi ;;
+	if [ "$(ls here.* | wc -l)" -ge 2 ]; then touch overlapped; else rm here.$$; touch gaveup; fi ;;
 esac
 `
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil { // #nosec G306 -- a script the test runs
@@ -869,7 +871,7 @@ esac
 		})
 	}
 	wg.Wait()
-	for name, want := range map[string]bool{"together": false, "collided": false, "overlapped": true} {
+	for name, want := range map[string]bool{"together": false, "collided": false, "overlapped": true, "gaveup": false} {
 		_, err := os.Stat(filepath.Join(dir, name))
 		if got := err == nil; got != want {
 			t.Errorf("%s: %t, want %t", name, got, want)
