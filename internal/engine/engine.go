@@ -704,6 +704,10 @@ type unit struct {
 	// which the coverage build instruments too.
 	linked []string
 	lines  map[string][]int
+	// heads holds, by source file and behind headsMu, what blockDigest
+	// reads of each function that no coverage block holds.
+	heads   map[string][]funcHead
+	headsMu sync.Mutex
 	// original maps each rewritten copy back to the source path it replaces,
 	// because the compiler names the copy in its errors.
 	original map[string]string
