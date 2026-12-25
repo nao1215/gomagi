@@ -1539,6 +1539,9 @@ func (r *runner) measure(ctx context.Context, u *unit) error {
 	if err := r.findStarters(ctx, u); err != nil {
 		return err
 	}
+	if err := r.coverStarted(ctx, u, covdata, &mu); err != nil {
+		return err
+	}
 	u.setStarters()
 	u.orderCovering()
 	return nil
@@ -1705,6 +1708,53 @@ func (r *runner) cover(ctx context.Context, u *unit, i int, covdata string, mu *
 	defer mu.Unlock()
 	u.addRuns(i, runs, loops)
 	return clean, nil
+}
+
+// coverStarted measures once more each test that starts a process holding
+// the package, this time with -cover in GOFLAGS, so that a command the test
+// builds with the go command is instrumented and writes what it ran beside
+// the test's own profile. The sites only that command reaches then count as
+// covered by the test. A run that fails so, as a test that reads the go
+// command's output may, changes nothing.
+func (r *runner) coverStarted(ctx context.Context, u *unit, covdata string, mu *sync.Mutex) error {
+	return parallel(ctx, r.opts.Workers, len(u.tests), func(_, i int) error {
+		if !u.starter[i] || u.excluded[i] {
+			return nil
+		}
+		profile := filepath.Join(u.work, "cover-built-"+strconv.Itoa(i)+".out")
+		children := filepath.Join(covdata, "built-"+strconv.Itoa(i))
+		if err := os.MkdirAll(children, 0o750); err != nil {
+			return err
+		}
+		flags := strings.TrimSpace(os.Getenv("GOFLAGS") + " -cover")
+		release := r.hold(false)
+		res, err := u.execute(ctx, gotool.Run{
+			Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children, "GOFLAGS=" + flags}, TempRoot: r.tests,
+			Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
+		}, share, 0)
+		release()
+		if err != nil || !res.Passed || len(res.Skipped) > 0 {
+			return err
+		}
+		lines, err := readCoverage(ctx, u, profile, children)
+		if err != nil {
+			// What the command wrote may not merge with the profile.
+			return nil
+		}
+		runs, loops := siteCounts(u.sites, lines)
+		mu.Lock()
+		defer mu.Unlock()
+		for s := range u.sites {
+			if runs[s] == 0 || slices.Contains(u.covering[s], i) {
+				continue
+			}
+			u.runs[s] += runs[s]
+			u.loops[s] += loops[s]
+			u.testRuns[s] = append(u.testRuns[s], testRun{test: i, runs: runs[s], loops: loops[s]})
+			u.covering[s] = append(u.covering[s], i)
+		}
+		return nil
+	})
 }
 
 // siteCounts returns how many times lines ran each of sites and the loops
