@@ -759,8 +759,9 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 		return Site{}, false
 	}
 	f.widenBinary(&s, n)
+	f.dropSame(&s, n.X, n.Y, n.Op)
 	f.constant(&s, n, stack)
-	return s, true
+	return s, len(s.Mutants) > 0
 }
 
 // logical finds the mutant of an && or an ||.
@@ -851,6 +852,7 @@ func (f *finder) assign(n *ast.AssignStmt) (Site, bool) {
 	ms = f.widenAssign(ms, n.Tok, t)
 	s := f.newSite(ShapeAssign, n.Tok, n.Lhs[0].Pos(), n.End(), n.TokPos)
 	s.Mutants = ms
+	f.dropSame(&s, n.Lhs[0], n.Rhs[0], OperatorOf(n.Tok))
 	s.Concat = n.Tok == token.ADD_ASSIGN && stringType(t)
 	// x <<= n with n of another type has no x = n; the helper converts n,
 	// which no source holds.
@@ -2011,7 +2013,7 @@ func (f *finder) allZero(results []ast.Expr, want *types.Tuple) bool {
 // zeroValue reports whether assigning e to a value of type dst gives its zero.
 func (f *finder) zeroValue(e ast.Expr, dst types.Type) bool {
 	tv := f.info.Types[e]
-	if tv.IsNil() {
+	if tv.IsNil() || f.zeroVariable(e, dst) {
 		return true
 	}
 	// Boxing a concrete zero gives the interface a dynamic type.

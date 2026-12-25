@@ -6,9 +6,12 @@ package subsetfail
 
 var mark int
 
-// Same returns n; its mutant, n - 0, is equivalent.
+// zero is a variable, so that gomagi makes the mutant of Same.
+var zero int
+
+// Same returns n; its mutant, n - zero, changes nothing.
 func Same(n int) int {
-	return n + 0
+	return n + zero
 }
 
 // Mark stores m.
