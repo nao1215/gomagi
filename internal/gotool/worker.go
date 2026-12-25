@@ -11,7 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 )
 
@@ -46,7 +46,11 @@ type Worker struct {
 	done    chan struct{}
 	waitErr error
 	readErr error
-	over    atomic.Bool
+	// over and killErr are what the memory watch found and what its kill
+	// returned. The process may end, and its run be reported, between the
+	// kill and the return, so overMu covers both.
+	overMu  sync.Mutex
+	over    bool
 	killErr error
 	// out holds the output of the run under way.
 	out   *limitedBuffer
@@ -107,7 +111,9 @@ func StartWorker(ctx context.Context, r Run, serve string) (*Worker, error) {
 		return nil, errors.Join(err, g.kill(), cmd.Wait(), outR.Close(), in.Close())
 	}
 	go watchMemory(ctx, cmd.Process.Pid, r.Memory, func() {
-		w.over.Store(true)
+		w.overMu.Lock()
+		defer w.overMu.Unlock()
+		w.over = true
 		w.killErr = g.kill()
 	})
 	go w.read(outR)
@@ -226,7 +232,10 @@ func (w *Worker) ended(start time.Time, timedOut bool) (Result, int64, bool, err
 	<-w.done
 	out, reports := w.output()
 	res := Result{Elapsed: time.Since(start), Failed: reported(reports, failLine), Skipped: reported(reports, skipLine), Hung: hung(reports), Output: out}
-	res, err := settle(res, w.cmd.Path, w.cmd, w.waitErr, w.over.Load(), timedOut, w.killErr)
+	w.overMu.Lock()
+	over, killErr := w.over, w.killErr
+	w.overMu.Unlock()
+	res, err := settle(res, w.cmd.Path, w.cmd, w.waitErr, over, timedOut, killErr)
 	return res, 0, false, errors.Join(err, w.readErr)
 }
 
