@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -142,9 +143,18 @@ func schedSince(pgid int, mark schedMark) (ran, waited time.Duration, ok bool) {
 // does not tell.
 func startedBefore(pid string, ticks int64) bool {
 	b, err := os.ReadFile("/proc/" + pid + "/stat") // #nosec G304 -- a file of /proc.
-	if err != nil {
+	return olderThan(b, err, ticks)
+}
+
+// olderThan reports whether b, the stat file of a process that was read
+// with err, gives a start before ticks or does not tell.
+func olderThan(b []byte, err error, ticks int64) bool {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
 		// It ended, and its times went with it.
 		return false
+	}
+	if err != nil {
+		return true
 	}
 	// The start is the twentieth field after the command name.
 	fields := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))

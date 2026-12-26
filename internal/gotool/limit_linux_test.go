@@ -4,6 +4,7 @@ package gotool
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"strconv"
@@ -187,7 +188,9 @@ func TestInGroupAgreesWithProcStat(t *testing.T) {
 		t.Skip(err)
 	}
 	before := statReads.Load()
-	checked := 0
+	// refused counts the calls of inGroup that had to read the stat file,
+	// as the kernel did not tell the group of a live process.
+	checked, refused := 0, 0
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil {
@@ -195,21 +198,29 @@ func TestInGroupAgreesWithProcStat(t *testing.T) {
 		}
 		for _, group := range []int{own, child} {
 			fast := inGroup(pid, group)
+			if _, err := syscall.Getpgid(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+				refused++
+			}
 			if _, err := os.Stat("/proc/" + e.Name()); err != nil {
 				continue // the process ended meanwhile
 			}
-			if slow := statGroup(pid, group); fast != slow {
+			slow := statGroup(pid, group)
+			checked++
+			if _, err := os.Stat("/proc/" + e.Name()); err != nil {
+				continue // it ended between the two answers
+			}
+			if fast != slow {
 				t.Errorf("inGroup(%d, %d) = %t, the stat file says %t", pid, group, fast, slow)
 			}
-			checked++
 		}
 	}
 	if !inGroup(child, child) || inGroup(child, own) {
 		t.Errorf("the child %d is in group %d only", child, child)
 	}
-	// statGroup ran once for each comparison above and never for inGroup.
-	if got := statReads.Load() - before; got != int64(checked) {
-		t.Errorf("the stat files were read %d times, want %d", got, checked)
+	// statGroup ran once for each comparison above, and for inGroup only
+	// where the kernel refused to tell.
+	if got := statReads.Load() - before; got != int64(checked+refused) {
+		t.Errorf("the stat files were read %d times, want %d and %d the kernel refused", got, checked, refused)
 	}
 }
 
@@ -282,7 +293,11 @@ func TestSchedSinceDoesNotGuessAnOlderProcess(t *testing.T) {
 	cmd, release := startGroup(t, "while :; do :; done & wait")
 	pid := cmd.Process.Pid
 	release()
-	time.Sleep(100 * time.Millisecond)
+	if !waitForChild(pid) {
+		t.Skip("the shell did not start its child in time")
+	}
+	// The mark must come in a later clock tick than the child.
+	time.Sleep(30 * time.Millisecond)
 	if _, _, ok := schedTimes(pid); !ok {
 		t.Skip("/proc does not tell the scheduler times")
 	}
@@ -290,5 +305,51 @@ func TestSchedSinceDoesNotGuessAnOlderProcess(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if _, _, ok := schedSince(pid, mark); ok {
 		t.Error("schedSince tells the times of a group that held a process older than the mark")
+	}
+}
+
+// waitForChild waits until the group pgid holds a process beside its
+// leader, and reports whether one came.
+func waitForChild(pgid int) bool {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			return false
+		}
+		for _, e := range entries {
+			if pid, err := strconv.Atoi(e.Name()); err == nil && pid != pgid && inGroup(pid, pgid) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestStartedBeforeDoesNotTrustAFailedRead: a process whose stat file
+// cannot be read, for another reason than that it ended, may be older than
+// the mark, and its times must not be taken as those of the run.
+func TestStartedBeforeDoesNotTrustAFailedRead(t *testing.T) {
+	t.Parallel()
+	stat := func(start string) []byte {
+		return []byte("7 (a b) c) S " + strings.Repeat("0 ", 18) + start + " 0 0\n")
+	}
+	cases := []struct {
+		name string
+		b    []byte
+		err  error
+		want bool
+	}{
+		{"it ended", nil, &os.PathError{Op: "open", Path: "/proc/7/stat", Err: syscall.ENOENT}, false},
+		{"it ended during the read", nil, &os.PathError{Op: "read", Path: "/proc/7/stat", Err: syscall.ESRCH}, false},
+		{"no file handle left", nil, &os.PathError{Op: "open", Path: "/proc/7/stat", Err: syscall.EMFILE}, true},
+		{"started earlier", stat("99"), nil, true},
+		{"started later", stat("101"), nil, false},
+		{"too few fields", []byte("7 (sh) S 1 2"), nil, true},
+		{"no number", stat("x"), nil, true},
+	}
+	for _, c := range cases {
+		if got := olderThan(c.b, c.err, 100); got != c.want {
+			t.Errorf("%s: olderThan = %t, want %t", c.name, got, c.want)
+		}
 	}
 }
