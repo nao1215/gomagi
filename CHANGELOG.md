@@ -27,6 +27,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A test that runs a command built from another package of the module, as `go run .` in the tests of `cmd`, covers what the command ran of the packages it imports too. Their mutants were NOT COVERED though the test fails with them.
+- `--whole-suite` measures the tests that build a command as the default run does. It left NOT COVERED the code only the command runs.
+- Two functions at the same offsets of two files of a package no longer share a loop count. The second took the count of the first, zero when no test ran it, and a mutant after a loop of more than ten million iterations was TIMED OUT.
 - An ordered comparison with a slice of bytes converted to a string, as `string(b) < key`, is built one mutant at a time. The compiler compares it without making the string, but made it to pass it to a helper, so a test that counts allocations killed mutants it lets live.
 - An element of a slice named by a type parameter, as `s[0]` of `S ~[]int`, counts as memory a call can write. A mutant beside a call that changes the element got another outcome in the shared build than built alone.
 - The Markdown report shows a score or a coverage below its threshold with enough digits to tell the two apart. Two of three mutants killed under `--min-score 66.7` read "below --min-score 66.7 (score 66.7%)", and now reads "score 66.67%".
