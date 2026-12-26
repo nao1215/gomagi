@@ -1069,14 +1069,15 @@ func Env(ctx context.Context, dir string) (string, error) {
 	return env, nil
 }
 
-// relative returns path as seen from dir, links followed, or path itself
-// when there is no such spelling, as between two drives.
+// relative returns path as seen from dir, the links of both directories
+// followed, or path itself when there is no such spelling, as between two
+// drives. The file at path need not exist.
 func relative(dir, path string) string {
 	if followed, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = followed
 	}
-	if followed, err := filepath.EvalSymlinks(path); err == nil {
-		path = followed
+	if followed, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
+		path = filepath.Join(followed, filepath.Base(path))
 	}
 	if rel, err := filepath.Rel(dir, path); err == nil {
 		return rel

@@ -426,3 +426,21 @@ func TestSinceReadsAFileThatGitTakesForBinary(t *testing.T) {
 		t.Errorf("line 3 of a.go is not reported as changed: %v", lines)
 	}
 }
+
+// TestSinceLeavesOutFilesThatAreNotGo: with --text git prints a changed
+// binary as lines, and one without a line break for megabytes is longer
+// than a line of a diff may be. No mutant is in such a file.
+func TestSinceLeavesOutFilesThatAreNotGo(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, nil, "a.go", "sub/blob.bin")
+	if err := os.WriteFile(filepath.Join(dir, "sub", "blob.bin"), make([]byte, 17<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := Since(context.Background(), dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lines.Contains(filepath.Join(dir, "a.go"), 3) || lines.Contains(filepath.Join(dir, "sub", "blob.bin"), 1) {
+		t.Errorf("want line 3 of a.go and nothing of blob.bin, got %v", lines)
+	}
+}

@@ -48,9 +48,11 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	// The prefixes and unquoted paths Parse reads are set here, whatever the
 	// user's git configuration says, and --end-of-options keeps a revision
 	// that starts with a dash from being read as an option. --text gives
-	// the lines of a file that an attribute marks as binary.
+	// the lines of a file that an attribute marks as binary, and the
+	// pathspec keeps it to the Go files of the whole repository: a binary
+	// printed as text can hold a line longer than parse reads.
 	out, err := git(ctx, dir, "-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
-		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base, "--")
+		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base, "--", ":(top,glob)**/*.go")
 	if err != nil {
 		return nil, err
 	}
