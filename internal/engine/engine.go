@@ -1177,9 +1177,7 @@ func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) 
 // decideSuite sets whether a survivor of u's covering tests runs the whole
 // suite, once the tests are measured.
 func (r *runner) decideSuite(u *unit) {
-	// A site only the suite reaches shows that the tests lean on each
-	// other, as a test that skips alone does.
-	u.wholeSuite = !r.opts.SkipSuite && (r.opts.WholeSuite || u.started || u.skippedAlone || slices.Contains(u.excluded, true) || slices.Contains(u.reach, true))
+	u.wholeSuite = !r.opts.SkipSuite && (r.opts.WholeSuite || u.started || u.skippedAlone || slices.Contains(u.excluded, true))
 	if u.started && u.wholeSuite && !r.opts.WholeSuite {
 		r.note(u, "%s: the suite starts a process that runs the package and no test does alone; every survivor runs the whole suite", u.pkg.ImportPath)
 	}
@@ -1905,8 +1903,9 @@ func loopRuns(lines coverage.Executed, site *mutant.Site) int64 {
 // mutants run the whole suite rather than count as not covered.
 func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) error {
 	u.reach = make([]bool, len(u.sites))
-	unreached := slices.ContainsFunc(u.covering, func(tests []int) bool { return len(tests) == 0 })
-	if (!slices.Contains(u.excluded, true) && !u.skippedAlone && !unreached) || r.opts.SkipSuite {
+	leans := slices.Contains(u.excluded, true) || u.skippedAlone
+	unreached := len(u.linked) > 0 || slices.ContainsFunc(u.covering, func(tests []int) bool { return len(tests) == 0 })
+	if (!leans && !unreached) || r.opts.SkipSuite {
 		return nil
 	}
 	profile := filepath.Join(u.work, "cover-suite.out")
@@ -1923,7 +1922,7 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 	if err != nil {
 		return err
 	}
-	if !res.Passed {
+	if !res.Passed && leans {
 		r.note(u, "%s: the whole suite failed with coverage; its mutants no test reaches alone run against the whole suite", u.pkg.ImportPath)
 		for s := range u.sites {
 			u.reach[s] = len(u.covering[s]) == 0
@@ -1931,7 +1930,13 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 		r.addSuiteReach(u, nil, false)
 		return nil
 	}
+	// A suite that failed here after every test passed alone still wrote
+	// what it ran, and that much it reached.
 	b, err := readProfile(ctx, profile, children)
+	if err != nil && !res.Passed {
+		r.note(u, "%s: the whole suite failed with coverage and left no profile; a line only a later test of the suite reaches counts as not covered", u.pkg.ImportPath)
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("read coverage of the whole suite: %w", err)
 	}
@@ -1939,8 +1944,14 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 	if err != nil {
 		return fmt.Errorf("read coverage of the whole suite: %w", err)
 	}
-	lines := each[u.pkg.ImportPath]
 	r.addSuiteReach(u, each, true)
+	u.markSuiteReach(each[u.pkg.ImportPath])
+	return nil
+}
+
+// markSuiteReach marks the sites of u that no test reached alone and the
+// suite ran, as lines tells, with how often it ran them.
+func (u *unit) markSuiteReach(lines coverage.Executed) {
 	for s := range u.sites {
 		if len(u.covering[s]) > 0 {
 			continue
@@ -1953,7 +1964,6 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 			}
 		}
 	}
-	return nil
 }
 
 // baselineTries is how many times the suite may run without a mutant
@@ -2739,7 +2749,7 @@ func (r *runner) checkApart(ctx context.Context, u *unit) error {
 		return nil
 	}
 	skip, _ := u.names(u.apart)
-	run, indexes := r.suiteRun(u, u.bin, overlayEnv(u.bin), skip)
+	run, indexes := r.suiteRun(u, u.bin, overlayEnv(u.bin), skip, u.wholeSuite)
 	release := r.hold(u.exclusive(indexes))
 	res, err := u.execute(ctx, run, share, 0)
 	release()
@@ -3258,7 +3268,7 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 	if decided, _, err := r.batches(ctx, u, j, &res, [][]int{slices.Concat(served...)}, bin, env, false); err != nil || decided {
 		return res, false, false, err
 	}
-	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
+	return res, u.suiteFor(j.site) || len(u.starters) > 0, ran < len(groups), nil
 }
 
 // batches runs the covering tests of j by groups, in order, until one
@@ -3570,18 +3580,33 @@ func (r *runner) withoutApart(u *unit, j job) ([]int, []string) {
 // skipped, a colliding test is among those that run, and the run waits for
 // the other runs of the package.
 func (r *runner) suite(ctx context.Context, u *unit, j job, bin string, env, skip []string) (gotool.Result, error) {
-	run, indexes := r.suiteRun(u, bin, env, skip)
+	run, indexes := r.suiteRun(u, bin, env, skip, u.suiteFor(j.site))
 	release := r.hold(u.exclusive(indexes))
 	defer release()
 	return r.mutantRun(ctx, u, run, r.parts(u, nil), j)
 }
 
+// suiteFor reports whether a survivor at site runs the whole suite: where
+// every survivor of the package does, and at a site that only the suite
+// reaches, which no selection of tests is known to reach.
+func (u *unit) suiteFor(site int) bool {
+	return u.wholeSuite || u.suiteOnlySite(site)
+}
+
+// suiteOnlySite reports whether only the suite reaches site. A site the
+// suite reached first and a test was later found to reach alone, through a
+// command it builds, is not one.
+func (u *unit) suiteOnlySite(site int) bool {
+	return site < len(u.reach) && u.reach[site] && len(u.covering[site]) == 0
+}
+
 // suiteRun returns the run of the whole suite against bin but the skipped
-// tests, stopping at the first failure, and the tests it holds the gate of
+// tests, or with whole false of the tests that start a process where some
+// do, stopping at the first failure, and the tests it holds the gate of
 // the package for: none when the colliding tests are skipped, every one
 // otherwise.
-func (r *runner) suiteRun(u *unit, bin string, env, skip []string) (gotool.Run, []int) {
-	if !u.wholeSuite && len(u.starters) > 0 {
+func (r *runner) suiteRun(u *unit, bin string, env, skip []string, whole bool) (gotool.Run, []int) {
+	if !whole && len(u.starters) > 0 {
 		names, took := u.names(u.starters)
 		return gotool.Run{
 			Bin: bin, Dir: u.pkg.Dir, Env: env, Timeout: u.limit(bin, took), Memory: r.opts.MemoryLimit, TempRoot: r.tests,
@@ -3626,7 +3651,7 @@ func (r *runner) apartFor(u *unit, j job) []int {
 	if r.opts.Matrix || len(u.apart) == 0 {
 		return nil
 	}
-	if u.wholeSuite {
+	if u.suiteFor(j.site) {
 		return u.apart
 	}
 	return slices.DeleteFunc(slices.Clone(u.apart), func(i int) bool {
@@ -3663,8 +3688,8 @@ func (r *runner) settle(ctx context.Context, u *unit, j job, res *Mutant, first 
 		bin, env = built, r.aloneEnv()
 	}
 	env = append(env, overlayEnv(bin)...)
-	whole, _ := r.suiteRun(u, bin, env, nil)
-	if !u.wholeSuite {
+	whole, _ := r.suiteRun(u, bin, env, nil, u.suiteFor(j.site))
+	if !u.suiteFor(j.site) {
 		tests := slices.Clone(u.covering[j.site])
 		for _, i := range u.starters {
 			if !slices.Contains(tests, i) {

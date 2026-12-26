@@ -373,3 +373,21 @@ func TestAdvisedFitsCachedWarningsToTheRun(t *testing.T) {
 		t.Errorf("no warnings: %q", got)
 	}
 }
+
+// TestRunsByTestCountsTheSuiteRunsOfASiteOnlyTheSuiteReaches: a mutant
+// there runs every test of the package, the slow ones too.
+func TestRunsByTestCountsTheSuiteRunsOfASiteOnlyTheSuiteReaches(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		tests: []string{"TestA", "TestB"}, duration: []time.Duration{time.Millisecond, time.Second},
+		covering: [][]int{{0}, nil}, reach: []bool{false, true},
+		sites: []mutant.Site{{Mutants: make([]mutant.Mutant, 1)}, {Mutants: make([]mutant.Mutant, 3)}},
+	}
+	runs, total := u.runsByTest(nil)
+	if want := []int{4, 3}; !slices.Equal(runs, want) {
+		t.Errorf("runs %v, want %v", runs, want)
+	}
+	if want := 4*time.Millisecond + 3*time.Second; total != want {
+		t.Errorf("total %v, want %v", total, want)
+	}
+}

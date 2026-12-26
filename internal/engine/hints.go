@@ -307,9 +307,12 @@ func advised(warnings []string, narrowed bool) []string {
 func (u *unit) runsByTest(elsewhere []int) (runs []int, total time.Duration) {
 	runs = make([]int, len(u.tests))
 	copy(runs, elsewhere)
-	reached := 0
+	reached, suiteOnly := 0, 0
 	for s, tests := range u.covering {
-		if len(tests) > 0 || s < len(u.reach) && u.reach[s] {
+		switch {
+		case u.suiteOnlySite(s):
+			suiteOnly += len(u.sites[s].Mutants)
+		case len(tests) > 0:
 			reached += len(u.sites[s].Mutants)
 		}
 		for _, i := range tests {
@@ -317,6 +320,8 @@ func (u *unit) runsByTest(elsewhere []int) (runs []int, total time.Duration) {
 		}
 	}
 	for i := range runs {
+		// A mutant at a site only the suite reaches runs every test.
+		runs[i] += suiteOnly
 		if u.wholeSuite || i < len(u.starter) && u.starter[i] {
 			runs[i] += reached
 		}

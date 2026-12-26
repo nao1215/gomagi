@@ -1375,3 +1375,41 @@ func TestRunKillsWithTheCommandATestStarts(t *testing.T) {
 		})
 	}
 }
+
+// TestRunReachesInAnotherPackageWhatOnlyItsSuiteRuns: the tests of the
+// importing package reach the line only one after the other, and that
+// package has no mutant of its own to make its suite be measured.
+func TestRunReachesInAnotherPackageWhatOnlyItsSuiteRuns(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/elsewhere\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "limit", "limit.go"), `package limit
+
+var cached int
+
+func Value() int {
+	if cached != 0 {
+		return cached + 1
+	}
+	cached = 2
+	return 3
+}
+`)
+	write(t, filepath.Join(dir, "client", "client.go"), "package client\n\nimport \"example.com/elsewhere/limit\"\n\nfunc Get() int { return limit.Value() }\n")
+	write(t, filepath.Join(dir, "client", "client_test.go"), `package client
+
+import "testing"
+
+func TestA(t *testing.T) { Get() }
+
+func TestB(t *testing.T) {
+	if Get() != 3 {
+		t.Fail()
+	}
+}
+`)
+	got, _ := runElsewhereIn(t, dir, Options{})
+	if v := got["7:17 ARITHMETIC_BASE -"]; !strings.HasPrefix(v, "KILLED example.com/elsewhere/client") {
+		t.Errorf("cached + 1 is %q, want it killed by the tests of client; all: %v", v, got)
+	}
+}
