@@ -205,7 +205,7 @@ func TestReportsFailOnAClosedWriter(t *testing.T) {
 		"Text":   func() error { return Text(failingWriter{}, root, results(root), time.Second, false) },
 		"JSON":   func() error { return JSON(failingWriter{}, root, "devel", results(root), source) },
 		"Matrix": func() error { return Matrix(failingWriter{}, results(root)) },
-		"HTML":   func() error { return HTML(failingWriter{}, root, results(root), time.Second, read) },
+		"HTML":   func() error { return HTML(failingWriter{}, root, results(root), time.Second, false, read) },
 	}
 	for name, write := range writers {
 		if err := write(); err == nil {

@@ -778,7 +778,7 @@ func writeReport(path string, md report.Markdown, pkgs []engine.Package, elapsed
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".html":
-		err = report.HTML(file, md.Root, pkgs, elapsed, os.ReadFile)
+		err = report.HTML(file, md.Root, pkgs, elapsed, md.Failed, os.ReadFile)
 	case ".md":
 		err = report.WriteMarkdown(file, md, pkgs)
 	default:

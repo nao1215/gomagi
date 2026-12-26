@@ -36,6 +36,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The HTML report of a run that failed now says so, as the Markdown report does. It holds only the packages that finished, and their totals alone read as a run that passed, as a score of 100% beside a package whose tests fail without a mutant.
+- The Markdown report no longer prints a score that meets `--min-score` as a number below it. A score of 83.333% against `--min-score 83.33` read `meets --min-score 83.33 (score 83.3%)`. It now prints as many digits as it takes, here 83.33%.
 - A mutant that only a command reaches was NOT COVERED when `--diff`, `--exclude` or `--shard` left the package of that command without a mutant in the run. Its tests build the command with `go run` or `go build`, and the measurement that stands in for the package's own run did not look into it. It now does, where the tests link `os/exec` and a command wrote what it ran.
 - With `--matrix`, a mutant that one test fails by and a later test then loops or blocks on was TIMED OUT. The run does not stop at the first failure, so the guard ended it, and that took the place of the failure. The tests that failed before the stop now run alone, and the mutant is KILLED when one fails again.
 - A gomagi built with an older Go than the go command now says so and how to reinstall it. It used to fail with `internal error in importing "math/rand/v2" ... please report an issue` on any package whose imports the newer Go compiles with a newer language feature, as after an upgrade to Go 1.27 with a gomagi installed by Go 1.26.
