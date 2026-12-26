@@ -48,6 +48,7 @@ All notable changes to this project are documented in this file. The format is b
 - An interrupted build no longer leaves the `go-build` directory of the go command in the temporary directory. The go command builds beside the binary in gomagi's work directory now, which gomagi removes. A `GOTMPDIR` you set is kept.
 - With the temporary directory inside a package, as `TMPDIR=$PWD/testdata/tmp` has it, gomagi no longer takes its own work files for files the tests wrote. It reported them as removed and moved its mutated sources into the cache directory.
 - `--matrix` names every test that a panicking mutant fails. The panic ends the process in the first test that reaches the mutant, so the other tests never ran and that test alone got the kill, as a unique one.
+- A build that fails because the disk is full ends the package with that error. A mutant whose own build failed that way was reported as NOT VIABLE, left the score, and with `--cache` stayed so in later runs.
 - A run in a test binary that ended between two runs no longer waits for a process that binary left running. It waited until that process ended, past its own time limit.
 - A package that declares its own `any`, as code older than Go 1.18 does with a function of that name, builds with the mutants in it. The code gomagi adds used `any` as a type, so the shared build failed and no mutant ran.
 - Four kinds of mutant are built one at a time, since they behaved differently in the shared build.
