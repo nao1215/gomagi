@@ -888,7 +888,7 @@ func killsElsewhere(only []string, all func() (gotool.Result, error), selected f
 	for range 2 {
 		res, err := all()
 		if err == nil && crashed(res) {
-			return crashKills(only, selected, mutant)
+			return crashKills(only, all, selected, mutant)
 		}
 		if err != nil || !failedByTests(res) {
 			return nil, err
@@ -923,29 +923,49 @@ func crashed(res gotool.Result) bool {
 		res.ExitCode != schemata.ExitEndless && res.ExitCode != schemata.ExitMemory
 }
 
-// crashKills returns the tests of only that end the process, or fail,
-// when run alone with mutant, which is the crash of them all repeating,
-// provided they pass together without it. With no test named there is
-// none to run alone, and the crash kills nothing.
-func crashKills(only []string, run func(names []string, mutant int) (gotool.Result, error), mutant int) ([]string, error) {
+// crashKills returns the tests of only that kill mutant after a run of
+// them all that crashed: those that end the process, or fail, twice when
+// run alone with it, as a failure that names a test must repeat too. When
+// none does, the tests may crash only together, and all of them kill if
+// their crash repeats. Either way they must pass together without the
+// mutant. With no test named there is none to run alone, and the crash
+// kills nothing.
+func crashKills(only []string, all func() (gotool.Result, error), run func(names []string, mutant int) (gotool.Result, error), mutant int) ([]string, error) {
 	var by []string
 	for _, name := range only {
-		res, err := run([]string{name}, mutant)
+		again, err := repeats(func() (gotool.Result, error) { return run([]string{name}, mutant) })
 		if err != nil {
 			return nil, err
 		}
-		if crashed(res) || failedByTests(res) {
+		if again {
 			by = append(by, name)
 		}
 	}
 	if len(by) == 0 {
-		return nil, nil
+		if len(only) == 0 {
+			return nil, nil
+		}
+		if res, err := all(); err != nil || !crashed(res) {
+			return nil, err
+		}
+		by = only
 	}
 	without, err := run(by, 0)
 	if err != nil || !without.Passed {
 		return nil, err
 	}
 	return by, nil
+}
+
+// repeats reports whether run ends its process or fails twice in a row.
+func repeats(run func() (gotool.Result, error)) (bool, error) {
+	for range 2 {
+		res, err := run()
+		if err != nil || (!crashed(res) && !failedByTests(res)) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // runElsewhereOnce runs one test process on a worker of the pool. When

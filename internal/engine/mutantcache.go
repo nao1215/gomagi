@@ -583,7 +583,7 @@ func (r *runner) reuseMutants(ctx context.Context, u *unit) {
 	}
 	// What the reused mutants made the tests read stays in the inputs.
 	u.inputs.merge(stored.Inputs)
-	u.leftOut = leftOut(stored.Mutants, u.mutantKeys, r.opts.Shard.Count > 0 || r.opts.Include != nil)
+	u.leftOut = leftOut(stored, u.mutantKeys, u.decls, r.opts.Shard.Count > 0 || r.opts.Include != nil)
 	if reused > 0 {
 		r.note(u, "%s: %d mutants from the cache by what they depend on", u.pkg.ImportPath, reused)
 	}
@@ -594,9 +594,12 @@ func (r *runner) reuseMutants(ctx context.Context, u *unit) {
 // the other shards, or of the lines a diff leaves out. Such a run keeps
 // them, as what they all depend on is as it was. A run of them all keeps
 // none, which drops the outcomes of mutants that are gone, so the file does
-// not grow with every edit.
-func leftOut(stored map[string]mutantEntry, keys map[int]string, part bool) map[string]mutantEntry {
-	if !part {
+// not grow with every edit. Nor does a run where a declaration came or
+// went: a function left out may come back as it was beside a constant of
+// another value, which declChanged lets come because no code that stayed
+// uses it.
+func leftOut(stored mutantFile, keys map[int]string, decls map[string]string, part bool) map[string]mutantEntry {
+	if !part || !maps.Equal(stored.Decls, decls) {
 		return nil
 	}
 	mine := map[string]bool{}
@@ -604,7 +607,7 @@ func leftOut(stored map[string]mutantEntry, keys map[int]string, part bool) map[
 		mine[key] = true
 	}
 	out := map[string]mutantEntry{}
-	for key, e := range stored {
+	for key, e := range stored.Mutants {
 		if !mine[key] {
 			out[key] = e
 		}

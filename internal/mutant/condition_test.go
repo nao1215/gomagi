@@ -259,4 +259,22 @@ func TestFindSendsANestedConstantThatLeavesItsTypeToASeparateBuild(t *testing.T)
 	// not: the helper's result is multiplied at run time, in uint8.
 	src := "package p\n\nfunc f() uint8 { return (200 - 100) / 2 }\n\nfunc g() uint8 { return (20 - 10) / 2 }\n\nfunc h() uint8 { return ((50 - 10) * 5) / 5 }\n\nfunc i() uint8 { return ((30 - 10) * 5) / 5 }\n"
 	wantFallback(t, src, token.SUB, map[int]bool{3: true, 5: false, 7: true, 9: false})
+	// The type check still sees each mutant of a site sent away: one whose
+	// whole expression leaves the type does not compile.
+	for _, s := range find(t, src) {
+		if s.Op == token.SUB && s.Fallback && !s.CheckEach {
+			t.Errorf("the - on line %d is not checked mutant by mutant", s.Line)
+		}
+	}
+}
+
+// TestFindFollowsAConstantMutantThroughOtherOperators: a minus sign that
+// goes is followed as an operator that changes is, on line 3, where the 150
+// on the way leaves int8. A divisor written as a float divides exactly in
+// the source and as an integer in the helper's type, on line 7. And the
+// complement of an unsigned value stays in its type, on line 9.
+func TestFindFollowsAConstantMutantThroughOtherOperators(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f() int8 { return ((10 + -5) * 10) / 10 }\n\nfunc g() int8 { return ((10 + -1) * 10) / 10 }\n\nfunc h() uint8 { return ((5 - 1) / 4.0) * 4 }\n\nfunc i() uint8 { return ^(uint8(4) - uint8(1)) }\n"
+	wantFallback(t, src, token.SUB, map[int]bool{3: true, 5: false, 7: true, 9: false})
 }
