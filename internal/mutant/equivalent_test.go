@@ -1321,3 +1321,155 @@ func f() int {
 		t.Errorf("the constant of its own has %v, want no ^", got[10])
 	}
 }
+
+// TestFindKeepsACaseThatReturnsInsideALoop: a switch that ends the body of
+// a loop is not what ends the function, so emptying a case that returns
+// there still compiles and has a mutant.
+func TestFindKeepsACaseThatReturnsInsideALoop(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		switch r {
+		case 'x':
+			return 9
+		}
+	}
+	for {
+		switch n {
+		case 1:
+			return 3
+		default:
+			return 4
+		}
+	}
+}
+
+func g(n int) int {
+	switch n {
+	case 1:
+		return 3
+	default:
+		return 4
+	}
+}
+`
+	got := lineMutants(t, src, RemoveBlocks)
+	for _, line := range []int{9, 15, 17} {
+		if !slices.ContainsFunc(got[line], func(to string) bool { return strings.HasPrefix(to, "case") || strings.HasPrefix(to, "default") }) {
+			t.Errorf("line %d: got %q, want the mutant that empties the case", line, got[line])
+		}
+	}
+	for _, line := range []int{26, 28} {
+		if len(got[line]) != 0 {
+			t.Errorf("line %d: got %q, want no mutant where the switch ends the function", line, got[line])
+		}
+	}
+}
+
+// TestFindLeavesOutZeroReturnsOfResultsNothingWrote: a return without
+// values gives the named results, which hold their zero values while no
+// statement of the function writes them and nothing takes their address.
+func TestFindLeavesOutZeroReturnsOfResultsNothingWrote(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s string) (n int, ok bool) {
+	if s == "" {
+		return
+	}
+	return len(s), true
+}
+
+func g(s string) (n int, err error) {
+	n = len(s)
+	if s == "" {
+		return
+	}
+	return n, nil
+}
+
+func h(s string) (n int) {
+	p := &n
+	*p = 2
+	return
+}
+
+func k(s string) (n int) {
+	defer func() { n = 3 }()
+	return
+}
+`
+	got := lineMutants(t, src, ZeroReturns)
+	want := map[int]bool{5: false, 7: true, 13: true, 15: true, 21: true, 26: true}
+	for line, has := range want {
+		if (len(got[line]) > 0) != has {
+			t.Errorf("line %d: got %q, want a mutant: %v", line, got[line], has)
+		}
+	}
+}
+
+// TestFindLeavesOutRemovingABreakThatOnlySetsFlags: in a range whose body
+// is one if that writes constants and breaks, every later element the
+// condition holds for writes the same again, so the loop without the break
+// is the same program.
+func TestFindLeavesOutRemovingABreakThatOnlySetsFlags(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s string) bool {
+	found := false
+	for _, r := range s {
+		if r == 'x' {
+			found = true
+			break
+		}
+	}
+	return found
+}
+
+func g(s string) int {
+	n := 0
+	for _, r := range s {
+		if r == 'x' {
+			n++
+			break
+		}
+	}
+	return n
+}
+`
+	got := lineMutants(t, src, RemoveLoopCtrl)
+	if len(got[8]) != 0 {
+		t.Errorf("line 8: got %q, want no mutant", got[8])
+	}
+	if !slices.Contains(got[19], "removed") {
+		t.Errorf("line 19: got %q, want the mutant that removes the break", got[18])
+	}
+}
+
+// TestFindLeavesOutDividingATypeParameterByZero: x / 0 does not compile
+// for a type parameter of integers either, so * to / has no mutant there.
+func TestFindLeavesOutDividingATypeParameterByZero(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f[T ~int](x T) T {
+	return x * 0
+}
+
+func g[T ~int](x T) T {
+	return x * 2
+}
+`
+	got := lineMutants(t, src)
+	if slices.Contains(got[4], "/") {
+		t.Errorf("line 4: got %q, want no /", got[4])
+	}
+	if !slices.Contains(got[8], "/") {
+		t.Errorf("line 8: got %q, want /", got[8])
+	}
+}

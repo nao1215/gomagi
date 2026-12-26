@@ -574,18 +574,6 @@ func ignoredFuncs(fset *token.FileSet, file *ast.File) [][2]int {
 	return spans
 }
 
-// blank returns text with every byte but a line break made a space, so
-// what follows keeps its line and column.
-func blank(text []byte) []byte {
-	out := bytes.Repeat([]byte(" "), len(text))
-	for i, c := range text {
-		if c == '\n' {
-			out[i] = c
-		}
-	}
-	return out
-}
-
 // Count returns the number of mutants across sites.
 func Count(sites []Site) int {
 	n := 0
@@ -847,8 +835,9 @@ func (f *finder) zeroInteger(e ast.Expr) bool {
 	if tv.Value == nil || tv.Type == nil {
 		return false
 	}
-	b, ok := tv.Type.Underlying().(*types.Basic)
-	return ok && b.Info()&types.IsInteger != 0 && zeroConstant(tv.Value)
+	// A type parameter of integers only divides by a constant zero no
+	// more than an integer does.
+	return integer(tv.Type) && zeroConstant(tv.Value)
 }
 
 // uintCount reports whether the shift count n is an untyped constant whose
@@ -2078,7 +2067,7 @@ func lastInList(stack []ast.Node) bool {
 			}
 		case *ast.LabeledStmt:
 		case *ast.BlockStmt:
-			return lastStmt(p.List) == stack[i]
+			return lastStmt(p.List) == stack[i] && !loopBody(p, stack[:i-1])
 		case *ast.CaseClause:
 			return lastStmt(p.Body) == stack[i]
 		case *ast.CommClause:
@@ -2089,6 +2078,23 @@ func lastInList(stack []ast.Node) bool {
 		i--
 	}
 	return true
+}
+
+// loopBody reports whether block is the body of the loop that stack ends
+// in. A function never ends in the last statement of such a body: a loop
+// with a condition or a range is followed by another statement, and one
+// without ends the function whatever it holds.
+func loopBody(block *ast.BlockStmt, stack []ast.Node) bool {
+	if len(stack) == 0 {
+		return false
+	}
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.ForStmt:
+		return p.Body == block
+	case *ast.RangeStmt:
+		return p.Body == block
+	}
+	return false
 }
 
 // terminates reports whether list may end in a terminating statement, as
@@ -2143,6 +2149,9 @@ func (f *finder) zeroReturn(n *ast.ReturnStmt, stack []ast.Node) (Site, bool) {
 	if sig == nil || sig.Results().Len() == 0 || !listed(n, stack) || f.allZero(n.Results, sig.Results()) {
 		return Site{}, false
 	}
+	if len(n.Results) == 0 && f.untouched(sig.Results()) {
+		return Site{}, false
+	}
 	code := make([]string, 0, sig.Results().Len())
 	shown := make([]string, 0, sig.Results().Len())
 	for v := range sig.Results().Variables() {
@@ -2185,6 +2194,19 @@ func (f *finder) signature(stack []ast.Node) *types.Signature {
 		}
 	}
 	return nil
+}
+
+// untouched reports whether no statement writes the named results and
+// nothing takes their address, so they hold their zero values at every
+// return without values.
+func (f *finder) untouched(results *types.Tuple) bool {
+	l := f.facts()
+	for v := range results.Variables() {
+		if l.written[v] || l.exposed[v] {
+			return false
+		}
+	}
+	return true
 }
 
 // allZero reports whether results, one per result of the function, are
@@ -2372,7 +2394,10 @@ func applyReplaced(source []byte, s *Site, m Mutant) ([]byte, bool) {
 	case ShapeBreak:
 		return slices.Concat(source[:s.Split], []byte("break; "), source[s.Split:]), true
 	case ShapeDefault:
-		return slices.Concat(source[:s.OpOffset], blank(source[s.OpOffset:s.End]), source[s.End:]), true
+		// A receive from a nil channel is never chosen, and the statements
+		// of the default stay, with the variables, labels and imports that
+		// only they use.
+		return slices.Concat(source[:s.OpOffset], []byte(neverChosen), source[s.OpOffset+len("default"):]), true
 	case ShapeMinMax:
 		// min and max have the same length.
 		return slices.Concat(source[:s.Start], []byte(m.Forced), source[s.Start+len(m.Forced):]), true
@@ -2383,6 +2408,10 @@ func applyReplaced(source []byte, s *Site, m Mutant) ([]byte, bool) {
 		return nil, false
 	}
 }
+
+// neverChosen is the case that takes the place of the default of a select
+// in a separate build.
+const neverChosen = "case <-(chan struct{})(nil)"
 
 // binary reports whether sites of shape are binary expressions.
 func binary(shape Shape) bool {
