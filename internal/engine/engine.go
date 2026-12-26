@@ -2970,7 +2970,7 @@ func (r *runner) verify(ctx context.Context, u *unit, jobs []job, shared []Mutan
 	for k, i := range picks {
 		picked[k] = jobs[i]
 	}
-	again, err := r.runEach(ctx, u, picked, r.rebuilt)
+	again, err := r.runEach(ctx, u, picked, r.counted(r.rebuilt))
 	if err != nil {
 		return err
 	}
@@ -3073,6 +3073,16 @@ func (r *runner) switchEnv(u *unit, j job) []string {
 		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(u.loops[j.site]), 10))
 	}
 	return env
+}
+
+// counted returns run with the end of each mutant noted as a mutant that
+// finished, so a long row of separate builds does not look stalled.
+func (r *runner) counted(run func(context.Context, *unit, int, job) (Mutant, error)) func(context.Context, *unit, int, job) (Mutant, error) {
+	return func(ctx context.Context, u *unit, w int, j job) (Mutant, error) {
+		m, err := run(ctx, u, w, j)
+		r.stall.finished(time.Now())
+		return m, err
+	}
 }
 
 // rebuilt compiles the package with only j's mutant applied and runs it.

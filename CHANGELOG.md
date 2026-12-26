@@ -36,6 +36,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--verify` no longer prints `no mutant finished in the last ...` every minute while it builds mutants one at a time. Each mutant it checks now counts as one that finished. A check of 8,000 mutants ran for over an hour under that note and looked stalled.
 - `zero-returns` no longer skips `return out` after `var out T; copy(out[:], src)` in a generic function. A slice of a type parameter that may be an array writes through to the variable, which gomagi took for one still holding its zero value.
 - An uncovered mutant that turns `-128` into `+128` where an `int8` is wanted is reported `NOT VIABLE`. It was reported `NOT COVERED`, because the type check that finds such mutants did not see it.
 - `GOFLAGS=-test.short` now reaches the tests as `GOFLAGS=-short` does. The go command takes both names, and gomagi, which runs the test binaries itself, passed on only the second, so a test that checks `testing.Short()` ran its long form under gomagi. A flag quoted whole, as `'-short=false'`, is read as the go command reads it.
