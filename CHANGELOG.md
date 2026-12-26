@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- gomagi now runs under the flags that `go env -w GOFLAGS=...` stored. It read the `GOFLAGS` variable alone, so with `-race` stored and no variable set it asked for `-covermode=count`, which the go command refuses, and no package was tested. The `go` commands a test starts also lost the stored flags, as `-tags`, because gomagi sets `GOFLAGS` for them.
 - A test that runs a command built from another package of the module, as `go run .` in the tests of `cmd`, covers what the command ran of the packages it imports too. Their mutants were NOT COVERED though the test fails with them.
 - `--whole-suite` measures the tests that build a command as the default run does. It left NOT COVERED the code only the command runs.
 - Two functions at the same offsets of two files of a package no longer share a loop count. The second took the count of the first, zero when no test ran it, and a mutant after a loop of more than ten million iterations was TIMED OUT.
