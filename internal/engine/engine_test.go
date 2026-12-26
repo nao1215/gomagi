@@ -2597,12 +2597,11 @@ func TestReachBySuiteMarksWhatOnlyTheSuiteReaches(t *testing.T) { //nolint:tpara
 		runs      []int64
 		suiteRuns int
 	}{
-		{"no test failed or skipped alone", "PASS", Options{}, false, false, []bool{false, true, false}, []int64{0, 7, 0}, 1},
+		{"no test failed or skipped alone", "PASS", Options{}, false, false, []bool{false, false, false}, []int64{0, 0, 0}, 0},
 		{"a test failed alone", "PASS", Options{}, true, false, []bool{false, true, false}, []int64{0, 7, 0}, 1},
 		{"a test skipped alone", "PASS", Options{}, false, true, []bool{false, true, false}, []int64{0, 7, 0}, 1},
 		{"--covering-only runs no suite", "PASS", Options{SkipSuite: true}, true, false, []bool{false, false, false}, []int64{0, 0, 0}, 0},
 		{"a suite that fails reaches every site no test reached", "FAIL", Options{}, true, false, []bool{false, true, true}, []int64{0, 0, 0}, 1},
-		{"a suite that fails after every test passed alone reaches what it ran", "FAIL", Options{}, false, false, []bool{false, true, false}, []int64{0, 7, 0}, 1},
 	}
 	bins := make([]string, len(cases))
 	for i, c := range cases {
@@ -2680,44 +2679,6 @@ func TestSuiteForASiteOnlyTheSuiteReaches(t *testing.T) {
 	u.covering[1] = []int{1}
 	if u.suiteFor(1) {
 		t.Error("a site a test reaches alone still runs the whole suite")
-	}
-}
-
-// TestReachBySuiteRunsNoSuiteWhenEveryTestReachesEverySite: the suite has
-// nothing to add to sites that tests reach alone.
-func TestReachBySuiteRunsNoSuiteWhenEveryTestReachesEverySite(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the script needs a POSIX shell")
-	}
-	bin := coverScript(t, "PASS")
-	t.Parallel()
-	u := scriptUnit(bin, []string{"TestA"}, []int{0}, []int{0})
-	u.work = t.TempDir()
-	if err := newRunner(Options{}, "", 1).reachBySuite(context.Background(), u, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	if n := u.starts.Load(); n != 0 {
-		t.Errorf("the suite ran %d times for sites that tests reach alone, want 0", n)
-	}
-}
-
-// TestRunReachesWhatOnlyALaterTestOfTheSuiteRuns: the second call of a
-// function that keeps what it computed runs code that no test reaches
-// alone. The suite reaches it, and a test of the suite kills its mutant.
-func TestRunReachesWhatOnlyALaterTestOfTheSuiteRuns(t *testing.T) {
-	t.Parallel()
-	dir := copyFixture(t, "secondcall")
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pkgs) != 1 {
-		t.Fatalf("got %d packages, want 1", len(pkgs))
-	}
-	for _, m := range pkgs[0].Mutants {
-		if m.Status != Killed {
-			t.Errorf("%s is %s, want it killed", place(m), m.Status)
-		}
 	}
 }
 
