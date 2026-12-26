@@ -374,10 +374,8 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	r.tests = tests
 	r.testers = testers
 	r.index(pkgs)
-	if o.CacheDir != "" {
-		if r.self, err = selfHash(); err != nil {
-			return nil, fmt.Errorf("identify gomagi for its cache: %w", err)
-		}
+	if err := r.openCache(ctx); err != nil {
+		return nil, err
 	}
 	sites := make([][]mutant.Site, len(pkgs))
 	for i := range pkgs {
@@ -551,6 +549,9 @@ type runner struct {
 	moveDir string
 	// self identifies the gomagi executable in cache keys.
 	self string
+	// own holds the cache directory and the go command's build cache with
+	// their links resolved, which are no part of a package that holds one.
+	own []string
 	// pool bounds the test processes and builds of all packages together.
 	pool *pool
 	// gate is held shared by every test process and exclusively by a run
@@ -1025,7 +1026,7 @@ func (r *runner) guardDir(work, dir, importPath string) (*guard, error) {
 	if err := os.MkdirAll(backup, 0o750); err != nil {
 		return nil, fmt.Errorf("create backup directory: %w", err)
 	}
-	return snapshot(dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(importPath)))
+	return snapshot(dir, backup, filepath.Join(r.moveDir, filepath.FromSlash(importPath)), r.own)
 }
 
 // reportUndone notes what the tests of a package wrote into its directory,

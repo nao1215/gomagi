@@ -49,7 +49,7 @@ func (r *runner) cacheKey(ctx context.Context, p *load.Package, sites []mutant.S
 	if err != nil {
 		return "", err
 	}
-	if err := hashLocalDeps(h, p.ModuleDir, dirs, files, resolved(r.opts.Output)); err != nil {
+	if err := hashLocalDeps(h, p.ModuleDir, dirs, files, resolved(r.opts.Output), r.own); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
@@ -73,12 +73,62 @@ func resolved(path string) string {
 	return filepath.Join(dir, filepath.Base(abs))
 }
 
+// openCache, for a run with a cache, identifies the gomagi executable and
+// finds the directories that are no part of a package.
+func (r *runner) openCache(ctx context.Context) error {
+	if r.opts.CacheDir == "" {
+		return nil
+	}
+	self, err := selfHash()
+	if err != nil {
+		return fmt.Errorf("identify gomagi for its cache: %w", err)
+	}
+	r.self, r.own = self, ownDirs(ctx, r.opts.CacheDir)
+	return nil
+}
+
+// ownDirs creates the cache directory at path and returns it and the go
+// command's build cache with their links resolved, as a walk of a package
+// that holds one meets it. One that cannot be resolved is left out: storing
+// a result reports a cache directory that cannot be made.
+func ownDirs(ctx context.Context, path string) []string {
+	var own []string
+	if err := os.MkdirAll(path, 0o750); err == nil {
+		own = append(own, path)
+	}
+	if dir, err := gotool.BuildCache(ctx); err == nil && filepath.IsAbs(dir) {
+		own = append(own, dir)
+	}
+	var out []string
+	for _, dir := range own {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			continue
+		}
+		if abs, err = filepath.EvalSymlinks(abs); err == nil {
+			out = append(out, abs)
+		}
+	}
+	return out
+}
+
+// foreignTo returns gotool.ForeignDir with the directories of own counted
+// as foreign too. A cache inside a package holds the results of earlier
+// runs and builds, which change with every run and which the tests do not
+// read.
+func foreignTo(own []string) func(path, rel string) bool {
+	return func(path, rel string) bool {
+		return slices.Contains(own, path) || gotool.ForeignDir(path, rel)
+	}
+}
+
 // hashLocalDeps hashes package trees and any build inputs outside those
-// trees, leaving out the file at skip, which is the report of the run.
-func hashLocalDeps(h hash.Hash, root string, dirs, files []string, skip string) error {
+// trees, leaving out the file at skip, which is the report of the run, and
+// the directories of own.
+func hashLocalDeps(h hash.Hash, root string, dirs, files []string, skip string, own []string) error {
 	hashed := make(map[string]bool)
 	for _, dir := range dirs {
-		err := walkPackage(dir, gotool.ForeignDir, func(rel string, d fs.DirEntry) error {
+		err := walkPackage(dir, foreignTo(own), func(rel string, d fs.DirEntry) error {
 			name := filepath.Join(relTo(root, dir), rel)
 			switch {
 			case skip != "" && filepath.Base(rel) == filepath.Base(skip) && resolved(filepath.Join(dir, rel)) == skip:

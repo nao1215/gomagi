@@ -1015,6 +1015,15 @@ func StoredFlags(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// BuildCache returns the directory of the go command's build cache.
+func BuildCache(ctx context.Context) (string, error) {
+	out, err := goCommand(ctx, "", "env", "GOCACHE").Output()
+	if err != nil {
+		return "", fmt.Errorf("go env GOCACHE: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // Env returns the settings of buildEnv for dir, one per line, followed by
 // the content of the workspace's go.work and go.work.sum when there is one.
 func Env(ctx context.Context, dir string) (string, error) {
