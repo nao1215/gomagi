@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- On Linux, a test binary that stays up to serve its runs is no longer measured against every process of the machine before each run. gomagi reads the scheduler times of that one process, and goes through `/proc` only for a run that hits its time limit. On a machine with 640 processes that took 6 ms a run, longer than a fast test. A package of 200 fast tests and 1,199 mutants went from 7.8 s to 3.6 s with the same results.
 - `--shard K/N` counts the mutants of each package by themselves, from a start that the import path of the package gives. A mutant added to one package used to move the mutants of every later package to other shards, so a job that keeps its own `--cache` ran those packages again. The sizes of the shards can now differ by up to one mutant for each package, and a mutant may be in another shard than before.
 - gomagi no longer makes three kinds of mutant that are the same program as the original, which no test can kill. Across ten modules that removes 726 of 98,615 mutants with every kind on, and 4 with the default kinds.
   - Against zero, `==` to `<=` and `!=` to `>` (and back) for a `len`, a `cap` or an unsigned value, which is never below zero. `len(s) > 0` no longer gets `len(s) != 0` from `replace-comparisons`.
