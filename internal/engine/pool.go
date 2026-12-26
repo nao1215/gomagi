@@ -47,6 +47,8 @@ func (p *pool) acquire(ctx context.Context, rank, parts int) error {
 	// Waiters of one rank keep their arrival order.
 	at, _ := slices.BinarySearchFunc(p.waiting, rank+1, func(w *waiter, r int) int { return w.rank - r })
 	p.waiting = slices.Insert(p.waiting, at, w)
+	// w may have gone before a waiter that the free parts are too few for.
+	p.handOut()
 	p.mu.Unlock()
 	select {
 	case <-w.ready:
