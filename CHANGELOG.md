@@ -40,6 +40,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- With `--matrix`, a mutant that one test kills is no longer reported as timed out when a later test then waits until the time limit ends the process. The test that failed runs alone and kills the mutant, as it does without `--matrix`.
+- The run count of a mutant adds the runs in a process that the tests start to those in the test itself. gomagi took the count of the test alone, so code that ran once there and more than a million times in the process was stopped as an endless loop, and the mutant was reported as killed.
 - A separate build of `remove-select-cases` keeps the statements of the `default` it removes under a case that is never chosen. It used to blank them, so a package, a variable or a label that only they use made the build fail. The mutant was then not viable in a separate build and lived or died in the shared one.
 - gomagi no longer makes `x / 0` from `x * 0` where `x` has a type parameter of integers. The compiler rejects it, and the shared build reported a kill for the division by zero at run time.
 - A mutant inside the array of `for range [1]int{*p + 1}` is built alone. Go does not evaluate such an array, and the helper of the shared build made it do so, which could kill a mutant that changes nothing.

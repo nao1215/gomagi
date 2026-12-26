@@ -2344,12 +2344,11 @@ func failedByTests(res gotool.Result) bool {
 }
 
 // killsAlone runs each of the tests that failed in first, a run that the
-// guard of endless loops then ended, alone with j's mutant, in the order
-// they ran, and returns the first run that fails by its test and passes
-// without the mutant. --matrix names every test that kills, so there all of
-// them run. A flaky test is left out: its kill counts only by the repeats
-// of an unsure test. A run the clock ended is left as it is, since each of
-// its tests could wait as long again.
+// guard of endless loops or the clock then ended, alone with j's mutant,
+// in the order they ran, and returns the first run that fails by its test
+// and passes without the mutant. --matrix names every test that kills, so
+// there all of them run. A flaky test is left out: its kill counts only by
+// the repeats of an unsure test.
 func (r *runner) killsAlone(ctx context.Context, u *unit, run gotool.Run, parts int, j job, first gotool.Result) (gotool.Result, []string, bool, error) {
 	var kill gotool.Result
 	var args, killers []string
@@ -2390,11 +2389,19 @@ func (r *runner) killsAlone(ctx context.Context, u *unit, run gotool.Run, parts 
 const endlessNote = "gomagi: the mutant ran more than "
 
 // failedBefore returns the tests of res that failed before the guard of
-// endless loops ended it, and none when it did not. The guard fails the
-// test it stops when that test's own goroutine ran the loop, in the line
-// before its note, and that test would only loop again alone.
+// endless loops or the clock ended it, and none when neither did. A test
+// that the clock stopped has reported nothing, so those that failed had
+// ended. The guard fails the test it stops when that test's own goroutine
+// ran the loop, in the line before its note, and that test would only loop
+// again alone.
 func failedBefore(res gotool.Result) []string {
-	if res.ExitCode != schemata.ExitEndless || res.OutOfMemory {
+	if res.OutOfMemory {
+		return nil
+	}
+	if res.TimedOut {
+		return res.Failed
+	}
+	if res.ExitCode != schemata.ExitEndless {
 		return nil
 	}
 	before, _, found := bytes.Cut(res.Output, []byte(endlessNote))

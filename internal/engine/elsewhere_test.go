@@ -972,6 +972,41 @@ func TestMatrixNamesEveryImportingTestThatKills(t *testing.T) {
 	}
 }
 
+// TestMatrixKeepsAKillWhenALaterTestWaitsForever: with --matrix one test
+// fails by the mutant and a later one then waits until the clock ends the
+// process. The test that failed had ended, so it runs alone, fails again
+// and kills the mutant.
+func TestMatrixKeepsAKillWhenALaterTestWaitsForever(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/elsewhere\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "limit", "limit.go"), "package limit\n\nfunc Next(n int) int { return n + 1 }\n")
+	write(t, filepath.Join(dir, "limit", "limit_test.go"), `package limit
+
+import (
+	"testing"
+	"time"
+)
+
+func TestNext(t *testing.T) {
+	if Next(1) != 2 {
+		t.Fatal("wrong")
+	}
+}
+
+func TestWait(t *testing.T) {
+	if Next(1) != 2 {
+		time.Sleep(time.Hour)
+	}
+}
+`)
+	got, _ := runElsewhereIn(t, dir, Options{Matrix: true})
+	want := map[string]string{"3:33 ARITHMETIC_BASE -": "KILLED  TestNext"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 // TestMatrixKeepsAKillWhenALaterTestLoopsForever: --matrix runs the covering
 // tests in one process and does not stop at the first that fails. One test
 // fails by the mutant, and a later one then loops until the guard of
