@@ -1108,13 +1108,62 @@ func (f *finder) mutantsFit(s *Site, n ast.Expr, t types.Type, stack []ast.Node)
 		return true
 	}
 	lo, hi := intRange(basic, true)
+	fits := func(v constant.Value) bool {
+		return !constant.Compare(v, token.LSS, lo) && !constant.Compare(v, token.GTR, hi)
+	}
 	for _, m := range s.Mutants {
 		v, ok := folded(x, OperatorOf(m.To), y)
-		if !ok || constant.Compare(v, token.LSS, lo) || constant.Compare(v, token.GTR, hi) {
+		if !ok || !fits(v) || !f.aboveFits(n, v, stack, fits) {
 			return false
 		}
 	}
 	return true
+}
+
+// aboveFits reports whether, with the constant n holding v, every
+// expression around n that takes its type from the same context still has
+// a value fits accepts. Those run in the helper's type once n is a helper
+// call: ((50 - 10) * 5) / 5 is a uint8 with + as well, 60, and its product
+// with 5 on the way, 300, is not.
+func (f *finder) aboveFits(n ast.Expr, v constant.Value, stack []ast.Node, fits func(constant.Value) bool) bool {
+	child := n
+	for _, parent := range slices.Backward(stack) {
+		e, ok := parent.(ast.Expr)
+		if !ok || f.info.Types[e].Value == nil || !passesType(e, child) {
+			return true
+		}
+		if v, ok = f.around(e, child, v); !ok {
+			return false
+		}
+		if v.Kind() != constant.Int || !fits(v) {
+			return false
+		}
+		child = e
+	}
+	return true
+}
+
+// around returns the value of the constant e when its operand child holds
+// v, and false when it has none that both the helper's result and the
+// source give: a zero divisor panics in the one and does not compile in
+// the other.
+func (f *finder) around(e ast.Expr, child ast.Expr, v constant.Value) (constant.Value, bool) {
+	switch p := e.(type) {
+	case *ast.UnaryExpr:
+		return constant.UnaryOp(p.Op, v, 0), true
+	case *ast.BinaryExpr:
+		x, y := v, v
+		if child == p.X {
+			y = constant.ToInt(f.info.Types[p.Y].Value)
+		} else {
+			x = constant.ToInt(f.info.Types[p.X].Value)
+		}
+		if y.Kind() != constant.Int || x.Kind() != constant.Int || (constant.Sign(y) == 0 && (p.Op == token.QUO || p.Op == token.REM)) {
+			return nil, false
+		}
+		return folded(x, p.Op, y)
+	}
+	return v, true
 }
 
 // folded returns x op y for integer constants, and false for a shift by a
