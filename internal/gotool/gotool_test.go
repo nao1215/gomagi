@@ -1170,6 +1170,9 @@ func TestArgsRunTheBinaryAsTheGoCommandDoes(t *testing.T) {
 		// The go command takes the name the test binary knows as well.
 		{"-test.short", true},
 		{"-test.short -short=false", false},
+		// A field quoted whole is a flag as well.
+		{"-short '-test.short=false'", false},
+		{`"-short"`, true},
 		{"-tags=short", false},
 	} {
 		t.Setenv("GOFLAGS", tc.goflags)

@@ -57,7 +57,10 @@ type Worker struct {
 	// out holds the output of the run under way.
 	out   *limitedBuffer
 	outMu chan struct{}
-	runs  int
+	// outR is the read end of the output, which a process the run could
+	// not find may hold open after the worker ended.
+	outR *os.File
+	runs int
 }
 
 // StartWorker starts r.Bin serving, with r.Env and r.Args, in r.Dir, under
@@ -97,7 +100,7 @@ func StartWorker(ctx context.Context, r Run, serve string) (*Worker, error) {
 	w := &Worker{
 		cmd: cmd, g: g, in: in, token: token, tmp: tmp, removeTemp: removeTemp, stop: stop,
 		ends: make(chan []byte, 1), exited: make(chan struct{}), done: make(chan struct{}),
-		out: &limitedBuffer{limit: maxOutput}, outMu: make(chan struct{}, 1),
+		out: &limitedBuffer{limit: maxOutput}, outMu: make(chan struct{}, 1), outR: outR,
 	}
 	if err := cmd.Start(); err != nil {
 		w.abandon()
@@ -238,8 +241,25 @@ func (w *Worker) drain() error {
 	if err := stopLeftovers(w.g, w.tmp); err != nil {
 		return err
 	}
+	return w.settle()
+}
+
+// settle waits for the output of a worker that was stopped to end. A
+// process that left the worker's group and dropped its environment is not
+// among the leftovers and keeps the output open, so past the delay of a
+// process of its own the reading ends without it.
+func (w *Worker) settle() error {
+	select {
+	case <-w.done:
+		return nil
+	case <-time.After(w.cmd.WaitDelay):
+	}
+	err := w.outR.SetReadDeadline(time.Now())
+	if errors.Is(err, os.ErrClosed) {
+		err = nil
+	}
 	<-w.done
-	return nil
+	return err
 }
 
 // finished reports a run that ended with the line end: its exit code and
@@ -294,8 +314,7 @@ func (w *Worker) Close() error {
 	case <-w.done:
 	case <-time.After(time.Second):
 	}
-	err = errors.Join(err, stopLeftovers(w.g, w.tmp))
-	<-w.done
+	err = errors.Join(err, stopLeftovers(w.g, w.tmp), w.settle())
 	w.stop()
 	w.g.close()
 	w.removeTemp()

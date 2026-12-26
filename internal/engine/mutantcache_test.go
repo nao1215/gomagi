@@ -930,4 +930,36 @@ func TestRunKeepsTheMutantsAPartOfThemLeftOut(t *testing.T) {
 	if got := run("fourth", Options{CacheDir: cache}); got != want {
 		t.Errorf("after a run of one shard, a run of every mutant reused %d, want %d", got, want)
 	}
+	// A run of the lines a diff names leaves the others out as a shard does.
+	first := func(_ string, line int) bool { return line < 50 }
+	if part := run("fifth", Options{CacheDir: cache, Include: first}); part == 0 || part >= want {
+		t.Fatalf("the run of some lines reused %d mutants of %d", part, want)
+	}
+	if got := run("sixth", Options{CacheDir: cache}); got != want {
+		t.Errorf("after a run of some lines, a run of every mutant reused %d, want %d", got, want)
+	}
+}
+
+// TestLeftOutDropsWhatADeclarationThatWentMayHaveFed: the outcome of a
+// mutant a part of the run left out stays only while the declarations
+// stand as they were stored. A constant may go without running every
+// mutant again, because no code that stayed uses it, and a function left
+// out did not stay: it may come back as it was, with a constant of
+// another value.
+func TestLeftOutDropsWhatADeclarationThatWentMayHaveFed(t *testing.T) {
+	t.Parallel()
+	stored := mutantFile{
+		Decls:   map[string]string{"a.go D": "const 1", "a.go T": "type 2"},
+		Mutants: map[string]mutantEntry{"mine": {Status: Lived}, "other": {Status: Lived}},
+	}
+	keys := map[int]string{1: "mine"}
+	if got := leftOut(stored, keys, stored.Decls, true); len(got) != 1 || got["other"].Status != Lived {
+		t.Errorf("with the declarations as stored, left out %v, want the other mutant", got)
+	}
+	if got := leftOut(stored, keys, map[string]string{"a.go T": "type 2"}, true); len(got) != 0 {
+		t.Errorf("with a constant gone, left out %v, want none", got)
+	}
+	if got := leftOut(stored, keys, stored.Decls, false); len(got) != 0 {
+		t.Errorf("in a run of every mutant, left out %v, want none", got)
+	}
 }

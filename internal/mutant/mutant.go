@@ -1071,7 +1071,9 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 	if !f.mutantsFit(s, n, t, stack) {
 		// The expression around computes exactly, and only its result must
 		// fit: (200 - 100) / 2 is a uint8 with + as well, though 300 is not.
-		s.Fallback = true
+		// The type check still sees each mutant: one whose whole expression
+		// leaves the type does not compile.
+		s.Fallback, s.CheckEach = true, true
 		return
 	}
 	s.TypeArg = name
@@ -1095,47 +1097,89 @@ func (f *finder) nested(stack []ast.Node) bool {
 // that is no integer has no range to leave, and a division by zero is left
 // to the type check.
 func (f *finder) mutantsFit(s *Site, n ast.Expr, t types.Type, stack []ast.Node) bool {
-	b, ok := n.(*ast.BinaryExpr)
-	if !ok || !f.nested(stack) {
+	if !f.nested(stack) {
 		return true
 	}
 	basic, ok := t.Underlying().(*types.Basic)
 	if !ok || basic.Info()&types.IsInteger == 0 {
 		return true
 	}
-	x, y := constant.ToInt(f.info.Types[b.X].Value), constant.ToInt(f.info.Types[b.Y].Value)
-	if x.Kind() != constant.Int || y.Kind() != constant.Int {
-		return true
+	values, ok := f.mutated(s, n)
+	if !ok {
+		return false
 	}
 	lo, hi := intRange(basic, true)
-	fits := func(v constant.Value) bool {
-		return !constant.Compare(v, token.LSS, lo) && !constant.Compare(v, token.GTR, hi)
-	}
-	for _, m := range s.Mutants {
-		v, ok := folded(x, OperatorOf(m.To), y)
-		if !ok || !fits(v) || !f.aboveFits(n, v, stack, fits) {
+	in := span{lo: lo, hi: hi, unsigned: constant.Sign(lo) == 0}
+	for _, v := range values {
+		if v == nil || !in.holds(v) || !f.aboveFits(n, v, stack, in) {
 			return false
 		}
 	}
 	return true
 }
 
+// span is the range of an integer type.
+type span struct {
+	lo, hi   constant.Value
+	unsigned bool
+}
+
+// holds reports whether v is an integer of the range.
+func (r span) holds(v constant.Value) bool {
+	return v.Kind() == constant.Int && !constant.Compare(v, token.LSS, r.lo) && !constant.Compare(v, token.GTR, r.hi)
+}
+
+// whole returns the integer constant of e, and nil for any other: a
+// constant written as a float computes exactly in the source, where 5 / 2.0
+// is 2.5, and as an integer in the helper's type.
+func (f *finder) whole(e ast.Expr) constant.Value {
+	if v := f.info.Types[e].Value; v != nil && v.Kind() == constant.Int {
+		return v
+	}
+	return nil
+}
+
+// mutated returns the value of the constant n under each mutant of s, nil
+// for one too large to compute, and false when an operand of n is no
+// integer constant, so the helper has no value the source is sure to give.
+func (f *finder) mutated(s *Site, n ast.Expr) ([]constant.Value, bool) {
+	values := make([]constant.Value, len(s.Mutants))
+	switch n := n.(type) {
+	case *ast.UnaryExpr:
+		x := f.whole(n.X)
+		if x == nil {
+			return nil, false
+		}
+		for i, m := range s.Mutants {
+			values[i] = constant.UnaryOp(m.To, x, 0)
+		}
+	case *ast.BinaryExpr:
+		x, y := f.whole(n.X), f.whole(n.Y)
+		if x == nil || y == nil {
+			return nil, false
+		}
+		for i, m := range s.Mutants {
+			values[i], _ = folded(x, OperatorOf(m.To), y)
+		}
+	default:
+		return nil, false
+	}
+	return values, true
+}
+
 // aboveFits reports whether, with the constant n holding v, every
 // expression around n that takes its type from the same context still has
-// a value fits accepts. Those run in the helper's type once n is a helper
-// call: ((50 - 10) * 5) / 5 is a uint8 with + as well, 60, and its product
-// with 5 on the way, 300, is not.
-func (f *finder) aboveFits(n ast.Expr, v constant.Value, stack []ast.Node, fits func(constant.Value) bool) bool {
+// a value of the range in. Those run in the helper's type once n is a
+// helper call: ((50 - 10) * 5) / 5 is a uint8 with + as well, 60, and its
+// product with 5 on the way, 300, is not.
+func (f *finder) aboveFits(n ast.Expr, v constant.Value, stack []ast.Node, in span) bool {
 	child := n
 	for _, parent := range slices.Backward(stack) {
 		e, ok := parent.(ast.Expr)
 		if !ok || f.info.Types[e].Value == nil || !passesType(e, child) {
 			return true
 		}
-		if v, ok = f.around(e, child, v); !ok {
-			return false
-		}
-		if v.Kind() != constant.Int || !fits(v) {
+		if v, ok = f.around(e, child, v, in); !ok || !in.holds(v) {
 			return false
 		}
 		child = e
@@ -1146,19 +1190,24 @@ func (f *finder) aboveFits(n ast.Expr, v constant.Value, stack []ast.Node, fits 
 // around returns the value of the constant e when its operand child holds
 // v, and false when it has none that both the helper's result and the
 // source give: a zero divisor panics in the one and does not compile in
-// the other.
-func (f *finder) around(e ast.Expr, child ast.Expr, v constant.Value) (constant.Value, bool) {
+// the other, and an operand written as a float divides exactly in the
+// source alone.
+func (f *finder) around(e ast.Expr, child ast.Expr, v constant.Value, in span) (constant.Value, bool) {
 	switch p := e.(type) {
 	case *ast.UnaryExpr:
+		if p.Op == token.XOR && in.unsigned {
+			// The complement of an unsigned value has the bits of its type.
+			return constant.BinaryOp(in.hi, token.XOR, v), true
+		}
 		return constant.UnaryOp(p.Op, v, 0), true
 	case *ast.BinaryExpr:
 		x, y := v, v
 		if child == p.X {
-			y = constant.ToInt(f.info.Types[p.Y].Value)
+			y = f.whole(p.Y)
 		} else {
-			x = constant.ToInt(f.info.Types[p.X].Value)
+			x = f.whole(p.X)
 		}
-		if y.Kind() != constant.Int || x.Kind() != constant.Int || (constant.Sign(y) == 0 && (p.Op == token.QUO || p.Op == token.REM)) {
+		if x == nil || y == nil || (constant.Sign(y) == 0 && (p.Op == token.QUO || p.Op == token.REM)) {
 			return nil, false
 		}
 		return folded(x, p.Op, y)

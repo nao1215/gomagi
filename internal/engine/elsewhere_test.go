@@ -1039,10 +1039,11 @@ func TestWorker(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
-		defer wg.Done()
+		// A deferred Done would let the test end while the panic unwinds.
 		if p.Next(3) != 4 {
 			panic("wrong result")
 		}
+		wg.Done()
 	}()
 	wg.Wait()
 }
@@ -1072,5 +1073,49 @@ func TestWorker(t *testing.T) {
 	}
 	if !found {
 		t.Error("no mutant")
+	}
+}
+
+// TestCrashKills: after a crash that names no test, a test kills when it
+// ends the process, or fails, twice alone with the mutant. One that failed
+// once says nothing of the mutant. When no test does alone, the crash of
+// them all repeating kills by them all. Each needs the tests to pass
+// without the mutant.
+func TestCrashKills(t *testing.T) {
+	t.Parallel()
+	crash, fail, pass := gotool.Result{ExitCode: 2}, gotool.Result{ExitCode: 1, Failed: []string{"TestB"}}, gotool.Result{Passed: true}
+	only := []string{"TestA", "TestB"}
+	tests := []struct {
+		name string
+		// alone holds the results of each test alone with the mutant, in
+		// the order of its runs.
+		alone   map[string][]gotool.Result
+		all     gotool.Result
+		without gotool.Result
+		want    []string
+	}{
+		{"a test that crashes twice alone", map[string][]gotool.Result{"TestA": {crash, crash}, "TestB": {pass}}, crash, pass, []string{"TestA"}},
+		{"a test that failed once alone", map[string][]gotool.Result{"TestA": {pass}, "TestB": {fail, pass}}, pass, pass, nil},
+		{"tests that crash only together", map[string][]gotool.Result{"TestA": {pass}, "TestB": {pass}}, crash, pass, only},
+		{"a crash that does not repeat", map[string][]gotool.Result{"TestA": {pass}, "TestB": {pass}}, pass, pass, nil},
+		{"tests that fail without the mutant", map[string][]gotool.Result{"TestA": {crash, crash}, "TestB": {pass}}, crash, fail, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			runs := map[string]int{}
+			run := func(names []string, mutant int) (gotool.Result, error) {
+				if mutant == 0 {
+					return tt.without, nil
+				}
+				name := names[0]
+				runs[name]++
+				return tt.alone[name][runs[name]-1], nil
+			}
+			got, err := crashKills(only, func() (gotool.Result, error) { return tt.all, nil }, run, 7)
+			if err != nil || !slices.Equal(got, tt.want) {
+				t.Errorf("crashKills = %v, %v, want %v", got, err, tt.want)
+			}
+		})
 	}
 }

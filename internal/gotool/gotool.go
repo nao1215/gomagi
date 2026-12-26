@@ -355,16 +355,14 @@ func (s Selection) Args() []string {
 // as for the go command.
 func shortAsked(goflags string) bool {
 	short := false
-	for f := range strings.FieldsSeq(goflags) {
-		name, value, set := strings.Cut(strings.TrimLeft(f, "-"), "=")
-		if (name != "short" && name != "test.short") || !strings.HasPrefix(f, "-") {
+	for _, f := range goFlags(goflags) {
+		name, value := flagOf(f)
+		if (name != "short" && name != "test.short") || !strings.HasPrefix(strings.TrimLeft(f, `'"`), "-") {
 			continue
 		}
 		short = true
-		if set {
-			if b, err := strconv.ParseBool(value); err == nil {
-				short = b
-			}
+		if b, err := strconv.ParseBool(value); err == nil {
+			short = b
 		}
 	}
 	return short
