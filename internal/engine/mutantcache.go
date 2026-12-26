@@ -553,12 +553,13 @@ func (u *unit) digestOf(name string) string {
 	return ""
 }
 
-// holds reports whether e still decides the mutant of site s: every test it
+// holds reports whether e still decides the mutant of site s: tests reach
+// the site alone, every test it
 // rests on ran the same code alone, and for any outcome but a kill by
 // tests alone, the mutant runs exactly those tests. A kill by a test that
 // is flaky now does not hold.
 func (u *unit) holds(e mutantEntry, s int) bool {
-	if len(e.Tests) == 0 {
+	if len(e.Tests) == 0 || u.suiteOnlySite(s) {
 		return false
 	}
 	// A kill by a flaky test counts only when it repeats, which the run
@@ -697,12 +698,20 @@ func (r *runner) storeMutants(u *unit, res Package) error {
 	return r.writeCache(mutantCacheName(r.self, u.pkg.ImportPath), f)
 }
 
+// suiteOnly reports whether only the suite reaches the site of mutant id.
+// What a test ran alone says nothing of the code the suite ran on its way
+// there, so a change in that code would go unseen.
+func (u *unit) suiteOnly(id int) bool {
+	s, ok := u.mutantSites[id]
+	return ok && u.suiteOnlySite(s)
+}
+
 // entryOf returns what to store for the outcome of m, or false when it is
 // not kept: a mutant without a key, one that runs again on the next run
-// anyway, one not viable or not covered, or one some test of which did not
-// run alone.
+// anyway, one not viable or not covered, one at a site only the suite
+// reaches, or one some test of which did not run alone.
 func (u *unit) entryOf(m Mutant, matrix bool) (mutantEntry, bool) {
-	if u.mutantKeys[m.ID] == "" || slices.Contains(u.again, m.ID) || m.Status == NotViable || m.Status == NotCovered {
+	if u.mutantKeys[m.ID] == "" || slices.Contains(u.again, m.ID) || m.Status == NotViable || m.Status == NotCovered || u.suiteOnly(m.ID) {
 		return mutantEntry{}, false
 	}
 	if e, ok := u.reusedEntries[m.ID]; ok {

@@ -1185,6 +1185,8 @@ func TestDiskFull(t *testing.T) {
 		"# example.com/p.test\n/usr/lib/go/pkg/tool/linux_amd64/link: writing output: no space left on device\n": true,
 		"go build example.com/p: mkdir C:\\tmp\\go-build1: There is not enough space on the disk.\r\n":           true,
 		"# example.com/p\n./p.go:3:9: cannot use \"no space left on device\" (untyped string) as int value\n":    false,
+		// A quota on the directory, as a tmpfs may have.
+		"# example.com/p.test\n/usr/lib/go/pkg/tool/linux_amd64/link: mapping output file failed: disk quota exceeded\n": true,
 		// The assembler of a cgo build quotes the message and starts it
 		// with a capital.
 		"Fatal error: can't fill 256 bytes in section .data of p.o: 'No space left on device'\n": true,

@@ -297,6 +297,11 @@ func TestEntryOfKeepsOnlyReusableOutcomes(t *testing.T) {
 		}, true, false},
 		{"unconfirmed kill", func(_ *unit, m *Mutant) { m.Status = Killed; m.KilledBy = []string{"TestA"} }, true, false},
 		{"kill without named tests", func(u *unit, m *Mutant) { m.Status = Killed; u.noteKilledAlone(1) }, true, false},
+		{"only the suite reaches the site", func(u *unit, m *Mutant) {
+			u.reach[0], u.covering[0] = true, nil
+			m.Status, m.SuiteOnly = Killed, true
+			m.KilledBy = []string{"TestB"}
+		}, false, false},
 		{"missing key", func(u *unit, _ *Mutant) { delete(u.mutantKeys, 1) }, false, false},
 		{"must run again", func(u *unit, _ *Mutant) { u.again = []int{1} }, false, false},
 		{"not viable", func(_ *unit, m *Mutant) { m.Status = NotViable }, false, false},
@@ -1099,5 +1104,23 @@ func TestFuncHeadsKeepOneTailForAStatementOfManyLiterals(t *testing.T) {
 	heads := funcHeads([]byte(src.String()))
 	if len(heads) != 1 || len(heads[0].text) > 3*src.Len() {
 		t.Errorf("the head of F holds %d bytes for a source of %d", len(heads[0].text), src.Len())
+	}
+}
+
+// TestStoredOutcomeDoesNotHoldForASiteOnlyTheSuiteReaches: what a test ran
+// alone leaves out the code the suite ran on its way to such a site.
+func TestStoredOutcomeDoesNotHoldForASiteOnlyTheSuiteReaches(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		tests: []string{"TestA"}, digests: []string{"a"}, excluded: []bool{false},
+		covering: [][]int{nil}, reach: []bool{true}, sites: []mutant.Site{{}},
+	}
+	killed := mutantEntry{Status: Killed, KilledBy: []string{"TestA"}, Alone: true, Tests: map[string]string{"TestA": "a"}}
+	if u.holds(killed, 0) {
+		t.Error("a stored kill holds for a site only the suite reaches")
+	}
+	u.covering[0], u.reach[0] = []int{0}, false
+	if !u.holds(killed, 0) {
+		t.Error("the same kill does not hold for a site TestA reaches alone")
 	}
 }

@@ -2602,6 +2602,7 @@ func TestReachBySuiteMarksWhatOnlyTheSuiteReaches(t *testing.T) { //nolint:tpara
 		{"a test skipped alone", "PASS", Options{}, false, true, []bool{false, true, false}, []int64{0, 7, 0}, 1},
 		{"--covering-only runs no suite", "PASS", Options{SkipSuite: true}, true, false, []bool{false, false, false}, []int64{0, 0, 0}, 0},
 		{"a suite that fails reaches every site no test reached", "FAIL", Options{}, true, false, []bool{false, true, true}, []int64{0, 0, 0}, 1},
+		{"a suite that fails after every test passed alone reaches what it ran", "FAIL", Options{}, false, false, []bool{false, true, false}, []int64{0, 7, 0}, 1},
 	}
 	bins := make([]string, len(cases))
 	for i, c := range cases {
@@ -2630,17 +2631,55 @@ func TestReachBySuiteMarksWhatOnlyTheSuiteReaches(t *testing.T) { //nolint:tpara
 	}
 }
 
-// TestDecideSuiteChecksSurvivorsWhereOnlyTheSuiteReachesASite: such a
-// package has tests that lean on each other, so a survivor of the covering
-// tests runs the whole suite, colliding tests and all.
-func TestDecideSuiteChecksSurvivorsWhereOnlyTheSuiteReachesASite(t *testing.T) {
+// TestRunKeepsTheCoveringTestsBesideASiteOnlyTheSuiteReaches: TestB kills
+// the mutant of the first call alone. In the suite TestA makes that call
+// first, so leaving TestB to the suite, because the suite alone reaches
+// another line of the package, would let the mutant live.
+func TestRunKeepsTheCoveringTestsBesideASiteOnlyTheSuiteReaches(t *testing.T) {
 	t.Parallel()
-	for _, reach := range []bool{false, true} {
-		u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, excluded: []bool{false}, reach: []bool{false, reach}}
-		newRunner(Options{}, "", 1).decideSuite(u)
-		if u.wholeSuite != reach {
-			t.Errorf("a site only the suite reaches: %t, whole suite for survivors: %t", reach, u.wholeSuite)
+	dir := copyFixture(t, "warm")
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkgs) != 1 {
+		t.Fatalf("got %d packages, want 1", len(pkgs))
+	}
+	got := map[string]Status{}
+	for _, m := range pkgs[0].Mutants {
+		got[place(m)+" "+m.To] = m.Status
+	}
+	if got["12:11 ARITHMETIC_BASE /"] != Killed {
+		t.Errorf("x * 2 -> x / 2 is %s, want it killed by TestB alone; all: %v", got["12:11 ARITHMETIC_BASE /"], got)
+	}
+}
+
+// TestSuiteForASiteOnlyTheSuiteReaches: a survivor at such a site runs the
+// whole suite, with the colliding tests set apart and past the tests that
+// start a process, while the other survivors of the package keep their
+// covering tests.
+func TestSuiteForASiteOnlyTheSuiteReaches(t *testing.T) {
+	t.Parallel()
+	u := scriptUnit("/bin/true", []string{"TestA", "TestB", "TestC"}, []int{0}, nil)
+	u.wholeSuite, u.reach, u.starters, u.apart = false, []bool{false, true}, []int{1}, []int{2}
+	r := newRunner(Options{}, "", 1)
+	for site, whole := range []bool{false, true} {
+		if got := u.suiteFor(site); got != whole {
+			t.Errorf("suiteFor(%d) = %t, want %t", site, got, whole)
 		}
+		run, _ := r.suiteRun(u, u.bin, nil, nil, u.suiteFor(site))
+		if got := !slices.Contains(run.Args, "-test.run"); got != whole {
+			t.Errorf("site %d runs %q, want the whole suite: %t", site, run.Args, whole)
+		}
+		if got := len(r.apartFor(u, job{site: site})) == 1; got != whole {
+			t.Errorf("site %d settles with the colliding test: %t, want %t", site, got, whole)
+		}
+	}
+	// A test found later to reach the site alone, through a command it
+	// builds, takes the site back from the suite.
+	u.covering[1] = []int{1}
+	if u.suiteFor(1) {
+		t.Error("a site a test reaches alone still runs the whole suite")
 	}
 }
 
@@ -2896,7 +2935,7 @@ func TestSuiteRunSelectsTheStarters(t *testing.T) {
 			t.Parallel()
 			u := scriptUnit("/bin/true", []string{"TestA", "TestB"}, []int{0})
 			u.wholeSuite, u.starters = c.whole, c.starters
-			run, _ := newRunner(Options{}, "", 1).suiteRun(u, u.bin, nil, nil)
+			run, _ := newRunner(Options{}, "", 1).suiteRun(u, u.bin, nil, nil, u.wholeSuite)
 			if !slices.Equal(run.Args, c.want) {
 				t.Errorf("args %q, want %q", run.Args, c.want)
 			}
@@ -3333,7 +3372,7 @@ func TestSurvivorRunBudgetsAndSelection(t *testing.T) {
 	}
 	r := newRunner(Options{}, "", 1)
 	for _, skip := range [][]string{nil, {}, {"TestA"}} {
-		_, indexes := r.suiteRun(u, u.bin, nil, skip)
+		_, indexes := r.suiteRun(u, u.bin, nil, skip, u.wholeSuite)
 		if (indexes == nil) != (skip == nil) {
 			t.Errorf("skip=%#v locks=%#v", skip, indexes)
 		}

@@ -44,10 +44,23 @@ func (f *finder) wrapped(n ast.Node, stack []ast.Node) (Site, bool) {
 	return Site{}, false
 }
 
+// deferred reports whether call is the call of a defer or go statement,
+// which runs later. Wrapped in a helper it would be an argument, and the
+// statement evaluates its arguments at once.
+func deferred(call *ast.CallExpr, stack []ast.Node) bool {
+	switch p := stack[len(stack)-1].(type) {
+	case *ast.DeferStmt:
+		return p.Call == call
+	case *ast.GoStmt:
+		return p.Call == call
+	}
+	return false
+}
+
 // wrappedValue finds the site of the expression n that a ShapeZero or a
 // ShapeRepanic site wraps.
 func (f *finder) wrappedValue(n ast.Expr, stack []ast.Node) (Site, bool) {
-	if call, ok := n.(*ast.CallExpr); ok && f.builtin(call, "recover") && f.predeclared("panic", n.Pos()) && slices.Contains(f.optional, IgnoreRecovers) {
+	if call, ok := n.(*ast.CallExpr); ok && f.builtin(call, "recover") && f.predeclared("panic", n.Pos()) && slices.Contains(f.optional, IgnoreRecovers) && !deferred(call, stack) {
 		s := f.newSite(ShapeRepanic, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 		// The switched binary has to call recover to tell whether there
 		// is a panic, so it panics again with what recover returned; the

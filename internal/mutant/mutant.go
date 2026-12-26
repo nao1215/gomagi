@@ -1473,6 +1473,9 @@ func (f *finder) visible(t types.Type, pos token.Pos) bool {
 			}
 		case *types.Alias:
 			ok = f.spelled(t.Obj(), same)
+			for a := range t.TypeArgs().Types() {
+				walk(a)
+			}
 		case *types.TypeParam:
 			ok = same(t.Obj().Name(), func(o types.Object) bool { return o == t.Obj() })
 		case *types.Map:
@@ -2051,7 +2054,16 @@ func (f *finder) caseBlock(clause ast.Node, body []ast.Stmt, label string, stack
 	if len(body) == 0 || len(stack) < 2 || !f.removable(body, append(slices.Clip(stack), clause), true, stack[:len(stack)-1]) || redeclaresHeader(clause, body, stack) {
 		return Site{}, false
 	}
-	if br, ok := body[len(body)-1].(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
+	last := body[len(body)-1]
+	for {
+		// A label on the fallthrough keeps it the last statement.
+		l, ok := last.(*ast.LabeledStmt)
+		if !ok {
+			break
+		}
+		last = l.Stmt
+	}
+	if br, ok := last.(*ast.BranchStmt); ok && br.Tok == token.FALLTHROUGH {
 		return Site{}, false
 	}
 	s := f.block(body)

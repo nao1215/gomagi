@@ -1526,3 +1526,62 @@ func TestFindRebuildsTheRemovalOfASelectDefault(t *testing.T) {
 		t.Errorf("found %d removals of a default, want 1", sites)
 	}
 }
+
+// TestFindLeavesWhatItsRewriteWouldBreak: three places where the code
+// gomagi writes for a site does not compile, or runs at another time than
+// the code it replaces.
+func TestFindLeavesWhatItsRewriteWouldBreak(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, src string
+		kind      Kind
+		line, to  int
+	}{
+		{"a type argument of an alias that a variable hides", `package p
+
+type item int
+type List[T any] = []T
+
+func first(xs List[item]) List[item] {
+	for _, item := range xs {
+		if item != 0 {
+			return xs
+		}
+	}
+	return nil
+}
+`, ZeroReturns, 9, 9},
+		{"a recover that a defer statement calls", `package p
+
+func f() {
+	defer recover()
+	panic(1)
+}
+`, IgnoreRecovers, 4, 4},
+		{"a case that ends in a labeled fallthrough", `package p
+
+func f(x int) {
+	switch x {
+	case 0:
+		goto next
+	next:
+		fallthrough
+	case 1:
+		println(x)
+	}
+}
+`, RemoveBlocks, 5, 8},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			for _, s := range findFiles(t, [][2]string{{"p.go", c.src}}, ZeroReturns, IgnoreRecovers, RemoveBlocks) {
+				for _, m := range s.Mutants {
+					if m.Kind == c.kind && s.Line >= c.line && s.Line <= c.to {
+						t.Errorf("found %s at line %d: %s -> %s", m.Kind, s.Line, s.Text, s.Replacement)
+					}
+				}
+			}
+		})
+	}
+}
