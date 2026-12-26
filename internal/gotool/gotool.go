@@ -1005,6 +1005,16 @@ var buildEnv = []string{
 	"GOEXPERIMENT", "GOFLAGS", "CGO_ENABLED", "CC", "CXX", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_FFLAGS", "CGO_LDFLAGS", "GOWORK",
 }
 
+// StoredFlags returns the GOFLAGS the go command runs under: with none in
+// the environment, those that go env -w stored.
+func StoredFlags(ctx context.Context) (string, error) {
+	out, err := goCommand(ctx, "", "env", "GOFLAGS").Output()
+	if err != nil {
+		return "", fmt.Errorf("go env GOFLAGS: %w", err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // Env returns the settings of buildEnv for dir, one per line, followed by
 // the content of the workspace's go.work and go.work.sum when there is one.
 func Env(ctx context.Context, dir string) (string, error) {

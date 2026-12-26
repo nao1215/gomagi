@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -24,13 +25,22 @@ func goflagsValue(kept string) string {
 // package. With -cover in GOFLAGS every other build was instrumented too,
 // and the packages were loaded from instrumented sources, in which no
 // mutant was found.
-func DropCoverFlags() error {
-	flags, ok := os.LookupEnv("GOFLAGS")
-	if !ok {
-		return nil
+//
+// With no GOFLAGS in the environment the go command takes the flags that
+// go env -w stored. They are put in the variable first, so that gomagi
+// reads the flags its builds run under, and the GOFLAGS it sets for the go
+// commands a test starts holds them too.
+func DropCoverFlags(ctx context.Context) error {
+	flags, stored := os.Getenv("GOFLAGS"), false
+	if flags == "" {
+		var err error
+		if flags, err = gotool.StoredFlags(ctx); err != nil {
+			return err
+		}
+		stored = flags != ""
 	}
 	kept := gotool.WithoutCover(flags)
-	if kept == flags {
+	if kept == flags && !stored {
 		return nil
 	}
 	if err := os.Setenv("GOFLAGS", goflagsValue(kept)); err != nil {

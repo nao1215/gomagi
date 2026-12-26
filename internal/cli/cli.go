@@ -335,7 +335,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err := checkOutput(f.output); err != nil {
 		return diagnose(stderr, ExitUsage, err.Error())
 	}
-	if err := engine.DropCoverFlags(); err != nil {
+	if err := engine.DropCoverFlags(ctx); err != nil {
 		return diagnose(stderr, ExitFailure, err.Error())
 	}
 	progress := newProgress(stderr)
