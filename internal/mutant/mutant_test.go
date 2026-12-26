@@ -1405,18 +1405,24 @@ func h(a, b int32) uintptr { return unsafe.Sizeof(a + b) }
 
 func k(s []int, p *int) int { return len(s[*p+1:]) }
 `
-	want := map[int]bool{7: true, 9: true, 11: true, 13: false}
+	wantFallback(t, src, token.ADD, map[int]bool{7: true, 9: true, 11: true, 13: false})
+}
+
+// wantFallback checks, for the sites of op in src, one per line of want,
+// whether each goes to a build of its own.
+func wantFallback(t *testing.T, src string, op token.Token, want map[int]bool) {
+	t.Helper()
 	for _, s := range find(t, src) {
-		if s.Op != token.ADD {
+		if s.Op != op {
 			continue
 		}
 		if s.Fallback != want[s.Line] {
-			t.Errorf("the + on line %d has Fallback=%v, want %v", s.Line, s.Fallback, want[s.Line])
+			t.Errorf("the %s on line %d has Fallback=%v, want %v", op, s.Line, s.Fallback, want[s.Line])
 		}
 		delete(want, s.Line)
 	}
 	if len(want) > 0 {
-		t.Errorf("no + site on lines %v", want)
+		t.Errorf("no %s site on lines %v", op, want)
 	}
 }
 

@@ -255,18 +255,8 @@ func TestFindChecksADivisionByAConstantZero(t *testing.T) {
 // A helper would add in uint8 and wrap at 300.
 func TestFindSendsANestedConstantThatLeavesItsTypeToASeparateBuild(t *testing.T) {
 	t.Parallel()
-	src := "package p\n\nfunc f() uint8 { return (200 - 100) / 2 }\n\nfunc g() uint8 { return (20 - 10) / 2 }\n"
-	want := map[int]bool{3: true, 5: false}
-	for _, s := range find(t, src) {
-		if s.Op != token.SUB {
-			continue
-		}
-		if s.Fallback != want[s.Line] {
-			t.Errorf("the - on line %d has Fallback=%v, want %v", s.Line, s.Fallback, want[s.Line])
-		}
-		delete(want, s.Line)
-	}
-	if len(want) > 0 {
-		t.Errorf("no - site on lines %v", want)
-	}
+	// On line 7 the 60 of the + fits and its product with 5, 300, does
+	// not: the helper's result is multiplied at run time, in uint8.
+	src := "package p\n\nfunc f() uint8 { return (200 - 100) / 2 }\n\nfunc g() uint8 { return (20 - 10) / 2 }\n\nfunc h() uint8 { return ((50 - 10) * 5) / 5 }\n\nfunc i() uint8 { return ((30 - 10) * 5) / 5 }\n"
+	wantFallback(t, src, token.SUB, map[int]bool{3: true, 5: false, 7: true, 9: false})
 }
