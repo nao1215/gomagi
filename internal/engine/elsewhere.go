@@ -862,20 +862,41 @@ func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDe
 		}
 		return res, err
 	}
+	// selected runs the tests names alone, with mutant or, for 0, without.
+	selected := func(names []string, mutant int) (gotool.Result, error) {
+		runEnv := env
+		if mutant == 0 {
+			runEnv = overlayEnv(bin)
+		}
+		return once(gotool.Run{Bin: bin, Dir: t.Dir, Env: runEnv, Timeout: timeout, Args: gotool.Selection{Only: names}.Args()}, mutant)
+	}
+	// --matrix names every test that kills, so no failure ends the run.
+	all := func() (gotool.Result, error) {
+		return once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: !r.opts.Matrix}.Args()}, j.id)
+	}
+	return killsElsewhere(only, all, selected, j.id)
+}
+
+// killsElsewhere returns the tests of only that kill mutant: all runs
+// them with it, and selected runs the tests it names alone, with the
+// mutant it names or, for 0, without one.
+func killsElsewhere(only []string, all func() (gotool.Result, error), selected func([]string, int) (gotool.Result, error), mutant int) ([]string, error) {
 	// together holds the tests that failed in the first run and passed
 	// alone: failing again in the second, they fail on what the tests
 	// before them left behind, and the run without a mutant is of them all.
 	var together []string
 	for range 2 {
-		// --matrix names every test that kills, so no failure ends the run.
-		res, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: !r.opts.Matrix}.Args()}, j.id)
+		res, err := all()
+		if err == nil && crashed(res) {
+			return crashKills(only, selected, mutant)
+		}
 		if err != nil || !failedByTests(res) {
 			return nil, err
 		}
 		failed := slices.Compact(slices.Sorted(slices.Values(res.Failed)))
 		check := only
 		if !slices.Equal(failed, together) {
-			repeat, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: failed}.Args()}, j.id)
+			repeat, err := selected(failed, mutant)
 			if err != nil {
 				return nil, err
 			}
@@ -885,13 +906,46 @@ func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDe
 			}
 			check = failed
 		}
-		without, err := once(gotool.Run{Bin: bin, Dir: t.Dir, Env: overlayEnv(bin), Timeout: timeout, Args: gotool.Selection{Only: check}.Args()}, 0)
+		without, err := selected(check, 0)
 		if err != nil || !without.Passed {
 			return nil, err
 		}
 		return failed, nil
 	}
 	return nil, nil
+}
+
+// crashed reports whether res ended its process without a test that
+// failed, by something other than a guard or the clock: a panic outside
+// the goroutine of a test, or an exit, which print no line that names one.
+func crashed(res gotool.Result) bool {
+	return !res.Passed && !res.TimedOut && !res.OutOfMemory && len(res.Failed) == 0 &&
+		res.ExitCode != schemata.ExitEndless && res.ExitCode != schemata.ExitMemory
+}
+
+// crashKills returns the tests of only that end the process, or fail,
+// when run alone with mutant, which is the crash of them all repeating,
+// provided they pass together without it. With no test named there is
+// none to run alone, and the crash kills nothing.
+func crashKills(only []string, run func(names []string, mutant int) (gotool.Result, error), mutant int) ([]string, error) {
+	var by []string
+	for _, name := range only {
+		res, err := run([]string{name}, mutant)
+		if err != nil {
+			return nil, err
+		}
+		if crashed(res) || failedByTests(res) {
+			by = append(by, name)
+		}
+	}
+	if len(by) == 0 {
+		return nil, nil
+	}
+	without, err := run(by, 0)
+	if err != nil || !without.Passed {
+		return nil, err
+	}
+	return by, nil
 }
 
 // runElsewhereOnce runs one test process on a worker of the pool. When

@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A survivor is now killed by a test of another package that ends its test binary without naming itself, as a panic in a goroutine the test started or an `os.Exit` does. Such a run prints no `--- FAIL` line, and gomagi counted only failures that name a test, so the mutant stayed `LIVED`. Each test of the run now runs alone with the mutant, and the ones that end the process or fail kill it when they pass together without it.
 - A mutant inside a constant expression is no longer killed by a value the source never has. In `((50 - 10) * 5) / 5` as a `uint8`, `+` gives 60, which the compiler computes exactly, and the shared build multiplied its 60 by 5 at run time, in `uint8`, where 300 wraps. gomagi checked the value of the mutated operation alone. It now follows that value through the expressions around it and builds the mutant on its own when one of them leaves the type.
 - A run no longer waits for a process a test left behind in a session of its own. When a test in a resident worker ran out of time, or the run was interrupted, gomagi killed the worker's group and then waited for its output to close, which such a process holds open. A Ctrl-C could then take as long as that process lived.
 - With `--cache-mutants`, a run of one shard or with `--diff` now keeps the stored outcomes of the mutants it leaves out. It stored only its own, so after a quick `--diff` run the next run of the whole package ran every other mutant again.

@@ -1012,3 +1012,65 @@ func TestCLI(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+// TestRunKillsElsewhereByACrashThatNamesNoTest: a test of an importer that
+// checks the result in a goroutine of its own panics there, which ends the
+// test binary without a line that names the test. The crash repeats with
+// the mutant and the tests pass without it, so it kills as a failed test
+// does.
+func TestRunKillsElsewhereByACrashThatNamesNoTest(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	files := map[string]string{
+		"go.mod":      "module example.com/crash\n\ngo 1.24\n",
+		"p/p.go":      "package p\n\nfunc Next(n int) int { return n + 1 }\n",
+		"p/p_test.go": "package p\n\nimport \"testing\"\n\nfunc TestSmoke(t *testing.T) { _ = Next(3) }\n",
+		"q/q.go":      "package q\n",
+		"q/q_test.go": `package q
+
+import (
+	"sync"
+	"testing"
+
+	"example.com/crash/p"
+)
+
+func TestWorker(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if p.Next(3) != 4 {
+			panic("wrong result")
+		}
+	}()
+	wg.Wait()
+}
+`,
+	}
+	for name, content := range files {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 2, MemoryLimit: 1 << 30})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range pkgs {
+		for _, m := range p.Mutants {
+			found = true
+			if m.Status != Killed || m.KilledIn != "example.com/crash/q" || !slices.Equal(m.KilledBy, []string{"TestWorker"}) {
+				t.Errorf("%s:%d %s is %s by %v in %q, want killed by TestWorker of q", filepath.Base(m.File), m.Line, m.To, m.Status, m.KilledBy, m.KilledIn)
+			}
+		}
+	}
+	if !found {
+		t.Error("no mutant")
+	}
+}
