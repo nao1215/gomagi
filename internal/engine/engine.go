@@ -1740,12 +1740,17 @@ func (r *runner) coverStarted(ctx context.Context, u *unit, covdata string, mu *
 		if err != nil || !res.Passed || len(res.Skipped) > 0 {
 			return err
 		}
-		lines, err := readCoverage(ctx, u, profile, children)
+		b, err := readProfile(ctx, profile, children)
 		if err != nil {
 			// What the command wrote may not merge with the profile.
 			return nil
 		}
-		runs, loops := siteCounts(u.sites, lines)
+		each, err := coverage.ParseEach(b, r.coverDirs(u))
+		if err != nil {
+			return nil
+		}
+		r.addReach(u, i, each)
+		runs, loops := siteCounts(u.sites, each[u.pkg.ImportPath])
 		mu.Lock()
 		defer mu.Unlock()
 		for s := range u.sites {
@@ -1766,14 +1771,18 @@ func (r *runner) coverStarted(ctx context.Context, u *unit, covdata string, mu *
 func siteCounts(sites []mutant.Site, lines coverage.Executed) (runs, loops []int64) {
 	runs = make([]int64, len(sites))
 	loops = make([]int64, len(sites))
-	byFunc := map[[2]int]int64{}
+	type function struct {
+		file string
+		at   [2]int
+	}
+	byFunc := map[function]int64{}
 	for s := range sites {
 		site := &sites[s]
 		runs[s] = siteRuns(lines, site)
 		if len(site.Loops) == 0 {
 			continue
 		}
-		key := site.Func
+		key := function{site.File, site.Func}
 		n, ok := byFunc[key]
 		if !ok {
 			n = loopRuns(lines, site)
@@ -2049,7 +2058,7 @@ func startsFile(u *unit, name string) (string, error) {
 // package, runs each test that runs alone once more without a mutant to
 // tell which ones start such a process.
 func (r *runner) findStarters(ctx context.Context, u *unit) error {
-	if !u.started || r.opts.SkipSuite || r.opts.WholeSuite {
+	if !u.started || r.opts.SkipSuite {
 		return nil
 	}
 	return parallel(ctx, r.opts.Workers, len(u.tests), func(_, i int) error {

@@ -3884,6 +3884,19 @@ func TestRunSettlesACollidingTestThatStartsTheCommand(t *testing.T) {
 // COVERED though the test fails with it.
 func TestRunReachesCodeOnlyTheBuiltCommandRuns(t *testing.T) {
 	t.Parallel()
+	reachesTheBuiltCommand(t, Options{})
+}
+
+// TestRunWholeSuiteReachesCodeOnlyTheBuiltCommandRuns: --whole-suite did
+// not look for the tests that start the command, so it measured none of
+// them again and left NOT COVERED a mutant the default run kills.
+func TestRunWholeSuiteReachesCodeOnlyTheBuiltCommandRuns(t *testing.T) {
+	t.Parallel()
+	reachesTheBuiltCommand(t, Options{WholeSuite: true})
+}
+
+func reachesTheBuiltCommand(t *testing.T, o Options) {
+	t.Helper()
 	dir := copyFixture(t, "builds")
 	path := filepath.Join(dir, "main_test.go")
 	src, err := os.ReadFile(path) // #nosec G304 -- a file of the test's own directory
@@ -3898,7 +3911,8 @@ func TestRunReachesCodeOnlyTheBuiltCommandRuns(t *testing.T) {
 	if err := os.WriteFile(path, append(src[:from:from], src[to:]...), 0o600); err != nil { // #nosec G703 -- a file of the test's own directory
 		t.Fatal(err)
 	}
-	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+	o.Dir, o.Patterns, o.Workers, o.MemoryLimit = dir, []string{"."}, 2, 1<<30
+	pkgs, err := Run(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3914,5 +3928,25 @@ func TestRunReachesCodeOnlyTheBuiltCommandRuns(t *testing.T) {
 	}
 	if !found {
 		t.Error("the mutant of Double is missing")
+	}
+}
+
+// TestSiteCountsKeepsTheLoopsOfEachFileApart: two functions at the same
+// offsets of two files are two functions. The second took the loop count
+// of the first, zero when no test ran it, and a mutant in it that a long
+// loop leads to was TIMED OUT at the lowest limit.
+func TestSiteCountsKeepsTheLoopsOfEachFileApart(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(string(filepath.Separator)+"m", "p")
+	lines, err := coverage.Parse([]byte("mode: count\nexample.com/p/b.go:3.31,3.33 0 12\n"), "example.com/p", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := func(name string) mutant.Site {
+		return mutant.Site{File: filepath.Join(dir, name), Line: 3, Column: 45, Func: [2]int{11, 59}, Loops: [][4]int{{3, 31, 3, 33}}}
+	}
+	_, loops := siteCounts([]mutant.Site{site("a.go"), site("b.go")}, lines)
+	if want := []int64{0, 12}; !reflect.DeepEqual(loops, want) {
+		t.Errorf("loops = %v, want %v", loops, want)
 	}
 }

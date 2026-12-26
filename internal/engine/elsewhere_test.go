@@ -971,3 +971,44 @@ func TestMatrixNamesEveryImportingTestThatKills(t *testing.T) {
 		t.Errorf("the sum is %q, want %q", got[sum], want)
 	}
 }
+
+// TestRunKillsWithACommandAnotherPackageBuilds: limit has no test, and
+// only the command that the test of cmd runs with the go command calls it.
+// The second measurement of that test, the one that sees into the command,
+// kept what the command ran of cmd alone, so limit's mutant was NOT COVERED
+// though the test fails with it.
+func TestRunKillsWithACommandAnotherPackageBuilds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/elsewhere\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "limit", "limit.go"), "package limit\n\nfunc Inc(n int) int { return n + 1 }\n")
+	write(t, filepath.Join(dir, "cmd", "main.go"), `package main
+
+import (
+	"fmt"
+
+	"example.com/elsewhere/limit"
+)
+
+func main() { fmt.Println(limit.Inc(1) + 1) }
+`)
+	write(t, filepath.Join(dir, "cmd", "main_test.go"), `package main
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func TestCLI(t *testing.T) {
+	out, err := exec.Command("go", "run", ".").Output()
+	if err != nil || string(out) != "3\n" {
+		t.Fatal(string(out), err)
+	}
+}
+`)
+	got, _ := runElsewhereIn(t, dir, Options{})
+	want := map[string]string{"3:32 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/cmd TestCLI"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

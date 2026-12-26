@@ -121,7 +121,8 @@ func (r *runner) coverDirs(u *unit) map[string]string {
 }
 
 // addReach records which sites of the packages u's tests link test i ran,
-// from what each holds of every package.
+// from what each holds of every package. A site the test is already known
+// to run keeps what it has, so a second measurement of the test only adds.
 func (r *runner) addReach(u *unit, i int, each map[string]coverage.Executed) {
 	if len(u.linked) == 0 {
 		return
@@ -145,7 +146,9 @@ func (r *runner) addReach(u *unit, i int, each map[string]coverage.Executed) {
 			t.sites[path] = make([][]testRun, len(runs))
 		}
 		for s, tr := range runs {
-			t.sites[path][s] = append(t.sites[path][s], tr...)
+			if len(tr) > 0 && !slices.ContainsFunc(t.sites[path][s], func(r testRun) bool { return r.test == i }) {
+				t.sites[path][s] = append(t.sites[path][s], tr...)
+			}
 		}
 	}
 }
