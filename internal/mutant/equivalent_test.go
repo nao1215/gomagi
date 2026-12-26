@@ -670,3 +670,147 @@ func f(i int, x float64) (int, int, float64) {
 		}
 	}
 }
+
+// TestFindLeavesOutTheBoundaryWhereBothWaysGiveTheSame: < and <= part only
+// when the two sides are equal, and there a clamp writes the value that is
+// already in place, and a minimum returns either of two equal values. A
+// float keeps its mutant, as -0 and 0 are equal and not the same, and so
+// does a comparison whose two ways give other values than its sides.
+func TestFindLeavesOutTheBoundaryWhereBothWaysGiveTheSame(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+const limit = 10
+
+func clamp(n int) int {
+	if n > limit {
+		n = limit
+	}
+	return n
+}
+
+func least(a, b string) string {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func most(a, b uint8) uint8 {
+	if b >= a {
+		return b
+	} else {
+		return a
+	}
+}
+
+func capped(n int) int {
+	if n > 10 {
+		return 10
+	}
+	return n
+}
+
+func floats(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func other(n int) int {
+	if n > 10 {
+		return 11
+	}
+	return n
+}
+
+func boxed(n int64) any {
+	if n > 10 {
+		return 10
+	}
+	return n
+}
+
+func twice(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func counts(n, hits int) (int, int) {
+	if n > 10 {
+		hits++
+		n = 10
+	}
+	return n, hits
+}
+
+var level int
+
+func lower() {
+	if level > limit {
+		level = limit
+	}
+}
+
+func room(n int, p []byte) int {
+	if n > len(p) {
+		n = len(p)
+	}
+	return n
+}
+
+func queued(n int, c chan int) int {
+	if n > len(c) {
+		n = len(c)
+	}
+	return n
+}
+
+func longer(a, b string) int {
+	if len(a) > len(b) {
+		return len(a)
+	}
+	return len(b)
+}
+
+func either(n int, p, q []byte) int {
+	if n > len(p) {
+		n = len(q)
+	}
+	return n
+}
+`
+	want := map[int]string{
+		6:  "<=",
+		13: ">=",
+		20: "<",
+		28: "<=",
+		35: "<= >=",
+		42: "<= >=",
+		49: "<= >=",
+		// At v == lo > hi the original returns hi and the mutant lo.
+		56: "<= >=",
+		59: "<=",
+		66: "<= >=",
+		// Another goroutine may read level, and the race detector then
+		// tells a write of the same value from none.
+		76: "<= >=",
+		82: "<=",
+		// Another goroutine may send between the two readings of len(c).
+		89:  "<= >=",
+		96:  "<=",
+		103: "<= >=",
+	}
+	got := lineMutants(t, src, ConditionalsBoundary, ConditionalsNegation)
+	for line, tos := range want {
+		if g := strings.Join(got[line], " "); g != tos {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, tos)
+		}
+	}
+}

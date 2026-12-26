@@ -16,16 +16,15 @@ On a terminal gomagi draws a row per package with one mark per mutant. Written t
 
 <!-- output: testdata/calc -->
 ```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 256ms, coverage 85ms
+example.com/calc: 26 mutants (1 rebuilt one at a time), 9 tests, build 271ms, coverage 85ms
 1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
-LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
 
-Killed: 22, Lived: 2, Not covered: 2
+Killed: 22, Lived: 1, Not covered: 2
 Timed out: 1, Not viable: 0
-Mutation score: 91.67%
-Mutant coverage: 92.59%
-Elapsed: 1.064s
+Mutation score: 95.65%
+Mutant coverage: 92.31%
+Elapsed: 801ms
 ```
 
 ## Read the result
@@ -87,7 +86,7 @@ func Discount(total int) int {
 
 Tests with totals of 50 and 200 pass whether the condition is `>= 100` or `> 100`, so gomagi reports `LIVED CONDITIONALS_BOUNDARY ... >= -> >`. A test with a total of exactly 100 kills it.
 
-Some mutants change nothing a caller can observe. Both lived mutants of `Clamp` above are of that kind:
+Some mutants change nothing a caller can observe. gomagi makes none where the `if` alone shows it, such as `>=` in `if v > hi { return hi }` before `return v`. The lived mutant of `Clamp` above is one it cannot tell:
 
 ```go
 func Clamp(v, lo, hi int) int {
@@ -96,7 +95,7 @@ func Clamp(v, lo, hi int) int {
 	}
 ```
 
-`v < lo` and `v <= lo` differ only when `v == lo`, and then `Clamp` returns `lo`, which is `v`. No test can kill such an equivalent mutant. Mark the line, or the doc comment of a function, with `//gomagi:ignore` and a reason, and gomagi leaves it alone:
+`v < lo` and `v <= lo` differ only when `v == lo`, and then `Clamp` returns `lo`, which is `v` unless `lo` is above `hi`. No test of a range in order can kill such a mutant. Mark the line, or the doc comment of a function, with `//gomagi:ignore` and a reason, and gomagi leaves it alone:
 
 ```go
 	if v < lo { //gomagi:ignore returning lo or v is the same when they are equal

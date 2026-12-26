@@ -1,4 +1,4 @@
-// Package unchanged is a gomagi fixture: no test calls Clamp with 10, so
+// Package unchanged is a gomagi fixture: no test calls Clamp with 9, so
 // the boundary mutant of its comparison never gives another value and
 // lives without a run of the whole suite, while the mutant of Store gives
 // another value, lives through the test that covers it and dies in the
@@ -7,7 +7,7 @@ package unchanged
 
 // Clamp returns n, or 10 for a greater n.
 func Clamp(n int) int {
-	if n > 10 {
+	if n > 9 {
 		return 10
 	}
 	return n

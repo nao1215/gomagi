@@ -57,7 +57,7 @@ func TestRunOnFixture(t *testing.T) {
 	if !strings.Contains(progress.String(), "runs stopped as endless loops ran again") {
 		t.Errorf("the progress does not count the runs stopped as endless loops:\n%s", progress.String())
 	}
-	want := map[Status]int{Killed: 22, Lived: 2, NotCovered: 2, TimedOut: 1}
+	want := map[Status]int{Killed: 22, Lived: 1, NotCovered: 2, TimedOut: 1}
 	for status, n := range want {
 		if counts[status] != n {
 			t.Errorf("%s: got %d, want %d (all: %v)", status, counts[status], n, counts)
@@ -161,7 +161,7 @@ func TestRunReportsTheOutcomeOfEachMutant(t *testing.T) {
 		{"chain", map[string]Status{"22:11 INVERT_LOGICAL": Lived}, false, false},
 		// The rewritten files call generic helpers, which a module that
 		// declares go 1.16 could not compile.
-		{"oldgo", map[string]Status{"10:7 CONDITIONALS_BOUNDARY": Lived, "10:7 CONDITIONALS_NEGATION": Killed}, false, false},
+		{"oldgo", map[string]Status{"10:7 CONDITIONALS_NEGATION": Killed}, false, false},
 		// A coverage profile does not record the initializer of a package
 		// variable, which runs before any test, so its mutants were
 		// reported as not covered.

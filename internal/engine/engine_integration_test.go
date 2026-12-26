@@ -424,7 +424,7 @@ func TestRunNotesAPackageFailureWhenItHappens(t *testing.T) {
 }
 
 // TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing: the recorder
-// sees that no test calls Clamp with 10, so the boundary mutant there
+// sees that no test calls Clamp with 9, so the boundary mutant there
 // lives without a run of the whole suite, while the mutant of Store, which
 // gives another value, still runs it and dies there. The verified builds
 // run every mutant through the whole suite, and must agree.
@@ -455,7 +455,7 @@ func TestRunLeavesOutTheSuiteOnlyForMutantsThatChangeNothing(t *testing.T) {
 }
 
 // TestRunTellsWhySurvivorsLived: the recorder sees that no test calls Clamp
-// with 10, so the boundary mutant there never gives another value, and that
+// with 9, so the boundary mutant there never gives another value, and that
 // the mutant of Tally does give another value, which no test reads. A run
 // that would not build the recorder anyway, by default or with
 // --covering-only, says neither: the recorder costs a build and a run of

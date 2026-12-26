@@ -8,8 +8,8 @@ import (
 
 func TestClamp(t *testing.T) {
 	t.Parallel()
-	// The boundary mutants of Clamp live whatever the cases: at v == lo it
-	// returns lo, which is v, and likewise at hi, so they are equivalent.
+	// The boundary mutant of v < lo lives whatever the cases with lo below
+	// hi: at v == lo Clamp returns lo, which is v. gomagi makes none at hi.
 	cases := []struct{ v, want int }{{-5, 0}, {5, 5}, {50, 10}}
 	for _, c := range cases {
 		if got := Clamp(c.v, 0, 10); got != c.want {

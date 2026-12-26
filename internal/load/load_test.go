@@ -38,8 +38,8 @@ func TestPackages(t *testing.T) {
 	if _, ok := p.Sources[filepath.Join(dir, "calc.go")]; !ok || len(p.Sources) != 1 {
 		t.Errorf("sources = %d files, want calc.go only", len(p.Sources))
 	}
-	if n := mutant.Count(p.Sites); n != 27 {
-		t.Errorf("mutants = %d, want 27", n)
+	if n := mutant.Count(p.Sites); n != 26 {
+		t.Errorf("mutants = %d, want 26", n)
 	}
 }
 

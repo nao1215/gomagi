@@ -5,7 +5,7 @@ package collide
 
 // Clamp returns n, or 10 when n is larger.
 func Clamp(n int) int {
-	if n > 10 {
+	if n > 9 {
 		return 10
 	}
 	return n
