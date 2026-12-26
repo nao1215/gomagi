@@ -1462,6 +1462,14 @@ func TestFindKeepsAFileWithACommentThatOnlyLooksLikeALineDirective(t *testing.T)
 	if sites := find(t, "package p\n\nfunc f(n int) int {\n\t/*line virtual.go:100*/ return n * 2\n}\n"); len(sites) != 0 {
 		t.Error("a /*line directive inside a line did not skip its file")
 	}
+	// The compiler takes a //line comment for a directive only when it
+	// ends in a line number.
+	if sites := find(t, "package p\n\n//line numbers start at one\nfunc f(n int) int {\n\treturn n * 2\n}\n"); len(sites) == 0 {
+		t.Error("a comment that starts with //line and names no line kept every mutant of its file away")
+	}
+	if sites := find(t, "package p\n\n//line virtual.go:100:2\nfunc f(n int) int {\n\treturn n * 2\n}\n"); len(sites) != 0 {
+		t.Error("a //line directive with a column did not skip its file")
+	}
 }
 
 // TestFindRebuildsWhatARangeOverAnArrayNeverRuns: a range with at most one

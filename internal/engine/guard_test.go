@@ -824,3 +824,41 @@ func TestMatrixNamesEveryTestThatAPanickingMutantFails(t *testing.T) {
 		t.Fatalf("no mutant divides: %+v", pkgs[0].Mutants)
 	}
 }
+
+// TestGuardKeepsAChangedFileWhoseCopyIsGone: the copy of a file is what
+// puts it back. Without the copy, the file the tests changed is the only
+// one there is, and it stays.
+func TestGuardKeepsAChangedFileWhoseCopyIsGone(t *testing.T) {
+	t.Parallel()
+	root, backup := t.TempDir(), t.TempDir()
+	fixture := filepath.Join(root, "fixture.txt")
+	write(t, fixture, "x")
+	g, err := snapshot(root, backup, t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, fixture, "longer")
+	if err := os.RemoveAll(backup); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.undo(); err == nil {
+		t.Error("undo without the copies reported no error")
+	}
+	if got, err := os.ReadFile(fixture); err != nil || string(got) != "longer" { // #nosec G304 -- the file is under t.TempDir.
+		t.Errorf("the changed file is %q, %v; want it left as the tests wrote it", got, err)
+	}
+}
+
+// TestGuardOfATesterIsApartFromItsMeasurement: the directory that holds the
+// copies of a tester's files is not one that a measurement of a tester
+// uses and removes.
+func TestGuardOfATesterIsApartFromItsMeasurement(t *testing.T) {
+	t.Parallel()
+	for g := range 3 {
+		for seq := range int64(4) {
+			if guardWork("tmp", g) == testerWork("tmp", seq) {
+				t.Errorf("the guard of group %d and measurement %d share %s", g, seq, guardWork("tmp", g))
+			}
+		}
+	}
+}

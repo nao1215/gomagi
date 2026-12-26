@@ -328,6 +328,12 @@ func (g *guard) put(rel string, e entry, u *undone) error {
 			return err
 		}
 	}
+	// Without its copy the file there now is the only one left.
+	if e.link == "" {
+		if _, err := os.Stat(e.saved); err != nil {
+			return fmt.Errorf("restore %s: the copy is gone, so the file stays as it is: %w", rel, err)
+		}
+	}
 	// Whatever is there now goes first: writing to it would follow a
 	// symbolic link a mutant left out of the package.
 	if err := gotool.RemoveAll(path); err != nil {
