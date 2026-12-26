@@ -36,6 +36,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A mutant that only a command reaches was NOT COVERED when `--diff`, `--exclude` or `--shard` left the package of that command without a mutant in the run. Its tests build the command with `go run` or `go build`, and the measurement that stands in for the package's own run did not look into it. It now does, where the tests link `os/exec` and a command wrote what it ran.
+- With `--matrix`, a mutant that one test fails by and a later test then loops or blocks on was TIMED OUT. The run does not stop at the first failure, so the guard ended it, and that took the place of the failure. The tests that failed before the stop now run alone, and the mutant is KILLED when one fails again.
 - A gomagi built with an older Go than the go command now says so and how to reinstall it. It used to fail with `internal error in importing "math/rand/v2" ... please report an issue` on any package whose imports the newer Go compiles with a newer language feature, as after an upgrade to Go 1.27 with a gomagi installed by Go 1.26.
 - `--verify` no longer prints `no mutant finished in the last ...` every minute while it builds mutants one at a time. Each mutant it checks now counts as one that finished. A check of 8,000 mutants ran for over an hour under that note and looked stalled.
 - `zero-returns` no longer skips `return out` after `var out T; copy(out[:], src)` in a generic function. A slice of a type parameter that may be an array writes through to the variable, which gomagi took for one still holding its zero value.

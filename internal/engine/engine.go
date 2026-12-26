@@ -2240,9 +2240,21 @@ func (r *runner) passWithout(ctx context.Context, u *unit, run gotool.Run, parts
 func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, parts int, j job) (gotool.Result, []string, bool, error) {
 	first, err := r.execute(ctx, u, run, parts, j.m.ID)
 	repeated := u.repeatsServed(run, j.m.ID, first)
+	if err == nil {
+		if res, args, ok, err := r.killsAlone(ctx, u, run, parts, j, first); err != nil || ok {
+			return res, args, false, err
+		}
+	}
 	if err != nil || !failedByTests(first) {
 		return first, run.Args, false, err
 	}
+	return r.runAgainFailed(ctx, u, run, parts, j, first, repeated)
+}
+
+// runAgainFailed runs the tests that failed in first, the first run of j's
+// mutant, once more, and as often as an unsure test asks when only such
+// tests failed. repeated says that the failure of first already repeats.
+func (r *runner) runAgainFailed(ctx context.Context, u *unit, run gotool.Run, parts int, j job, first gotool.Result, repeated bool) (gotool.Result, []string, bool, error) {
 	unsure := u.onlyUnsure(first, j.site)
 	if repeated && !unsure {
 		return first, run.Args, false, nil
@@ -2259,6 +2271,7 @@ func (r *runner) mutantRunOnce(ctx context.Context, u *unit, run gotool.Run, par
 		repeat = r.executeLonger
 	}
 	res := first
+	var err error
 	for range repeats {
 		if res, err = repeat(ctx, u, alone, parts, j.m.ID); err == nil && !failedByTests(res) && !slices.Equal(alone.Args, run.Args) {
 			alone = run
@@ -2327,6 +2340,45 @@ func (u *unit) topLevel(names []string) []string {
 func failedByTests(res gotool.Result) bool {
 	return !res.Passed && !res.TimedOut && !res.OutOfMemory && len(res.Failed) > 0 &&
 		res.ExitCode != schemata.ExitEndless && res.ExitCode != schemata.ExitMemory
+}
+
+// killsAlone runs each of the tests that failed in first, a run that a
+// guard or the clock then ended, alone with j's mutant, in the order they
+// ran, and returns the first run that fails by its test. A flaky test is
+// left out: its kill counts only by the repeats of an unsure test.
+func (r *runner) killsAlone(ctx context.Context, u *unit, run gotool.Run, parts int, j job, first gotool.Result) (gotool.Result, []string, bool, error) {
+	if !stoppedAfterFailing(first) {
+		return gotool.Result{}, nil, false, nil
+	}
+	for _, name := range failedBefore(first) {
+		if u.isFlaky(name) {
+			continue
+		}
+		alone := u.failingAlone(run, []string{name})
+		res, err := r.execute(ctx, u, alone, parts, j.m.ID)
+		if err != nil || failedByTests(res) {
+			return res, alone.Args, err == nil, err
+		}
+	}
+	return gotool.Result{}, nil, false, nil
+}
+
+// failedBefore returns the tests of res that failed before the stop. The
+// guard of endless loops fails the test it stops, the last one, which would
+// only loop again alone. The clock names no test.
+func failedBefore(res gotool.Result) []string {
+	if res.ExitCode == schemata.ExitEndless {
+		return res.Failed[:len(res.Failed)-1]
+	}
+	return res.Failed
+}
+
+// stoppedAfterFailing reports whether a guard or the clock ended res after
+// some of its tests had failed, as a run that does not stop at the first
+// failure can: a later test then loops or blocks under the same mutant.
+func stoppedAfterFailing(res gotool.Result) bool {
+	return len(res.Failed) > 0 && !res.OutOfMemory && res.ExitCode != schemata.ExitMemory &&
+		(res.TimedOut || res.ExitCode == schemata.ExitEndless)
 }
 
 // markFlaky adds names to the flaky tests of u.

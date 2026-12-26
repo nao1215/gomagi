@@ -972,6 +972,40 @@ func TestMatrixNamesEveryImportingTestThatKills(t *testing.T) {
 	}
 }
 
+// TestMatrixKeepsAKillWhenALaterTestLoopsForever: --matrix runs the covering
+// tests in one process and does not stop at the first that fails. One test
+// fails by the mutant, and a later one then loops until the guard of
+// endless loops ends the process. The failure repeats alone, so the mutant
+// is killed, as it is without --matrix.
+func TestMatrixKeepsAKillWhenALaterTestLoopsForever(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/elsewhere\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "limit", "limit.go"), "package limit\n\nfunc Next(n int) int { return n + 1 }\n")
+	write(t, filepath.Join(dir, "limit", "limit_test.go"), `package limit
+
+import "testing"
+
+func TestNext(t *testing.T) {
+	if Next(1) != 2 {
+		t.Fatal("wrong")
+	}
+}
+
+func TestWalk(t *testing.T) {
+	for i := 0; i < 3; i = Next(i) {
+	}
+}
+`)
+	for _, o := range []Options{{}, {Matrix: true}} {
+		got, _ := runElsewhereIn(t, dir, o)
+		want := map[string]string{"3:33 ARITHMETIC_BASE -": "KILLED  TestNext"}
+		if !maps.Equal(got, want) {
+			t.Errorf("matrix %v: got %v, want %v", o.Matrix, got, want)
+		}
+	}
+}
+
 // TestRunKillsWithACommandAnotherPackageBuilds: limit has no test, and
 // only the command that the test of cmd runs with the go command calls it.
 // The second measurement of that test, the one that sees into the command,
@@ -1007,6 +1041,48 @@ func TestCLI(t *testing.T) {
 }
 `)
 	got, _ := runElsewhereIn(t, dir, Options{})
+	want := map[string]string{"3:32 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/cmd TestCLI"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+// TestRunKillsWithACommandOfAPackageLeftOut: --diff, --exclude and --shard
+// can leave the package of the command without a mutant in the run. Its
+// tests are then measured only for the survivors of others, and that
+// measure has to see what the command they build runs, as the package's
+// own run does.
+func TestRunKillsWithACommandOfAPackageLeftOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/elsewhere\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "limit", "limit.go"), "package limit\n\nfunc Inc(n int) int { return n + 1 }\n")
+	write(t, filepath.Join(dir, "cmd", "main.go"), `package main
+
+import (
+	"fmt"
+
+	"example.com/elsewhere/limit"
+)
+
+func main() { fmt.Println(limit.Inc(1) + 1) }
+`)
+	write(t, filepath.Join(dir, "cmd", "main_test.go"), `package main
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func TestCLI(t *testing.T) {
+	out, err := exec.Command("go", "run", ".").Output()
+	if err != nil || string(out) != "3\n" {
+		t.Fatal(string(out), err)
+	}
+}
+`)
+	limit := filepath.Join(dir, "limit", "limit.go")
+	got, _ := runElsewhereIn(t, dir, Options{Include: func(file string, _ int) bool { return file == limit }})
 	want := map[string]string{"3:32 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/cmd TestCLI"}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)

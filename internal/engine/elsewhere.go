@@ -224,7 +224,7 @@ func (r *runner) reached(path string) *testerReach {
 // The survivors of the packages they link then run only the tests that
 // reach them. When the tests cannot be measured, the survivors run the
 // whole suite, as suiteJobs has them.
-func (r *runner) measureTester(ctx context.Context, path string) {
+func (r *runner) measureTester(ctx context.Context, path string, deps []string) {
 	r.reachMu.Lock()
 	_, known := r.reach[path]
 	r.reachMu.Unlock()
@@ -254,9 +254,7 @@ func (r *runner) measureTester(ctx context.Context, path string) {
 	if err != nil {
 		return
 	}
-	var mu sync.Mutex
-	again, err := r.coverEach(ctx, u, covdata, &mu)
-	if err != nil || r.coverAlone(ctx, u, again, covdata, &mu) != nil || r.reachBySuite(ctx, u, covdata) != nil {
+	if r.measureEach(ctx, u, deps, covdata) != nil {
 		return
 	}
 	// The suite did not run on its own; the tests together stand for it.
@@ -265,6 +263,65 @@ func (r *runner) measureTester(ctx context.Context, path string) {
 	}
 	r.finishReach(u)
 	r.warnTester(u, u.slowWarnings(r.reachedElsewhere(u)))
+}
+
+// hasFiles reports whether dir holds anything. A directory that cannot be
+// read counts as empty.
+func hasFiles(dir string) bool {
+	wrote, err := os.ReadDir(dir)
+	return err == nil && len(wrote) > 0
+}
+
+// measureEach measures what each test of u reaches, alone, by the whole
+// suite, and in the commands the tests build.
+func (r *runner) measureEach(ctx context.Context, u *unit, deps []string, covdata string) error {
+	var mu sync.Mutex
+	again, err := r.coverEach(ctx, u, covdata, &mu)
+	if err != nil {
+		return err
+	}
+	if err := r.coverAlone(ctx, u, again, covdata, &mu); err != nil {
+		return err
+	}
+	if err := r.reachBySuite(ctx, u, covdata); err != nil {
+		return err
+	}
+	return r.coverBuilt(ctx, u, deps, covdata, &mu)
+}
+
+// coverBuilt measures what the commands that the tests of u build with the
+// go command run, where there are any. The run of a package with mutants
+// learns of them from the processes that hold the rewritten package, which
+// a package measured only for its tests does not have. So the whole suite
+// runs once with -cover in GOFLAGS, and where a command then wrote what it
+// ran, each test is measured so, as coverStarted does for the tests that
+// start a process. A suite that does not pass so changes nothing.
+func (r *runner) coverBuilt(ctx context.Context, u *unit, deps []string, covdata string, mu *sync.Mutex) error {
+	if !slices.Contains(deps, "os/exec") {
+		// The tests start no process.
+		return nil
+	}
+	children := filepath.Join(covdata, "built-suite")
+	if err := os.MkdirAll(children, 0o750); err != nil {
+		return err
+	}
+	flags := strings.TrimSpace(os.Getenv("GOFLAGS") + " -cover")
+	release := r.hold(false)
+	res, err := u.execute(ctx, gotool.Run{
+		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children, "GOFLAGS=" + flags}, TempRoot: r.tests,
+		Args: gotool.Selection{Timeout: suiteLimit}.Args(),
+	}, share, 0)
+	release()
+	if err != nil || !res.Passed {
+		return err
+	}
+	if !hasFiles(children) {
+		return nil
+	}
+	for i := range u.starter {
+		u.starter[i] = !u.excluded[i]
+	}
+	return r.coverStarted(ctx, u, covdata, mu)
 }
 
 // warnTester sends the warnings of u, a package measured only for the
@@ -477,7 +534,7 @@ func (r *runner) runPairs(ctx context.Context, results []Package, groups []strin
 		t := pairs[0].t
 		guard, err := r.guardDir(filepath.Join(r.tmp, "tester"+strconv.Itoa(g)), t.Dir, t.ImportPath)
 		if err == nil {
-			r.measureTester(ctx, groups[g])
+			r.measureTester(ctx, groups[g], byTester[groups[g]][0].t.Deps)
 		}
 		for k := range pairs {
 			pr := &pairs[k]
