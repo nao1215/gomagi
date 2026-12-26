@@ -4,6 +4,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 ### Changed
 
 - `replace-comparisons` knows two more values that a number cannot pass.
