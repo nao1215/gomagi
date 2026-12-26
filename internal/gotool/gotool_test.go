@@ -1167,6 +1167,9 @@ func TestArgsRunTheBinaryAsTheGoCommandDoes(t *testing.T) {
 		{"-mod=mod --short=true", true},
 		{"-short=false", false},
 		{"-short=1 -short=0", false},
+		// The go command takes the name the test binary knows as well.
+		{"-test.short", true},
+		{"-test.short -short=false", false},
 		{"-tags=short", false},
 	} {
 		t.Setenv("GOFLAGS", tc.goflags)
