@@ -1235,3 +1235,61 @@ func f(b []byte, x, y int, u, v uint8, w int8) (uint16, int, int, uint32, uint8,
 		t.Errorf("line 9 has %v, and | is the same program there", got[9])
 	}
 }
+
+// TestFindLeavesOutComparisonsWithTheLastIndexOfARange: the index of a
+// range over xs is never above len(xs)-1, so against it != is < and == is
+// >=. A slice that the loop replaces has another length by then, and the
+// length of another slice says nothing.
+func TestFindLeavesOutComparisonsWithTheLastIndexOfARange(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(xs, ys []string, s string, n int) int {
+	if n != len(xs)-1 {
+		n++
+	}
+	if n == len(xs)-1 {
+		n++
+	}
+	for i := range xs {
+		if i != len(xs)-1 {
+			n++
+		}
+		if len(xs)-1 == i {
+			n++
+		}
+		if i != len(ys)-1 {
+			n++
+		}
+	}
+	for i := range s {
+		if i == len(s)-1 {
+			n++
+		}
+	}
+	for i := range ys {
+		if i != len(ys)-1 {
+			n++
+		}
+		ys = ys[:1]
+	}
+	return n
+}
+`
+	got := lineMutants(t, src, ReplaceComparisons)
+	// Of two mutants that are the same program, one stays.
+	without := func(line int) []string {
+		return slices.DeleteFunc(slices.Clone(got[line]), func(s string) bool { return s == "<" || s == ">=" })
+	}
+	if !slices.Contains(got[4], "<") || !slices.Contains(got[7], ">=") {
+		t.Fatalf("a number against the last index has %v and %v, want < and >= among them", got[4], got[7])
+	}
+	// With the last index on the left, == is <= and != is >.
+	left := slices.DeleteFunc(slices.Clone(got[7]), func(s string) bool { return s == "<=" || s == ">" })
+	want := map[int][]string{11: without(4), 14: left, 17: got[4], 22: without(7), 27: got[4]}
+	for line, w := range want {
+		if !slices.Equal(got[line], w) {
+			t.Errorf("line %d has %v, want %v", line, got[line], w)
+		}
+	}
+}

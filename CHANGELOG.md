@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `replace-comparisons` knows that the index of `for i := range xs` is never above `len(xs)-1`, so `i != len(xs)-1` no longer becomes `<`, nor `i == len(xs)-1` `>=`. This is how a loop tells its last element. The slice or string must be one that nothing replaces.
 - `replace-bitwise` no longer turns `|` into `^`, or `^` into `|`, where no bit can be set on both sides, as in `uint16(b[0])<<8 | uint16(b[1])`. Both set the same bits there. gomagi works out the bits a side may have from constants, unsigned types, conversions, shifts by a constant and masks.
 - gomagi no longer moves the boundary of a comparison whose two sides are known to differ. Under `if a.Key != b.Key`, `return a.Key < b.Key` is the same program with `<=`, and so is the comparison right after `if a.Key == b.Key { return a.ID < b.ID }`. This is the usual shape of a sort by several keys, and the mutant could not be killed.
 - `replace-comparisons` treats -1 as the least result of a search. `strings.Index` and the other functions of `strings`, `bytes` and `slices` whose names start with `Index` or `LastIndex` return -1 or an index, so against -1 `!=` is `>` and `==` is `<=`. The same holds for a variable declared with such a result that nothing sets again.

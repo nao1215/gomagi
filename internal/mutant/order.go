@@ -51,6 +51,9 @@ type locals struct {
 	// found holds the variables declared with the result of a search that
 	// gives -1 or an index.
 	found map[types.Object]bool
+	// over holds, by the index a range statement declares, the variable
+	// it ranges over.
+	over map[types.Object]types.Object
 }
 
 // local reports whether obj is a variable declared in a function.
@@ -66,7 +69,7 @@ func (f *finder) facts() *locals {
 	if f.vars != nil {
 		return f.vars
 	}
-	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}, started: map[types.Object]bool{}, reset: map[types.Object]bool{}, found: map[types.Object]bool{}}
+	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}, started: map[types.Object]bool{}, reset: map[types.Object]bool{}, found: map[types.Object]bool{}, over: map[types.Object]types.Object{}}
 	f.vars = l
 	expose := func(e ast.Expr) {
 		if id := base(e); id != nil {
@@ -197,6 +200,9 @@ func (f *finder) loop(l *locals, n ast.Node) []ast.Expr {
 	case *ast.RangeStmt:
 		if key, ok := n.Key.(*ast.Ident); ok && n.Tok == token.DEFINE && indexed(f.info.TypeOf(n.X)) {
 			l.ranged[f.info.Defs[key]] = true
+			if x, ok := ast.Unparen(n.X).(*ast.Ident); ok {
+				l.over[f.info.Defs[key]] = f.info.Uses[x]
+			}
 		}
 		return []ast.Expr{n.Key, n.Value}
 	}
