@@ -1175,6 +1175,25 @@ func TestToolKilled(t *testing.T) {
 	}
 }
 
+// TestDiskFull: a build that ran out of room failed for the disk, and a
+// mutant in it is not one that does not compile.
+func TestDiskFull(t *testing.T) {
+	t.Parallel()
+	cases := map[string]bool{
+		"# example.com/p\n./p.go:3:9: undefined: x\n":                                                            false,
+		"go build example.com/p: write /tmp/go-build1/b001/_pkg_.a: no space left on device\n":                   true,
+		"# example.com/p.test\n/usr/lib/go/pkg/tool/linux_amd64/link: writing output: no space left on device\n": true,
+		"go build example.com/p: mkdir C:\\tmp\\go-build1: There is not enough space on the disk.\r\n":           true,
+		"# example.com/p\n./p.go:3:9: cannot use \"no space left on device\" (untyped string) as int value\n":    false,
+		"": false,
+	}
+	for out, want := range cases {
+		if got := diskFull([]byte(out)); got != want {
+			t.Errorf("diskFull(%q) = %v, want %v", out, got, want)
+		}
+	}
+}
+
 // TestArgsRunTheBinaryAsTheGoCommandDoes: go test makes an os.Exit(0)
 // inside a test a failure, and passes on a -short it reads in GOFLAGS. A
 // binary gomagi starts itself gets both, or a mutant that leaves a test
