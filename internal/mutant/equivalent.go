@@ -217,14 +217,17 @@ func (f *finder) fixedLength(e ast.Expr) bool {
 
 // leastOf reports whether least is a constant that no value of other is
 // below: zero for a length, a capacity, an unsigned number or a number
-// under a mask, and the
-// empty string for a string that is no constant.
+// under a mask, the least value of the type of other, and the empty string
+// for a string that is no constant.
 func (f *finder) leastOf(least, other ast.Expr) bool {
 	if f.constantInt(least, 0) {
 		return f.neverNegative(other) || f.maskOf(other) != nil
 	}
 	if f.constantInt(least, -1) {
 		return f.searched(other)
+	}
+	if f.endOf(least, other, false) {
+		return true
 	}
 	c := f.info.Types[least].Value
 	if c == nil || c.Kind() != constant.String || constant.StringVal(c) != "" {
@@ -302,8 +305,12 @@ func (f *finder) lastOf(last, i ast.Expr) bool {
 }
 
 // mostOf reports whether most is a constant that no value of other is
-// above: the mask of other, a number masked by it.
+// above: the greatest value of its type, or the mask of other, a number
+// masked by it.
 func (f *finder) mostOf(most, other ast.Expr) bool {
+	if f.endOf(most, other, true) {
+		return true
+	}
 	c := f.info.Types[most].Value
 	mask := f.maskOf(other)
 	return c != nil && mask != nil && c.Kind() == constant.Int && constant.Compare(c, token.EQL, mask)
@@ -339,8 +346,9 @@ func (f *finder) constantInt(e ast.Expr, v int64) bool {
 }
 
 // neverNegative reports whether e is a length, a capacity, a value of an
-// unsigned type, the index of a range statement that nothing else sets or
-// a counter that only grows, and no constant.
+// unsigned type, the index of a range statement that nothing else sets, a
+// counter that only grows or an operation that keeps the sign of such a
+// number, and no constant.
 func (f *finder) neverNegative(e ast.Expr) bool {
 	tv := f.info.Types[e]
 	if tv.Value != nil || tv.Type == nil {
@@ -357,6 +365,14 @@ func (f *finder) neverNegative(e ast.Expr) bool {
 		}
 		return l.ranged[obj] && !l.written[obj] || f.onlyGrows(l, obj)
 	}
+	if b, ok := ast.Unparen(e).(*ast.BinaryExpr); ok {
+		return f.keepsSign(b)
+	}
+	return f.measures(e)
+}
+
+// measures reports whether e calls len or cap.
+func (f *finder) measures(e ast.Expr) bool {
 	call, ok := ast.Unparen(e).(*ast.CallExpr)
 	if !ok {
 		return false
@@ -367,6 +383,51 @@ func (f *finder) neverNegative(e ast.Expr) bool {
 	}
 	b, ok := f.info.Uses[id].(*types.Builtin)
 	return ok && (b.Name() == "len" || b.Name() == "cap")
+}
+
+// keepsSign reports whether b gives no number below zero because its left
+// side is never below zero: a remainder, which takes the sign of the number
+// divided, a quotient by a constant above zero, or a shift to the right.
+func (f *finder) keepsSign(b *ast.BinaryExpr) bool {
+	switch b.Op {
+	case token.REM, token.SHR:
+	case token.QUO:
+		if c := f.info.Types[b.Y].Value; c == nil || c.Kind() != constant.Int || constant.Sign(c) <= 0 {
+			return false
+		}
+	default:
+		return false
+	}
+	return f.neverNegative(b.X)
+}
+
+// endOf reports whether end is a constant equal to the least value of the
+// type of other, or to its greatest when greatest is set. The type is an
+// integer type of a fixed size, since int and uint have other ends where
+// they have 32 bits, and other is no constant.
+func (f *finder) endOf(end, other ast.Expr, greatest bool) bool {
+	c, tv := f.info.Types[end].Value, f.info.Types[other]
+	if c == nil || c.Kind() != constant.Int || tv.Value != nil || tv.Type == nil {
+		return false
+	}
+	b, ok := tv.Type.Underlying().(*types.Basic)
+	if !ok || b.Info()&types.IsInteger == 0 || slices.Contains([]types.BasicKind{types.Int, types.Uint, types.Uintptr}, b.Kind()) {
+		return false
+	}
+	bits, unsigned := widthOf(b), b.Info()&types.IsUnsigned != 0
+	one := constant.MakeInt64(1)
+	var want constant.Value
+	switch {
+	case greatest && unsigned:
+		want = constant.BinaryOp(constant.Shift(one, token.SHL, bits), token.SUB, one)
+	case greatest:
+		want = constant.BinaryOp(constant.Shift(one, token.SHL, bits-1), token.SUB, one)
+	case unsigned:
+		return false // zero, which leastOf knows
+	default:
+		want = constant.UnaryOp(token.SUB, constant.Shift(one, token.SHL, bits-1), 0)
+	}
+	return constant.Compare(c, token.EQL, want)
 }
 
 // onlyGrows reports whether obj is an int or an int64 that starts at zero or

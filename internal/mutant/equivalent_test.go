@@ -1473,3 +1473,88 @@ func g[T ~int](x T) T {
 		t.Errorf("line 8: got %q, want /", got[8])
 	}
 }
+
+// TestFindLeavesOutComparisonsWithARemainderOfALength: the remainder of a
+// number that is never below zero is never below zero either, and so are
+// its quotient by a constant above zero and its shift to the right. Against
+// zero == is <= and != is > there, as for the length itself.
+func TestFindLeavesOutComparisonsWithARemainderOfALength(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(s []int, n, k int) []bool {
+	return []bool{
+		len(s)%3 != 0,
+		len(s)%k == 0,
+		len(s)/2 == 0,
+		len(s)>>1 != 0,
+		n%3 != 0,
+		len(s)/k == 0,
+		len(s)/-2 == 0,
+	}
+}
+`
+	want := map[int]string{
+		5:  "< == >=",
+		6:  "!= < >=",
+		7:  "!= < >=",
+		8:  "< == >=",
+		9:  "< <= == > >=",
+		10: "!= < <= > >=",
+		11: "!= < <= > >=",
+	}
+	got := lineMutants(t, src, ReplaceComparisons)
+	for line, w := range want {
+		if g := strings.Join(comparisons(got[line]), " "); g != w {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
+}
+
+// TestFindLeavesOutComparisonsWithTheEndsOfAType: no int64 is below
+// math.MinInt64 and no uint8 above 255, so against the least value of a
+// type == is <= and != is >, and against the greatest == is >= and != is <.
+// An int has another least value where it has 32 bits, so it keeps every
+// mutant.
+func TestFindLeavesOutComparisonsWithTheEndsOfAType(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import "math"
+
+func f(v int64, b uint8, w int16, n int, x int32) []bool {
+	return []bool{
+		v == math.MinInt64,
+		v != math.MaxInt64,
+		b == 255,
+		math.MinInt16 == w,
+		n == math.MinInt64,
+		x == math.MaxInt32-1,
+		b == 254,
+	}
+}
+`
+	want := map[int]string{
+		7:  "!= < >=",
+		8:  "<= == >",
+		9:  "!= <= >",
+		10: "!= <= >",
+		11: "!= < <= > >=",
+		12: "!= < <= > >=",
+		13: "!= < <= > >=",
+	}
+	got := lineMutants(t, src, ReplaceComparisons)
+	for line, w := range want {
+		if g := strings.Join(comparisons(got[line]), " "); g != w {
+			t.Errorf("line %d: mutants to %q, want %q", line, g, w)
+		}
+	}
+}
+
+// comparisons returns the comparison operators among tos, the mutants of
+// one line.
+func comparisons(tos []string) []string {
+	return slices.DeleteFunc(slices.Clone(tos), func(to string) bool {
+		return !slices.Contains([]string{"==", "!=", "<", "<=", ">", ">="}, to)
+	})
+}
