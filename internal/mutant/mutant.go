@@ -2410,8 +2410,9 @@ func applyReplaced(source []byte, s *Site, m Mutant) ([]byte, bool) {
 }
 
 // neverChosen is the case that takes the place of the default of a select
-// in a separate build.
-const neverChosen = "case <-(chan struct{})(nil)"
+// in a separate build: a receive from the nil channel an array holds. It
+// names nothing that the code around it could declare again, as nil is.
+const neverChosen = "case <-([1]chan struct{}{}[0])"
 
 // binary reports whether sites of shape are binary expressions.
 func binary(shape Shape) bool {

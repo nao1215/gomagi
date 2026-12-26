@@ -74,7 +74,7 @@ func TestApplyFlowMutants(t *testing.T) {
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\t      done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {break; \n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-func(chan int) (z chan int) { return }(ch):\n\tdefault:\n\t}\n}\n",
-		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tcase <-(chan struct{})(nil):\n\t}\n}\n",
+		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tcase <-([1]chan struct{}{}[0]):\n\t}\n}\n",
 	}
 	var got []string
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RunNow, BreakRanges, RemoveSelectCases) {
@@ -114,6 +114,8 @@ func g(ch <-chan int) {
 }
 
 func h(ch <-chan int) {
+	nil := 1
+	_ = nil
 loop:
 	for {
 		select {
@@ -134,7 +136,7 @@ loop:
 		findFiles(t, [][2]string{{"p.go", applied}})
 		got[s.Line] = s.CheckEach || strings.Count(applied, neverChosen) != 1
 	}
-	if want := map[int]bool{7: false, 15: false, 25: false}; !maps.Equal(got, want) {
+	if want := map[int]bool{7: false, 15: false, 27: false}; !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
