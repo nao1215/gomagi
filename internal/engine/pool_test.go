@@ -312,7 +312,11 @@ func TestPoolHandsANewFirstWaiterTheFreeParts(t *testing.T) {
 		if n == 1 {
 			break
 		}
-		time.Sleep(time.Millisecond)
+		select {
+		case err := <-later:
+			t.Fatalf("the waiter of rank 5 returned %v before it was seen waiting", err)
+		case <-time.After(time.Millisecond):
+		}
 	}
 	short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stop()
