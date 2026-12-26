@@ -552,6 +552,42 @@ func TestEnvFollowsTheWorkspace(t *testing.T) {
 	}
 }
 
+// TestEnvFollowsEveryModuleOfTheWorkspace: the versions a workspace builds
+// with come from the go.mod of each module it uses, so a requirement
+// raised in one of them changes the dependencies of the tests of another.
+// The cache key read the go.mod of the tested module alone.
+func TestEnvFollowsEveryModuleOfTheWorkspace(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	for _, name := range []string{"mod", "peer"} {
+		if err := os.Mkdir(filepath.Join(root, name), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name, "go.mod"), []byte("module example.com/"+name+"\n\ngo 1.26\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "go.work"), []byte("go 1.26\n\nuse (\n\t./mod\n\t./peer\n)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mod := filepath.Join(root, "mod")
+	was, err := Env(context.Background(), mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := filepath.Join(root, "peer", "go.mod")
+	if err := os.WriteFile(peer, []byte("module example.com/peer\n\ngo 1.26\n\nrequire example.com/dep v1.2.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	now, err := Env(context.Background(), mod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if was == now {
+		t.Errorf("Env is the same after a requirement of another module of the workspace changed:\n%s", now)
+	}
+}
+
 // TestGoCommandStopsItsWholeTree: a cancelled build killed the go command
 // alone, and a compiler it started could live on and keep its output open.
 func TestGoCommandStopsItsWholeTree(t *testing.T) {

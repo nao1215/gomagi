@@ -31,6 +31,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- In a workspace, `--cache` and `--cache-mutants` now run a package again when the `go.mod` or `go.sum` of another module of the workspace changes. The versions a workspace builds with come from every module it uses, and the key held the files of the tested module alone, so a requirement raised in a neighbour could leave an old result in place.
 - gomagi now runs under the flags that `go env -w GOFLAGS=...` stored. It read the `GOFLAGS` variable alone, so with `-race` stored and no variable set it asked for `-covermode=count`, which the go command refuses, and no package was tested. The `go` commands a test starts also lost the stored flags, as `-tags`, because gomagi sets `GOFLAGS` for them.
 - A test that runs a command built from another package of the module, as `go run .` in the tests of `cmd`, covers what the command ran of the packages it imports too. Their mutants were NOT COVERED though the test fails with them.
 - `--whole-suite` measures the tests that build a command as the default run does. It left NOT COVERED the code only the command runs.
