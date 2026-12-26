@@ -90,7 +90,9 @@ func byPlace(mutants []Mutant) map[string]Status {
 // rebuiltOnPurpose names, by fixture, place and change, the mutants the
 // switched binary cannot hold by design, and why.
 var rebuiltOnPurpose = map[string]string{
-	"calc 9:17 ARITHMETIC_BASE /": "a mutant of a constant expression, where no call can stand",
+	"calc 9:17 ARITHMETIC_BASE /":            "a mutant of a constant expression, where no call can stand",
+	"calls 80:2 REMOVE_SELECT_CASES removed": "a select without its default waits, which a switched binary cannot make it do",
+	"flows 78:2 REMOVE_SELECT_CASES removed": "a select without its default waits, which a switched binary cannot make it do",
 }
 
 // checkSwitched fails t for each of mutants of fixture that a run rebuilt

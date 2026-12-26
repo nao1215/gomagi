@@ -262,8 +262,8 @@ const (
 	ShapeRunNow
 	// ShapeBreak puts if switch { break } at the start of a range body.
 	ShapeBreak
-	// ShapeDefault labels a select and makes its default start with a jump
-	// back to the select, so the select waits for another case.
+	// ShapeDefault takes the default of a select away, so the select waits
+	// for another case. It is always built alone.
 	ShapeDefault
 	// ShapeContext rewrites a context argument as a call that returns it,
 	// nil or context.Background() with a mutant active.
@@ -803,10 +803,14 @@ func (f *finder) bytesAsString(e ast.Expr) bool {
 
 // definedBool reports whether the comparison n takes a defined boolean
 // type from the statement it stands in, as a < b does in a function that
-// returns a type Flag bool. A helper returns a bool, which is no Flag. An
-// operand of && or || is converted with the expression around it.
+// returns a type Flag bool, as a field of a struct literal or as an
+// argument. A helper returns a bool, which is no Flag. An operand of && or
+// || is converted with the expression around it.
 func (f *finder) definedBool(n *ast.BinaryExpr, stack []ast.Node) bool {
-	if _, inside := stack[len(stack)-1].(ast.Expr); inside || !isComparison(n.Op) {
+	if !isComparison(n.Op) {
+		return false
+	}
+	if b, ok := stack[len(stack)-1].(*ast.BinaryExpr); ok && (b.Op == token.LAND || b.Op == token.LOR) {
 		return false
 	}
 	t := f.info.TypeOf(n)
@@ -1027,6 +1031,37 @@ func insideLoop(stack []ast.Node) bool {
 	return false
 }
 
+// folded reports whether a constant expression of type t that stack leads to
+// must stay one the compiler works out, though a call could stand there.
+// With a constant size the compiler can keep the array of a make off the
+// heap, and a helper there would allocate with no mutant active; a size
+// below zero does not compile. A type parameter may stand for a float
+// type, whose operands a helper would round first.
+func (f *finder) folded(t types.Type, stack []ast.Node) bool {
+	_, param := types.Unalias(t).(*types.TypeParam)
+	return param || f.sizesMake(stack)
+}
+
+// sizesMake reports whether the expression that stack leads to is, or is
+// part of, a length or a capacity given to make.
+func (f *finder) sizesMake(stack []ast.Node) bool {
+	for _, node := range slices.Backward(stack) {
+		switch p := node.(type) {
+		case *ast.ParenExpr, *ast.BinaryExpr, *ast.UnaryExpr:
+		case *ast.CallExpr:
+			id, ok := ast.Unparen(p.Fun).(*ast.Ident)
+			if !ok {
+				return false
+			}
+			b, ok := f.info.Uses[id].(*types.Builtin)
+			return ok && b.Name() == "make"
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 // constant decides how a site whose operands are all constants is handled:
 // inside a constant context it cannot hold a call, elsewhere the helper needs
 // the constant's final type spelled out.
@@ -1055,8 +1090,12 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 	// The compiler evaluates a constant expression exactly and rounds only
 	// its result; a helper would round each float operand first, so 0.1 +
 	// 0.2 would differ from 0.3 with no mutant active.
-	if b, ok := t.Underlying().(*types.Basic); ok && b.Info()&(types.IsFloat|types.IsComplex) != 0 {
+	if operable(t, types.IsFloat|types.IsComplex) {
 		s.Fallback = true
+		return
+	}
+	if f.folded(t, stack) {
+		s.Fallback, s.CheckEach = true, true
 		return
 	}
 	name, ok := f.typeName(t, n.Pos())

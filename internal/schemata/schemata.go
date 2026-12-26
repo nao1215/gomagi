@@ -382,12 +382,6 @@ func flowEdits(s *mutant.Site, span int) []edit {
 		}
 	case mutant.ShapeBreak:
 		return []edit{{offset: s.Split, class: prefix, span: span, text: "if _gomagiOn(" + ids + ") { break }; "}}
-	case mutant.ShapeDefault:
-		label := "_gomagiS" + ids
-		return []edit{
-			{offset: s.Start, class: prefix, span: span, text: label + ": "},
-			{offset: s.Split, class: prefix, span: span, text: " if _gomagiOn(" + ids + ") { _gomagiYield(); goto " + label + " };"},
-		}
 	default:
 		return callEdits(s, span)
 	}

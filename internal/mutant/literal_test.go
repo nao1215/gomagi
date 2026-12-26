@@ -479,3 +479,32 @@ func sum[S ~[]int](s S, change func() int) int {
 		t.Errorf("found %d sites, want 4", seen)
 	}
 }
+
+// TestFindKeepsCallsOutOfADefinedBoolInsideAnExpression: a comparison takes
+// a defined boolean type from a field of a struct literal or a parameter
+// of a call as it does from a return. Only an operand of && or || is
+// converted with the expression around it.
+func TestFindKeepsCallsOutOfADefinedBoolInsideAnExpression(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type flag bool
+
+type result struct{ ok flag }
+
+func take(flag) {}
+
+func f(a, b int, c flag) flag {
+	r := result{ok: a < b}
+	take(a < b)
+	_ = r
+	return a < b && c
+}
+`
+	want := map[int]bool{10: true, 11: true, 13: false}
+	for _, s := range find(t, src) {
+		if w, ok := want[s.Line]; ok && s.Shape == ShapeOrdered && s.Fallback != w {
+			t.Errorf("the comparison on line %d has Fallback=%t, want %t", s.Line, s.Fallback, w)
+		}
+	}
+}

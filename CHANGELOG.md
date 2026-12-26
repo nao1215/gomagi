@@ -43,6 +43,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A package that declares its own `any`, as code older than Go 1.18 does with a function of that name, builds with the mutants in it. The code gomagi adds used `any` as a type, so the shared build failed and no mutant ran.
+- Four kinds of mutant are built one at a time, since they behaved differently in the shared build.
+  - Arithmetic in the constant size of a `make`, as in `make([]byte, block*2)`. With a helper there the compiler no longer knew the size and put the array on the heap, so a test that counts allocations killed a mutant it does not kill.
+  - Constant arithmetic that becomes a type parameter, as `return 3 * 2` in a function that returns `T`. Where `T` is a float type the helper divided two floats and gave 1.5 for `3 / 2`, which is 1.
+  - `remove-select-cases` on the `default` of a select. The shared build went back to the select again and again, and two goroutines that each wait in such a select never met, so the mutant was TIMED OUT where it lives.
+  - A comparison that takes a boolean type of its own from a struct field or an argument, as `Result{OK: n < 1}`. The helper returned a `bool`, the build failed, and every mutant of the function was rebuilt.
 - `--cache` alone no longer reads back a result that a run with `--cache-mutants` stored. Such a result can hold outcomes kept by what each mutant depends on, which is an approximation, and `--cache` alone is the way to check it. The two now keep their results apart.
 - `--cache` runs a package again after an edit to a package in the module's `vendor` directory, or to the `go.mod` of a module that a `replace` directive points at a local directory. Neither changed `go.mod`, `go.sum` or `vendor/modules.txt`, so the stored result came back.
 - `--cache-mutants` runs a mutant again in three more cases.

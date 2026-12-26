@@ -1042,10 +1042,10 @@ func TestRewriteValueSites(t *testing.T) {
 			want: "package p\n\nfunc f(xs []int) {\n\tfor range xs {if _gomagiOn(1) { break }; \n\t}\n}\n",
 		},
 		{
-			name: "a select goes back from its default with its mutant active",
+			name: "a select keeps its default, whose removal is built alone",
 			src:  "package p\n\nfunc f(a, b chan int) {\n\tselect {\n\tcase <-a:\n\tdefault:\n\t}\n}\n",
 			kind: mutant.RemoveSelectCases,
-			want: "package p\n\nfunc f(a, b chan int) {\n\t_gomagiS2: select {\n\tcase <-_gomagiZero(1, a):\n\tdefault: if _gomagiOn(2) { _gomagiYield(); goto _gomagiS2 };\n\t}\n}\n",
+			want: "package p\n\nfunc f(a, b chan int) {\n\tselect {\n\tcase <-_gomagiZero(1, a):\n\tdefault:\n\t}\n}\n",
 		},
 		{
 			name: "a returned error becomes a call that may return nil",

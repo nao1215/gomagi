@@ -414,9 +414,6 @@ func _gomagiRepanic(id int, r any) any {
 	return r
 }
 
-// _gomagiYield never runs: no mutant is active.
-func _gomagiYield() {}
-
 // _gomagiNilErr is err; its mutant gives another value unless err is nil.
 func _gomagiNilErr(id int, err error) error {
 	if err != nil {

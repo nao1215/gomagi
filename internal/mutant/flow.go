@@ -133,8 +133,8 @@ func plain(e ast.Expr) bool {
 
 // removeDefault finds the mutant that removes the default of the select n
 // with two or more clauses, so the select waits for another case. The
-// switched binary goes back to the select from its default; a labeled
-// select is left alone, as break and continue name its label.
+// mutant is built alone, since a switched binary cannot make the select
+// wait. A labeled select is left alone.
 func (f *finder) removeDefault(n *ast.SelectStmt, stack []ast.Node) (Site, bool) {
 	if len(n.Body.List) < 2 {
 		return Site{}, false
@@ -142,10 +142,8 @@ func (f *finder) removeDefault(n *ast.SelectStmt, stack []ast.Node) (Site, bool)
 	if _, labeled := stack[len(stack)-1].(*ast.LabeledStmt); labeled {
 		return Site{}, false
 	}
-	// The switched binary evaluates the channels and values again each
-	// time it goes back to the select, a separate build once: they must
-	// be variables, fields or constants, which reading again changes
-	// nothing.
+	// Only a select of plain channels and values gets the mutant:
+	// variables, fields or constants.
 	for _, c := range n.Body.List {
 		if clause, ok := c.(*ast.CommClause); ok && !plainComm(clause.Comm) {
 			return Site{}, false
@@ -160,6 +158,10 @@ func (f *finder) removeDefault(n *ast.SelectStmt, stack []ast.Node) (Site, bool)
 		s.Split = f.fset.Position(clause.Colon).Offset + 1
 		s.Text, s.Replacement = "select default", "removed"
 		s.Mutants = []Mutant{{Kind: RemoveSelectCases}}
+		// Without its default the select waits, and what waits with it
+		// can meet it on a channel. Going back to the select from the
+		// default never waits, so the mutant has a build of its own.
+		s.Fallback = true
 		return s, true
 	}
 	return Site{}, false
