@@ -2630,6 +2630,20 @@ func TestReachBySuiteMarksWhatOnlyTheSuiteReaches(t *testing.T) { //nolint:tpara
 	}
 }
 
+// TestDecideSuiteChecksSurvivorsWhereOnlyTheSuiteReachesASite: such a
+// package has tests that lean on each other, so a survivor of the covering
+// tests runs the whole suite, colliding tests and all.
+func TestDecideSuiteChecksSurvivorsWhereOnlyTheSuiteReachesASite(t *testing.T) {
+	t.Parallel()
+	for _, reach := range []bool{false, true} {
+		u := &unit{pkg: &load.Package{ImportPath: "example.com/p"}, excluded: []bool{false}, reach: []bool{false, reach}}
+		newRunner(Options{}, "", 1).decideSuite(u)
+		if u.wholeSuite != reach {
+			t.Errorf("a site only the suite reaches: %t, whole suite for survivors: %t", reach, u.wholeSuite)
+		}
+	}
+}
+
 // TestReachBySuiteRunsNoSuiteWhenEveryTestReachesEverySite: the suite has
 // nothing to add to sites that tests reach alone.
 func TestReachBySuiteRunsNoSuiteWhenEveryTestReachesEverySite(t *testing.T) {

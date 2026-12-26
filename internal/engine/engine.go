@@ -1177,7 +1177,9 @@ func (r *runner) buildCover(ctx context.Context, u *unit) (<-chan error, error) 
 // decideSuite sets whether a survivor of u's covering tests runs the whole
 // suite, once the tests are measured.
 func (r *runner) decideSuite(u *unit) {
-	u.wholeSuite = !r.opts.SkipSuite && (r.opts.WholeSuite || u.started || u.skippedAlone || slices.Contains(u.excluded, true))
+	// A site only the suite reaches shows that the tests lean on each
+	// other, as a test that skips alone does.
+	u.wholeSuite = !r.opts.SkipSuite && (r.opts.WholeSuite || u.started || u.skippedAlone || slices.Contains(u.excluded, true) || slices.Contains(u.reach, true))
 	if u.started && u.wholeSuite && !r.opts.WholeSuite {
 		r.note(u, "%s: the suite starts a process that runs the package and no test does alone; every survivor runs the whole suite", u.pkg.ImportPath)
 	}
@@ -3256,8 +3258,7 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 	if decided, _, err := r.batches(ctx, u, j, &res, [][]int{slices.Concat(served...)}, bin, env, false); err != nil || decided {
 		return res, false, false, err
 	}
-	// A site only the suite reaches has no covering test to run before it.
-	return res, u.wholeSuite || len(u.starters) > 0 || u.reach[j.site], ran < len(groups), nil
+	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
 }
 
 // batches runs the covering tests of j by groups, in order, until one
