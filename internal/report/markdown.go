@@ -252,11 +252,15 @@ func code(s string) string {
 
 // percent formats a threshold without trailing zeros: 90, 87.5.
 // shown formats got with one digit after the point, or as many more as it
-// takes to tell it from the threshold it is below, which percent prints.
+// takes to tell it from the threshold it is below, which percent prints,
+// and for a got that meets the threshold not to print as a number below it.
 func shown(got, threshold float64) string {
 	for digits := 1; digits < 15; digits++ {
 		g := strconv.FormatFloat(got, 'f', digits, 64)
-		if got >= threshold || g != strconv.FormatFloat(threshold, 'f', digits, 64) {
+		if got < threshold && g != strconv.FormatFloat(threshold, 'f', digits, 64) {
+			return g
+		}
+		if printed, err := strconv.ParseFloat(g, 64); got >= threshold && err == nil && printed >= threshold {
 			return g
 		}
 	}

@@ -31,16 +31,18 @@ type htmlReport struct {
 	Score    float64
 	Coverage float64
 	Elapsed  string
+	Failed   bool
 	Files    []htmlFile
 }
 
 // HTML writes one self-contained page: the totals, then every file with the
 // lines that hold mutants, their source text and what happened to each
 // mutant. read returns the source of a file by its path; a file it cannot
-// read is listed without its text.
-func HTML(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration, read func(string) ([]byte, error)) error {
+// read is listed without its text. failed says that the run ended with an
+// error, so the page says that it holds only what finished before it.
+func HTML(w io.Writer, root string, pkgs []engine.Package, elapsed time.Duration, failed bool, read func(string) ([]byte, error)) error {
 	t := Count(pkgs)
-	r := htmlReport{Totals: t, Score: t.Score(), Coverage: t.Coverage(), Elapsed: elapsed.Round(time.Millisecond).String()}
+	r := htmlReport{Totals: t, Score: t.Score(), Coverage: t.Coverage(), Elapsed: elapsed.Round(time.Millisecond).String(), Failed: failed}
 	byFile := map[string][]engine.Mutant{}
 	for _, p := range pkgs {
 		for _, m := range p.Mutants {
@@ -120,7 +122,8 @@ pre { margin: 0; white-space: pre-wrap; }
 </head>
 <body>
 <h1>gomagi report</h1>
-<table class="totals">
+{{if .Failed}}<p class="lived">The run failed, and this is what finished before it.</p>
+{{end}}<table class="totals">
 <tr><td>Killed {{.Killed}}</td><td class="lived">Lived {{.Lived}}</td><td>Not covered {{.NotCovered}}</td><td>Timed out {{.TimedOut}}</td><td>Not viable {{.NotViable}}</td></tr>
 <tr><td colspan="2">Mutation score {{printf "%.2f" .Score}}%</td><td colspan="2">Mutant coverage {{printf "%.2f" .Coverage}}%</td><td>Elapsed {{.Elapsed}}</td></tr>
 </table>
