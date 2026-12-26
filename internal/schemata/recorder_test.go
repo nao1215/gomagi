@@ -86,3 +86,16 @@ func typeCheck(src []byte) error {
 	_, err = conf.Check("p", fset, []*ast.File{file}, nil)
 	return err
 }
+
+// TestRecorderDoesNotNameAny: a package may declare any itself, and the
+// recorder is added to that package like the helpers.
+func TestRecorderDoesNotNameAny(t *testing.T) {
+	t.Parallel()
+	got, err := WithRecorder([]byte("package p\n\nfunc any(a, b bool) bool { return a || b }\n"), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := typeCheck(got); err != nil {
+		t.Errorf("the recorder does not type-check in a package that declares any: %v", err)
+	}
+}
