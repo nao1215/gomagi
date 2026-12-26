@@ -47,8 +47,9 @@ func Since(ctx context.Context, dir, base string) (Lines, error) {
 	// Zero context lines keep every change its own hunk with exact bounds.
 	// The prefixes and unquoted paths Parse reads are set here, whatever the
 	// user's git configuration says, and --end-of-options keeps a revision
-	// that starts with a dash from being read as an option.
-	out, err := git(ctx, dir, "-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv",
+	// that starts with a dash from being read as an option. --text gives
+	// the lines of a file that an attribute marks as binary.
+	out, err := git(ctx, dir, "-c", "core.quotePath=false", "-c", "diff.relative=false", "diff", "--unified=0", "--inter-hunk-context=0", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
 		"--src-prefix=a/", "--dst-prefix=b/", "--end-of-options", base, "--")
 	if err != nil {
 		return nil, err

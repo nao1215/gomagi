@@ -887,9 +887,10 @@ func (b *limitedBuffer) reports() []byte {
 func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 // LocalDeps returns the directories of local packages the tests of o.ImportPath
-// build, and the files the go command reads from them, including embedded data.
-// Packages in the workspace or replaced by a local directory can change
-// without go.sum changing.
+// build, and the files the go command reads from them, including embedded data
+// and the go.mod of a module replaced by a local directory. Packages in the
+// workspace, replaced by a local directory or in the module's vendor
+// directory can change without go.sum changing.
 func LocalDeps(ctx context.Context, o BuildOptions) (dirs, files []string, err error) {
 	fields := []string{
 		"ImportPath", "Dir", "Module", "GoFiles", "CgoFiles", "CFiles", "CXXFiles", "MFiles", "HFiles", "FFiles", "SFiles",
@@ -913,9 +914,12 @@ func LocalDeps(ctx context.Context, o BuildOptions) (dirs, files []string, err e
 		if err := dec.Decode(&p); err != nil {
 			return nil, nil, fmt.Errorf("go list -deps %s: %w", o.ImportPath, err)
 		}
-		if p.local() {
+		if p.local(o.ModuleDir) {
 			dirs = append(dirs, p.Dir)
 			files = append(files, p.buildFiles(o.ImportPath)...)
+			if m := p.Module; m.Replace != nil && m.GoMod != "" {
+				files = append(files, m.GoMod)
+			}
 		}
 	}
 	slices.Sort(dirs)
@@ -929,24 +933,29 @@ type listedPackage struct {
 	Dir        string
 	Module     *struct {
 		Main    bool
+		GoMod   string
 		Replace *struct{ Version string }
 	}
 	GoFiles, CgoFiles, CFiles, CXXFiles, MFiles, HFiles, FFiles, SFiles, SwigFiles, SwigCXXFiles, SysoFiles []string
 	EmbedFiles, TestGoFiles, XTestGoFiles, TestEmbedFiles, XTestEmbedFiles                                  []string
 }
 
-// local reports whether the sources of p come from a workspace or a local replacement.
-func (p listedPackage) local() bool {
-	return p.Module != nil && (p.Module.Main || p.Module.Replace != nil && p.Module.Replace.Version == "")
+// local reports whether the sources of p come from a workspace, a local
+// replacement or the vendor directory of the module in root.
+func (p listedPackage) local(root string) bool {
+	if p.Module == nil {
+		return false
+	}
+	if p.Module.Main || p.Module.Replace != nil && p.Module.Replace.Version == "" {
+		return true
+	}
+	rel, err := filepath.Rel(filepath.Join(root, "vendor"), p.Dir)
+	return err == nil && filepath.IsLocal(rel)
 }
 
 // buildFiles returns the files of p that a build of the tests of target
-// reads, none when p is outside the module and every local replacement.
+// reads.
 func (p listedPackage) buildFiles(target string) []string {
-	// A local replacement has a directory and no version.
-	if !p.local() {
-		return nil
-	}
 	lists := [][]string{
 		p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.FFiles, p.SFiles, p.SwigFiles,
 		p.SwigCXXFiles, p.SysoFiles, p.EmbedFiles,
@@ -1041,6 +1050,9 @@ func Env(ctx context.Context, dir string) (string, error) {
 	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
 	env := string(out)
 	if work := lines[len(lines)-1]; filepath.IsAbs(work) {
+		// The workspace is named from dir, as its modules are below, so
+		// that another checkout of the same files has the same settings.
+		env = strings.TrimSuffix(env, work+"\n") + filepath.ToSlash(relative(dir, work)) + "\n"
 		for _, path := range []string{work, work + ".sum"} {
 			b, err := os.ReadFile(path) // #nosec G304 -- the workspace file the go command names.
 			if err != nil && !os.IsNotExist(err) {
@@ -1055,6 +1067,21 @@ func Env(ctx context.Context, dir string) (string, error) {
 		env += mods
 	}
 	return env, nil
+}
+
+// relative returns path as seen from dir, links followed, or path itself
+// when there is no such spelling, as between two drives.
+func relative(dir, path string) string {
+	if followed, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = followed
+	}
+	if followed, err := filepath.EvalSymlinks(path); err == nil {
+		path = followed
+	}
+	if rel, err := filepath.Rel(dir, path); err == nil {
+		return rel
+	}
+	return path
 }
 
 // workspaceModules returns a line for the go.mod and the go.sum of each
@@ -1073,7 +1100,7 @@ func workspaceModules(ctx context.Context, dir string) (string, error) {
 			if err != nil && !os.IsNotExist(err) {
 				return "", fmt.Errorf("read workspace: %w", err)
 			}
-			fmt.Fprintf(&lines, "%s %x\n", path, sha256.Sum256(b))
+			fmt.Fprintf(&lines, "%s %x\n", filepath.ToSlash(relative(dir, path)), sha256.Sum256(b))
 		}
 	}
 	return lines.String(), nil
