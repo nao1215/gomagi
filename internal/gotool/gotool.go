@@ -1032,6 +1032,33 @@ func Env(ctx context.Context, dir string) (string, error) {
 			}
 			env += fmt.Sprintf("%s %x\n", filepath.Base(path), sha256.Sum256(b))
 		}
+		mods, err := workspaceModules(ctx, dir)
+		if err != nil {
+			return "", err
+		}
+		env += mods
 	}
 	return env, nil
+}
+
+// workspaceModules returns a line for the go.mod and the go.sum of each
+// module of the workspace dir is in. The versions a workspace builds with
+// come from all of them, so a requirement raised in one changes what the
+// tests of another link.
+func workspaceModules(ctx context.Context, dir string) (string, error) {
+	out, err := goCommand(ctx, dir, "list", "-m", "-f", "{{.GoMod}}").Output()
+	if err != nil {
+		return "", fmt.Errorf("go list -m: %w", err)
+	}
+	var lines strings.Builder
+	for mod := range strings.FieldsFuncSeq(string(out), func(r rune) bool { return r == '\n' || r == '\r' }) {
+		for _, path := range []string{mod, strings.TrimSuffix(mod, ".mod") + ".sum"} {
+			b, err := os.ReadFile(path) // #nosec G304 -- a module file the go command names.
+			if err != nil && !os.IsNotExist(err) {
+				return "", fmt.Errorf("read workspace: %w", err)
+			}
+			fmt.Fprintf(&lines, "%s %x\n", path, sha256.Sum256(b))
+		}
+	}
+	return lines.String(), nil
 }
