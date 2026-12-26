@@ -3,7 +3,55 @@
   "failed": [
     {
       "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--covering-only leaves the tests of other packages out"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--critical says only that no test of the package reached a mutant the tests of another package ran"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--diff keeps the kills by the tests of a package it leaves without mutants"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--exclude leaves out the files it matches"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--include-mutators remove-blocks empties a block the tests enter without checking"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--min-coverage fails a run whose tests reach too few mutants"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
       "scenario": "--operators all adds the logical, loop-control, assignment and bitwise kinds"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "--whole-suite runs the suite for a survivor unless the recorder saw no change"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "GOFLAGS with coverage flags gives the result it gives without them"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "a mutation score below --min-score exits 3"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "a result from --cache keeps the kills by the tests of another package"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "an .html output is a page with the lived mutants and their source"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "an .md output and a GitHub Actions job get the verdict and a line per lived mutant"
     },
     {
       "spec_path": "e2e/atago/run.atago.yaml",
@@ -19,7 +67,35 @@
     },
     {
       "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "in GitHub Actions each lived mutant is a warning on its line"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the JSON report keeps the gremlins fields and names the killing test"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
       "scenario": "the default operators leave those kinds out"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the runs that include a colliding test run one at a time"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the shards of a run hold every mutant once"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the shards together keep the kills by the tests of another package"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the summary lists the lived mutants and the totals"
+    },
+    {
+      "spec_path": "e2e/atago/run.atago.yaml",
+      "scenario": "the tests of a package that imports another kill the survivors of its own tests"
     }
   ]
 }

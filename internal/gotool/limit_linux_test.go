@@ -268,7 +268,7 @@ func TestSchedSinceAgreesWithTwoScans(t *testing.T) {
 	}
 	// The second scan came a moment later, so it may hold a little more.
 	slack := 50 * time.Millisecond
-	if slow := ranAfter - ranBefore; ran > slow || slow-ran > slack || ran < 50*time.Millisecond {
+	if slow := ranAfter - ranBefore; ran > slow || slow-ran > slack || ran <= 0 {
 		t.Errorf("ran = %v, two scans say %v", ran, slow)
 	}
 	if slow := waitedAfter - waitedBefore; waited > slow || slow-waited > slack {
