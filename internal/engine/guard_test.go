@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -706,5 +708,30 @@ func TestGuardLeavesThePermissionsOfAnotherPackage(t *testing.T) {
 	}
 	if info, err := os.Stat(sub); err != nil || info.Mode().Perm() != 0o700 {
 		t.Errorf("the directory of the other package has mode %v (%v), want it left at 0700", info.Mode().Perm(), err)
+	}
+}
+
+// TestRunBuildsAPackageThatDeclaresAny: a package can declare a function
+// named any, min or max, as code older than those names does. The code
+// gomagi adds to the package must not read them as the predeclared ones.
+func TestRunBuildsAPackageThatDeclaresAny(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p.go"), "package p\n\nfunc any(a, b bool) bool { return a || b }\n\nfunc min(a, b int) int {\n\tif a < b {\n\t\treturn a\n\t}\n\treturn b\n}\n\nfunc max(a, b int) int { return -min(-a, -b) }\n")
+	write(t, filepath.Join(dir, "p_test.go"), "package p\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {\n\tif !any(true, false) || any(false, false) || min(1, 2) != 1 || max(1, 2) != 2 {\n\t\tt.Fatal()\n\t}\n}\n")
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, progress.String())
+	}
+	killed := 0
+	for _, m := range pkgs[0].Mutants {
+		if m.Status == Killed {
+			killed++
+		}
+	}
+	if killed == 0 || strings.Contains(progress.String(), "one at a time") {
+		t.Errorf("killed %d mutants; the shared build did not hold:\n%s", killed, progress.String())
 	}
 }

@@ -556,7 +556,7 @@ func _gomagiBitsAssign[T _gomagiInteger](orig int, ids [4]int, rem int, p *T, y 
 }
 
 // _gomagiZero is x, or the zero value of its type with id active.
-func _gomagiZero[T any](id int, x T) T {
+func _gomagiZero[T interface{}](id int, x T) T {
 	if _gomagiOn(id) {
 		var zero T
 		return zero
@@ -577,7 +577,7 @@ func _gomagiCtx(z, b int, x _gomagiContext.Context) _gomagiContext.Context {
 }
 
 // _gomagiCall is f, or g with id active.
-func _gomagiCall[F any](id int, f, g F) F {
+func _gomagiCall[F interface{}](id int, f, g F) F {
 	if _gomagiOn(id) {
 		return g
 	}
@@ -586,7 +586,7 @@ func _gomagiCall[F any](id int, f, g F) F {
 
 // _gomagiEmpty is x, or what empty makes, an empty slice or map that is not
 // nil, with id active.
-func _gomagiEmpty[T any](id int, x T, empty func() T) T {
+func _gomagiEmpty[T interface{}](id int, x T, empty func() T) T {
 	if _gomagiOn(id) {
 		return empty()
 	}
@@ -604,16 +604,12 @@ func _gomagiBuf(id int) int {
 
 // _gomagiRepanic is r, what recover returned; with id active a panic goes
 // on as if nothing recovered it.
-func _gomagiRepanic(id int, r any) any {
+func _gomagiRepanic(id int, r interface{}) interface{} {
 	if r != nil && _gomagiOn(id) {
 		panic(r)
 	}
 	return r
 }
-
-// _gomagiYield lets other goroutines run while a select whose default a
-// mutant removed waits for another case.
-func _gomagiYield() { _gomagiRuntime.Gosched() }
 
 // _gomagiNilErr is err, or nil with id active.
 func _gomagiNilErr(id int, err error) error {

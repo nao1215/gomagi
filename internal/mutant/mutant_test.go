@@ -1473,3 +1473,43 @@ func TestFindRebuildsWhatARangeOverAnArrayNeverRuns(t *testing.T) {
 	src := "package p\n\nfunc f(p *int) int {\n\tn := 0\n\tfor range [1]int{*p + 1} {\n\t\tn = n + 2\n\t}\n\treturn n\n}\n"
 	wantFallback(t, src, token.ADD, map[int]bool{5: true, 6: false})
 }
+
+// TestFindRebuildsTheConstantSizeOfAMake: make with a constant size can
+// keep its array off the heap, and a helper in the size makes it one the
+// compiler does not know. A test that counts allocations would then fail
+// with any mutant of the function active.
+func TestFindRebuildsTheConstantSizeOfAMake(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nconst block int = 4096\n\nfunc f(n int) ([]byte, []byte, int) {\n\ta := make([]byte, block*2)\n\tb := make([]byte, n*2)\n\tc := block * 2\n\treturn a, b, c\n}\n"
+	wantFallback(t, src, token.MUL, map[int]bool{6: true, 7: false, 8: false})
+}
+
+// TestFindRebuildsConstantArithmeticOfATypeParameter: 3 * 2 that becomes a
+// T is worked out exactly before it is one, so 3 / 2 is 1 where T is a
+// float. A helper would divide two values of T and give 1.5.
+func TestFindRebuildsConstantArithmeticOfATypeParameter(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f[T ~float32 | ~float64](x T) (T, T) {\n\tvar a T = 3 * 2\n\tb := x * 2\n\treturn a, b\n}\n"
+	wantFallback(t, src, token.MUL, map[int]bool{4: true, 5: false})
+}
+
+// TestFindRebuildsTheRemovalOfASelectDefault: a select without its default
+// waits, and two goroutines that wait in it can meet on a channel. A
+// switched binary could only try the select again and again, where they
+// never meet.
+func TestFindRebuildsTheRemovalOfASelectDefault(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(out, in chan int) {\n\tselect {\n\tcase out <- 1:\n\tcase <-in:\n\tdefault:\n\t\treturn\n\t}\n}\n"
+	sites := 0
+	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveSelectCases) {
+		if s.Shape == ShapeDefault {
+			sites++
+			if !s.Fallback {
+				t.Error("the removal of a select's default is switched, not built alone")
+			}
+		}
+	}
+	if sites != 1 {
+		t.Errorf("found %d removals of a default, want 1", sites)
+	}
+}
