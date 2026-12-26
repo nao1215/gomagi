@@ -102,9 +102,9 @@ func (f *finder) sameComparisons(x, y ast.Expr) [][]token.Token {
 		return [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	case f.leastOf(x, y):
 		return [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
-	case f.mostOf(y, x):
+	case f.mostOf(y, x), f.lastOf(y, x):
 		return [][]token.Token{{token.EQL, token.GEQ}, {token.NEQ, token.LSS}}
-	case f.mostOf(x, y):
+	case f.mostOf(x, y), f.lastOf(x, y):
 		return [][]token.Token{{token.EQL, token.LEQ}, {token.NEQ, token.GTR}}
 	case f.countsTo(x, y):
 		return [][]token.Token{{token.LSS, token.NEQ}}
@@ -254,6 +254,27 @@ func (f *finder) searches(e ast.Expr) bool {
 		return strings.HasPrefix(fn.Name(), "Index") || strings.HasPrefix(fn.Name(), "LastIndex")
 	}
 	return false
+}
+
+// lastOf reports whether last is len(xs)-1 and i the index of a range over
+// xs, a slice or a string that nothing replaces, so i is never above it.
+// The index is one that the range alone sets.
+func (f *finder) lastOf(last, i ast.Expr) bool {
+	b, ok := ast.Unparen(last).(*ast.BinaryExpr)
+	if !ok || b.Op != token.SUB || !f.constantInt(b.Y, 1) || !f.fixedLength(b.X) {
+		return false
+	}
+	id, ok := ast.Unparen(i).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := f.info.Uses[id]
+	l := f.facts()
+	if obj == nil || l.over[obj] == nil || !l.ranged[obj] || l.written[obj] || l.exposed[obj] {
+		return false
+	}
+	name, xs := f.sized(b.X)
+	return name == "len" && types.Object(xs) == l.over[obj]
 }
 
 // mostOf reports whether most is a constant that no value of other is
