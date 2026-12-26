@@ -18,6 +18,12 @@ import (
 // initializing the package.
 const EnvServe = "GOMAGI_SERVE"
 
+// EnvFlush starts the name of the variable a serving process looks up
+// after each run that logs. The name is longer than the buffer of the log,
+// which the testing package writes out itself only after the first run of
+// a process, so the lookup pushes what the run logged into its file.
+const EnvFlush = "GOMAGI_FLUSH_"
+
 // ServeFile returns a test file of the package of src, a source file of the
 // rewritten package, whose TestMain runs the tests as usual unless EnvServe
 // is set, and then serves requests. It needs the runtime WithRuntime adds.
@@ -28,7 +34,7 @@ func ServeFile(src []byte, ownMain bool) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("find the package clause: %w", err)
 	}
-	out := fmt.Appendf(nil, serveCore, file.Name.Name, EnvServe, EnvActive, EnvHitLimit, EnvLoopLimit)
+	out := fmt.Appendf(nil, serveCore, file.Name.Name, EnvServe, EnvActive, EnvHitLimit, EnvLoopLimit, EnvFlush)
 	if ownMain {
 		out = fmt.Appendf(out, serveValue, EnvServe)
 	} else {
@@ -241,6 +247,9 @@ func _gomagiServeRun(m *_gomagiTesting.M) int {
 			_ = _gomagiFlag.Set("test.testlogfile", req.Log)
 		}
 		code := m.Run()
+		if req.Log != "" {
+			_ = _gomagiServeOS.Getenv(%[6]q + _gomagiStrings.Repeat("x", 8192))
+		}
 		_gomagiFmt.Fprintf(out, "\n%%s %%d %%d\n", token, code, _gomagiHits.Load())
 	}
 }

@@ -190,6 +190,11 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 	mark := markSched(w.cmd.Process.Pid)
 	start := time.Now()
 	if _, err := w.in.Write(append(line, '\n')); err != nil {
+		// The worker ended before this run. A process it left can hold
+		// its output open, as after a run that ended it.
+		if err := w.drain(); err != nil {
+			return Result{}, 0, false, err
+		}
 		return w.ended(start, false)
 	}
 	limit := time.NewTimer(timeout)

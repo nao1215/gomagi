@@ -378,6 +378,7 @@ func Run(ctx context.Context, o Options) ([]Package, error) {
 	if err := r.openCache(ctx); err != nil {
 		return nil, err
 	}
+	r.ownWork(tmp, tests)
 	sites := make([][]mutant.Site, len(pkgs))
 	for i := range pkgs {
 		sites[i] = r.shard(pkgs[i].Sites, pkgs[i].ImportPath)
@@ -412,6 +413,16 @@ func loadPackages(ctx context.Context, o Options, keep load.Filter) ([]load.Pack
 		}
 	}()
 	return load.Packages(ctx, o.Dir, o.Patterns, o.Tags, keep)
+}
+
+// ownWork counts the two work directories as gomagi's own. With the
+// temporary directory inside a package they are no part of that package.
+func (r *runner) ownWork(dirs ...string) {
+	for _, dir := range dirs {
+		if dir = resolved(dir); dir != "" {
+			r.own = append(r.own, dir)
+		}
+	}
 }
 
 // workDirs makes the two directories of a run in the temporary directory:
@@ -871,6 +882,13 @@ func (r *runner) pkg(ctx context.Context, p *load.Package, sites []mutant.Site, 
 		}
 		u.inputs = cached.Inputs
 	}
+	// The binaries and profiles of a package go once it is done, so a run
+	// holds those of the packages under way and not of every one so far.
+	defer func() {
+		if u.work != "" {
+			_ = gotool.RemoveAll(u.work) //nolint:errcheck // the work directory is removed at the end anyway.
+		}
+	}()
 	res, err := r.run(ctx, p, u, res, index)
 	// The serving processes end before the result is stored: what their
 	// tests read is in their logs.
@@ -3298,7 +3316,7 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 	if res.Status != Killed {
 		return true, nil
 	}
-	if ok, err := r.passTogether(ctx, u, g); err != nil || ok {
+	if ok, err := r.killedTogether(ctx, u, g, run); err != nil || ok {
 		return true, err
 	}
 	*res = before
@@ -3322,6 +3340,22 @@ func (r *runner) covering(ctx context.Context, u *unit, res *Mutant, g []int, bi
 	}
 	return false, nil
 }
+
+// killedTogether reports whether the kill of run, which ran the tests g
+// together, stands without running each alone: the tests pass together
+// without a mutant. A mutant that ends the process, as one that panics
+// does, ends it in the first test that reaches it. --matrix names every
+// test that kills, so there each test runs alone.
+func (r *runner) killedTogether(ctx context.Context, u *unit, g []int, run gotool.Result) (bool, error) {
+	if r.opts.Matrix && run.ExitCode != failExit {
+		return false, nil
+	}
+	return r.passTogether(ctx, u, g)
+}
+
+// failExit is the status of a test binary whose tests ran to the end and
+// failed.
+const failExit = 1
 
 // killedAlone reports whether run, whose arguments were last, is a kill by
 // one test run alone. Every covering test passes alone without a mutant,
@@ -3968,6 +4002,7 @@ func (u *unit) servedLog(log string, mutant int) {
 	u.inputsMu.Lock()
 	defer u.inputsMu.Unlock()
 	if err == nil {
+		got.Getenv = slices.DeleteFunc(got.Getenv, func(name string) bool { return strings.HasPrefix(name, schemata.EnvFlush) })
 		u.inputs.add(got, u.pkg.ModuleDir)
 		return
 	}
