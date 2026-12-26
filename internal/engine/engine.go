@@ -770,6 +770,9 @@ type unit struct {
 	mutantKeys    map[int]string
 	mutantSites   map[int]int
 	reusedEntries map[int]mutantEntry
+	// leftOut holds, by key, the stored outcomes of the mutants a run of
+	// one shard or of the lines of a diff does not run.
+	leftOut map[string]mutantEntry
 	// aloneKills marks, by mutant ID and under aloneMu, the kills that
 	// stood by the failing tests run alone.
 	aloneMu    sync.Mutex
