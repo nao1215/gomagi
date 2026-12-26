@@ -186,8 +186,20 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	if toolKilled(out) {
 		return fmt.Errorf("run go test -c: a tool of the build was killed, as the kernel does when memory runs out: %s", strings.TrimSpace(string(out)))
 	}
+	if diskFull(out) {
+		return fmt.Errorf("run go test -c: the disk is full: %s", strings.TrimSpace(string(out)))
+	}
 	return &BuildError{Output: string(out), Errors: parseCompileErrors(o.ModuleDir, out)}
 }
+
+// diskFull reports whether out, the output of a failed build, says that a
+// file could not be written for lack of room. Such a build says nothing
+// about the code either.
+func diskFull(out []byte) bool {
+	return noRoom.Match(out)
+}
+
+var noRoom = regexp.MustCompile(`(?m): (no space left on device|There is not enough space on the disk\.)\s*$`)
 
 // buildTemp returns the setting that has the go command build beside
 // output, in gomagi's work directory. The go command removes the directory

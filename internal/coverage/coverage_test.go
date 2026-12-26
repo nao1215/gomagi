@@ -266,3 +266,21 @@ func TestRunsAddsTheCountsOfEveryProcess(t *testing.T) {
 		t.Errorf("by the anchor: Runs = %d, want 5", runs)
 	}
 }
+
+// TestParseEachTakesAFileNamedByItsPath: a command built from named files,
+// as go run main.go builds it, writes the path of each file where a
+// package writes its import path.
+func TestParseEachTakesAFileNamedByItsPath(t *testing.T) {
+	t.Parallel()
+	dir := filepath.FromSlash("/src/cmd")
+	file := filepath.Join(dir, "main.go")
+	for name, dir := range map[string]string{file: dir, `C:\src\cmd\main.go`: `C:\src\cmd`} {
+		got, err := ParseEach([]byte("mode: set\n"+name+":3.13,5.2 1 1\n"), map[string]string{"example.com/cmd": dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := got["example.com/cmd"].Runs(name, Pos{Line: 4, Column: 2}, Pos{}); n != 1 {
+			t.Errorf("%s:4 ran %d times, want 1", name, n)
+		}
+	}
+}

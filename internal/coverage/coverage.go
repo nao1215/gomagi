@@ -113,6 +113,22 @@ func (e Executed) Ran(file string, fn func(start, end Pos)) {
 	}
 }
 
+// locate returns the package and the path of the file that a profile names
+// file. A package names its files by import path. A command built from
+// named files, as go run main.go builds it, names them by their path, and
+// byDir maps the directory of such a file to its package.
+func locate(file string, dirs, byDir map[string]string) (importPath, abs string, ok bool) {
+	if dir, ok := dirs[path.Dir(file)]; ok {
+		return path.Dir(file), filepath.Join(dir, path.Base(file)), true
+	}
+	i := strings.LastIndexAny(file, `/\`)
+	if i < 0 {
+		return "", "", false
+	}
+	importPath, ok = byDir[file[:i]]
+	return importPath, file, ok
+}
+
 // Parse reads a profile written by -test.coverprofile. Only blocks of the
 // package importPath, whose files live in dir, are kept.
 func Parse(profile []byte, importPath, dir string) (Executed, error) {
@@ -129,6 +145,10 @@ func ParseEach(profile []byte, dirs map[string]string) (map[string]Executed, err
 	for importPath := range dirs {
 		each[importPath] = Executed{}
 	}
+	byDir := make(map[string]string, len(dirs))
+	for importPath, dir := range dirs {
+		byDir[dir] = importPath
+	}
 	sc := bufio.NewScanner(bytes.NewReader(profile))
 	sc.Buffer(make([]byte, 0, 64*1024), 1<<20)
 	for sc.Scan() {
@@ -136,13 +156,16 @@ func ParseEach(profile []byte, dirs map[string]string) (map[string]Executed, err
 		if text == "" || strings.HasPrefix(text, "mode:") {
 			continue
 		}
-		file, block, ok := strings.Cut(text, ":")
-		if !ok {
+		// The block follows the last colon: a path on Windows has one of
+		// its own.
+		i := strings.LastIndexByte(text, ':')
+		if i < 0 {
 			return nil, fmt.Errorf("coverage profile: malformed line %q", text)
 		}
+		file, block := text[:i], text[i+1:]
 		// A block of another package, or a name that is no Go file, such as
 		// "p/." from a damaged profile, is not one of the packages' files.
-		dir, ok := dirs[path.Dir(file)]
+		importPath, abs, ok := locate(file, dirs, byDir)
 		if !ok || !strings.HasSuffix(file, ".go") {
 			continue
 		}
@@ -151,8 +174,7 @@ func ParseEach(profile []byte, dirs map[string]string) (map[string]Executed, err
 			return nil, err
 		}
 		b.Count = count
-		abs := filepath.Join(dir, path.Base(file))
-		executed := each[path.Dir(file)]
+		executed := each[importPath]
 		executed[abs] = append(executed[abs], b)
 	}
 	if err := sc.Err(); err != nil {

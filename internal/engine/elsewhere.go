@@ -234,7 +234,7 @@ func (r *runner) measureTester(ctx context.Context, path string, execs bool) {
 	}
 	// Every package has finished, so its notes go out at once.
 	u := &unit{rank: len(r.loaded), pool: r.pool, stall: r.stall, pkg: p, original: map[string]string{}, narrowed: r.opts.Include != nil}
-	u.work = filepath.Join(r.tmp, "tester"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
+	u.work = testerWork(r.tmp, elsewhereSeq.Add(1))
 	if err := os.MkdirAll(u.work, 0o750); err != nil {
 		return
 	}
@@ -537,6 +537,19 @@ func (r *runner) addPairs(byTester map[string][]elsewherePair, i int, linked []g
 	}
 }
 
+// guardWork is the directory under tmp for the copies of the files of
+// group g's package. It is apart from testerWork, which a measurement
+// removes when it is done.
+func guardWork(tmp string, g int) string {
+	return filepath.Join(tmp, "guard"+strconv.Itoa(g))
+}
+
+// testerWork is the work directory under tmp of the measurement numbered
+// seq of a tester.
+func testerWork(tmp string, seq int64) string {
+	return filepath.Join(tmp, "tester"+strconv.FormatInt(seq, 10))
+}
+
 // runPairs runs the pairs of byTester, a group per package whose tests
 // run, groups in the order given. The groups go side by side, each running
 // the survivors of one package at a time: the guard of a directory must not
@@ -548,7 +561,7 @@ func (r *runner) runPairs(ctx context.Context, results []Package, groups []strin
 		// What the tests of the group's package write into its directory
 		// goes when the group is done, from the runs that measure them on.
 		t := pairs[0].t
-		guard, err := r.guardDir(filepath.Join(r.tmp, "tester"+strconv.Itoa(g)), t.Dir, t.ImportPath)
+		guard, err := r.guardDir(guardWork(r.tmp, g), t.Dir, t.ImportPath)
 		if err == nil {
 			r.measureTester(ctx, groups[g], byTester[groups[g]][0].t.Execs)
 		}
