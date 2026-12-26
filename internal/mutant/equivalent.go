@@ -510,16 +510,17 @@ func (f *finder) zeroOrNone(e ast.Expr) bool {
 	return v != nil && constant.Compare(v, token.EQL, constant.MakeInt64(0))
 }
 
-// ownVar reports whether e names a variable of a function. A write of the
-// value a variable of the package holds already is one more write for the
-// race detector to see.
+// ownVar reports whether e names a variable of a function that no
+// function literal uses and whose address is not taken. A write of the
+// value a variable holds already is one more write for the race detector
+// to see, in a variable of the package or one another goroutine can reach.
 func (f *finder) ownVar(e ast.Expr) bool {
 	id, ok := ast.Unparen(e).(*ast.Ident)
 	if !ok {
 		return false
 	}
-	v, ok := f.info.Uses[id].(*types.Var)
-	return ok && v.Pkg() != nil && v.Parent() != v.Pkg().Scope()
+	obj := f.info.Uses[id]
+	return obj != nil && f.local(obj) && !f.facts().exposed[obj]
 }
 
 // tieReturns reports whether stmt, an if of n under the nodes of stack,

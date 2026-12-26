@@ -827,6 +827,23 @@ func copied(s, u string, n int) string {
 	}
 	return u
 }
+
+func shared(n int) int {
+	done := make(chan int)
+	go func() { done <- n }()
+	if n > 10 {
+		n = 10
+	}
+	return <-done + n
+}
+
+func pointed(s string, n int) *string {
+	p := &s
+	if len(s) > n {
+		s = s[:n]
+	}
+	return p
+}
 `
 	want := map[int]string{
 		6:  "<=",
@@ -857,6 +874,10 @@ func copied(s, u string, n int) string {
 		131: "<= >=",
 		138: "<= >=",
 		145: "<= >=",
+		// A function literal or a pointer lets another goroutine read
+		// the variable, and the race detector then sees the write.
+		154: "<= >=",
+		162: "<= >=",
 	}
 	got := lineMutants(t, src, ConditionalsBoundary, ConditionalsNegation)
 	for line, tos := range want {
