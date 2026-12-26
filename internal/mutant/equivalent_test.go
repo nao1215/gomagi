@@ -1204,3 +1204,34 @@ func f(name string, x int, y float64) (string, int, int, float64, int) {
 		t.Errorf("line 10 has %v, and ^= is the same program there", got[10])
 	}
 }
+
+// TestFindLeavesOutOrAndXorOfBitsThatDoNotMeet: where no bit can be set on
+// both sides, | and ^ give the same number, as when bytes are packed into
+// a word. Sides that may share a bit keep the mutant.
+func TestFindLeavesOutOrAndXorOfBitsThatDoNotMeet(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(b []byte, x, y int, u, v uint8, w int8) (uint16, int, int, uint32, uint8, uint16, uint32, int, int) {
+	p := uint16(b[0])<<8 | uint16(b[1])
+	q := int(b[0])<<8 | int(b[1])
+	r := int(u>>4) | int(v)<<8 + y*0
+	s := uint32(u)<<4 | uint32(v)
+	t := u | v
+	k := uint16(b[0])<<8 ^ uint16(b[1])
+	l := uint32(u)<<24 | uint32(v)<<16 | uint32(b[0])<<8 | uint32(b[1])
+	m := int(w) | int(u)<<8
+	n := x<<8 | int(u)
+	return p, q, r, s, t, k, l, m, n
+}
+`
+	got := lineMutants(t, src, ReplaceBitwise)
+	for line, same := range map[int]bool{4: true, 5: true, 6: true, 7: false, 8: false, 10: true, 11: false, 12: true} {
+		if slices.Contains(got[line], "^") == same {
+			t.Errorf("line %d has %v, and ^ is the same program there: %v", line, got[line], same)
+		}
+	}
+	if slices.Contains(got[9], "|") {
+		t.Errorf("line 9 has %v, and | is the same program there", got[9])
+	}
+}

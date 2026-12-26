@@ -39,18 +39,7 @@ func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 			return to == token.QUO || to == token.REM
 		})
 	}
-	var classes [][]token.Token
-	switch {
-	case isComparison(op):
-		classes = f.sameComparisons(x, y)
-	case f.usesIota(y):
-		// The value go/types holds for y is the one of the last constant
-		// that repeats it, and the others have their own.
-	case f.constantInt(y, 0) && integer(f.info.TypeOf(x)) && slices.Contains(zeroIdentities, op):
-		classes = [][]token.Token{zeroIdentities}
-	case f.constantInt(y, 1) && realNumber(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
-		classes = [][]token.Token{oneIdentities}
-	}
+	classes := f.sameClasses(x, y, op)
 	for _, same := range classes {
 		// The operator stands for its class, and otherwise the first
 		// mutant of a kind the run makes does.
@@ -66,6 +55,26 @@ func (f *finder) dropSame(s *Site, x, y ast.Expr, op token.Token) {
 			return false
 		})
 	}
+}
+
+// sameClasses returns the groups of operators that give the same program
+// between x and y, where op stands.
+func (f *finder) sameClasses(x, y ast.Expr, op token.Token) [][]token.Token {
+	switch {
+	case isComparison(op):
+		return f.sameComparisons(x, y)
+	case f.usesIota(y):
+		// The value go/types holds for y is the one of the last constant
+		// that repeats it, and the others have their own.
+	case f.constantInt(y, 0) && integer(f.info.TypeOf(x)) && slices.Contains(zeroIdentities, op):
+		return [][]token.Token{zeroIdentities}
+	case f.constantInt(y, 1) && realNumber(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
+		return [][]token.Token{oneIdentities}
+	case (op == token.OR || op == token.XOR) && !f.usesIota(x) && f.bitsOf(x)&f.bitsOf(y) == 0:
+		// No bit is set on both sides, so | and ^ set the same ones.
+		return [][]token.Token{{token.OR, token.XOR}}
+	}
+	return nil
 }
 
 // usesIota reports whether e reads iota, the counter of a constant
@@ -426,6 +435,128 @@ func (f *finder) dropTie(s *Site, n *ast.BinaryExpr, stack []ast.Node) {
 		return
 	}
 	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return OperatorOf(m.To) == to })
+}
+
+// bitsOf returns the bits that the integer e may have set, as a number of
+// 64 bits, and all of them when it cannot tell. It follows constants,
+// unsigned types, conversions, shifts by a constant and the bitwise
+// operators: uint16(b[0])<<8 has the bits of 0xff00.
+func (f *finder) bitsOf(e ast.Expr) uint64 {
+	e = ast.Unparen(e)
+	tv := f.info.Types[e]
+	b, ok := basicOf(tv.Type)
+	if !ok || b.Info()&types.IsInteger == 0 {
+		return ^uint64(0)
+	}
+	if tv.Value != nil {
+		if v, exact := constant.Uint64Val(constant.ToInt(tv.Value)); exact {
+			return v
+		}
+		return ^uint64(0)
+	}
+	all := ^uint64(0)
+	if b.Info()&types.IsUnsigned != 0 {
+		all = lowBits(widthOf(b))
+	}
+	switch e := e.(type) {
+	case *ast.BinaryExpr:
+		return all & f.bitsOfBinary(e, b)
+	case *ast.CallExpr:
+		if len(e.Args) == 1 && f.info.Types[e.Fun].IsType() {
+			return all & f.widened(e.Args[0])
+		}
+	}
+	return all
+}
+
+// bitsOfBinary returns the bits that the operation e of type b may set.
+func (f *finder) bitsOfBinary(e *ast.BinaryExpr, b *types.Basic) uint64 {
+	switch e.Op {
+	case token.AND:
+		return f.bitsOf(e.X) & f.bitsOf(e.Y)
+	case token.OR, token.XOR:
+		return f.bitsOf(e.X) | f.bitsOf(e.Y)
+	case token.AND_NOT:
+		return f.bitsOf(e.X)
+	case token.SHL, token.SHR:
+		count, exact := constant.Uint64Val(constant.ToInt(f.valueOf(e.Y)))
+		if !exact || count > 63 {
+			break
+		}
+		m := f.bitsOf(e.X)
+		if e.Op == token.SHL {
+			return m << count
+		}
+		// A negative number shifts its sign in from the left.
+		if b.Info()&types.IsUnsigned != 0 || m&^lowBits(signedWidth(b)-1) == 0 {
+			return m >> count
+		}
+	default:
+	}
+	return ^uint64(0)
+}
+
+// valueOf returns the constant of e, or an unknown value.
+func (f *finder) valueOf(e ast.Expr) constant.Value {
+	if v := f.info.Types[e].Value; v != nil {
+		return v
+	}
+	return constant.MakeUnknown()
+}
+
+// widened returns the bits of arg once converted to another integer type.
+// A number that may be negative fills a wider type with its sign.
+func (f *finder) widened(arg ast.Expr) uint64 {
+	from, ok := basicOf(f.info.TypeOf(arg))
+	if !ok || from.Info()&types.IsInteger == 0 {
+		return ^uint64(0)
+	}
+	m := f.bitsOf(arg)
+	if from.Info()&types.IsUnsigned == 0 && m&^lowBits(signedWidth(from)-1) != 0 {
+		return ^uint64(0)
+	}
+	return m
+}
+
+// basicOf returns the basic type under t.
+func basicOf(t types.Type) (*types.Basic, bool) {
+	if t == nil {
+		return nil, false
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	return b, ok
+}
+
+// widthOf returns the bits of the integer type b, 64 for int, uint and
+// uintptr, which have no fewer bits on any platform that has more.
+func widthOf(b *types.Basic) uint {
+	switch b.Kind() {
+	case types.Int8, types.Uint8:
+		return 8
+	case types.Int16, types.Uint16:
+		return 16
+	case types.Int32, types.Uint32:
+		return 32
+	default:
+		return 64
+	}
+}
+
+// signedWidth returns the bits of the signed type b, and 32 for int, whose
+// sign is its bit 31 where it has no more.
+func signedWidth(b *types.Basic) uint {
+	if b.Kind() == types.Int {
+		return 32
+	}
+	return widthOf(b)
+}
+
+// lowBits returns a number with its n lowest bits set.
+func lowBits(n uint) uint64 {
+	if n >= 64 {
+		return ^uint64(0)
+	}
+	return 1<<n - 1
 }
 
 // zeroJoins are the operators that give y for a zero x of an integer: x + y,
