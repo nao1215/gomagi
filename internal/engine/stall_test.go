@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -84,5 +85,22 @@ func TestStallWatchWritesTheNoteAndStops(t *testing.T) {
 	case <-returned:
 	case <-time.After(10 * time.Second):
 		t.Fatal("watch did not return after done closed")
+	}
+}
+
+// TestCountedNotesEachMutantOfACheck: --verify builds mutants one at a time
+// after the shared run, thousands of them in a large package. Each that
+// ends is a mutant that finished, or the run looks stalled for as long as
+// the check takes.
+func TestCountedNotesEachMutantOfACheck(t *testing.T) {
+	t.Parallel()
+	start := time.Now().Add(-2 * stallAfter)
+	r := &runner{stall: newStall(start)}
+	run := r.counted(func(context.Context, *unit, int, job) (Mutant, error) { return Mutant{}, nil })
+	if _, err := run(context.Background(), nil, 0, job{}); err != nil {
+		t.Fatal(err)
+	}
+	if line, ok := r.stall.check(time.Now()); ok {
+		t.Errorf("a note right after a checked mutant ended: %q", line)
 	}
 }
