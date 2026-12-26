@@ -47,10 +47,10 @@ func (b span) contains(p Pos) bool {
 // the count is that of the block holding the statement at anchor.
 func (e Executed) Runs(file string, p, anchor Pos) int64 {
 	inBlock := false
-	for _, b := range e[file] {
+	for i, b := range e[file] {
 		if b.contains(p) {
 			if b.Count > 0 {
-				return b.Count
+				return b.Count + again(e[file][i+1:], b)
 			}
 			inBlock = true
 		}
@@ -58,12 +58,24 @@ func (e Executed) Runs(file string, p, anchor Pos) int64 {
 	if inBlock {
 		return 0
 	}
-	for _, b := range e[file] {
+	for i, b := range e[file] {
 		if b.Count > 0 && b.contains(anchor) {
-			return b.Count
+			return b.Count + again(e[file][i+1:], b)
 		}
 	}
 	return 0
+}
+
+// again returns how often the block b ran by the counts in rest, where a
+// process that the tests started wrote its own count of the block.
+func again(rest []span, b span) int64 {
+	var n int64
+	for _, o := range rest {
+		if o.Start == b.Start && o.End == b.End {
+			n += o.Count
+		}
+	}
+	return n
 }
 
 // FirstIn returns how many times the block that starts first between from

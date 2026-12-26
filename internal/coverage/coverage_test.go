@@ -247,3 +247,22 @@ func TestParseEachSplitsThePackages(t *testing.T) {
 		t.Error("ParseEach returned a package it was not asked for")
 	}
 }
+
+// TestRunsAddsTheCountsOfEveryProcess: a test and a process it starts each
+// write their counts of one block, and the code ran as often as both say.
+func TestRunsAddsTheCountsOfEveryProcess(t *testing.T) {
+	t.Parallel()
+	dir := filepath.FromSlash("/src/calc")
+	file := filepath.Join(dir, "calc.go")
+	both := "mode: count\nexample.com/calc/calc.go:3.24,3.40 1 1\nexample.com/calc/calc.go:3.24,3.40 1 1100000\nexample.com/calc/calc.go:5.1,5.9 1 2\nexample.com/calc/calc.go:5.1,5.9 1 3\n"
+	got, err := Parse([]byte(both), "example.com/calc", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runs := got.Runs(file, Pos{3, 30}, Pos{3, 30}); runs != 1100001 {
+		t.Errorf("inside the block: Runs = %d, want 1100001", runs)
+	}
+	if runs := got.Runs(file, Pos{4, 1}, Pos{5, 2}); runs != 5 {
+		t.Errorf("by the anchor: Runs = %d, want 5", runs)
+	}
+}
