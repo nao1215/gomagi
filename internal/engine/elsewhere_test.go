@@ -992,14 +992,26 @@ func TestNext(t *testing.T) {
 	}
 }
 
+func TestNextAgain(t *testing.T) { TestNext(t) }
+
 func TestWalk(t *testing.T) {
 	for i := 0; i < 3; i = Next(i) {
 	}
 }
+
+func TestWalkBeside(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < 3; i = Next(i) {
+		}
+		close(done)
+	}()
+	<-done
+}
 `)
-	for _, o := range []Options{{}, {Matrix: true}} {
-		got, _ := runElsewhereIn(t, dir, o)
-		want := map[string]string{"3:33 ARITHMETIC_BASE -": "KILLED  TestNext"}
+	for o, killers := range map[*Options]string{{}: "TestNext", {Matrix: true}: "TestNext,TestNextAgain"} {
+		got, _ := runElsewhereIn(t, dir, *o)
+		want := map[string]string{"3:33 ARITHMETIC_BASE -": "KILLED  " + killers}
 		if !maps.Equal(got, want) {
 			t.Errorf("matrix %v: got %v, want %v", o.Matrix, got, want)
 		}
@@ -1082,10 +1094,87 @@ func TestCLI(t *testing.T) {
 }
 `)
 	limit := filepath.Join(dir, "limit", "limit.go")
-	got, _ := runElsewhereIn(t, dir, Options{Include: func(file string, _ int) bool { return file == limit }})
+	only := Options{Include: func(file string, _ int) bool { return file == limit }}
+	got, _ := runElsewhereIn(t, dir, only)
 	want := map[string]string{"3:32 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/cmd TestCLI"}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
+	}
+
+	// A test that skips alone runs the command only in the whole suite.
+	write(t, filepath.Join(dir, "cmd", "main_test.go"), `package main
+
+import (
+	"os/exec"
+	"testing"
+)
+
+var ready bool
+
+func TestPrepare(t *testing.T) { ready = true }
+
+func TestCLI(t *testing.T) {
+	if !ready {
+		t.Skip("needs TestPrepare")
+	}
+	out, err := exec.Command("go", "run", ".").Output()
+	if err != nil || string(out) != "3\n" {
+		t.Fatal(string(out), err)
+	}
+}
+`)
+	got, _ = runElsewhereIn(t, dir, only)
+	if !maps.Equal(got, want) {
+		t.Errorf("with a test that skips alone: got %v, want %v", got, want)
+	}
+}
+
+// TestRunCountsTheRunsOfACommandTheTestsBuild: the command runs the line
+// of the mutant more than a million times. Measured with the go command's
+// default coverage, which only says that a line ran, gomagi took it for one
+// run, and the guard of endless loops then stopped the command and failed
+// its test: a kill of a mutant that changes nothing.
+func TestRunCountsTheRunsOfACommandTheTestsBuild(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/elsewhere\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "limit", "limit.go"), "package limit\n\nfunc Add(x, y int) int { return x + y }\n")
+	write(t, filepath.Join(dir, "cmd", "main.go"), `package main
+
+import (
+	"fmt"
+
+	"example.com/elsewhere/limit"
+)
+
+func main() {
+	n := 2
+	for range 1_000_001 {
+		n = limit.Add(n, 0)
+	}
+	fmt.Println(n)
+}
+`)
+	write(t, filepath.Join(dir, "cmd", "main_test.go"), `package main
+
+import (
+	"os/exec"
+	"testing"
+)
+
+func TestCLI(t *testing.T) {
+	out, err := exec.Command("go", "run", ".").Output()
+	if err != nil || string(out) != "2\n" {
+		t.Fatal(string(out), err)
+	}
+}
+`)
+	limit := filepath.Join(dir, "limit", "limit.go")
+	for _, o := range []Options{{}, {Include: func(file string, _ int) bool { return file == limit }}} {
+		got, _ := runElsewhereIn(t, dir, o)
+		if status := got["3:35 ARITHMETIC_BASE -"]; strings.HasPrefix(status, "KILLED") || status == "" {
+			t.Errorf("narrowed %v: got %v, want a mutant that is not killed", o.Include != nil, got)
+		}
 	}
 }
 

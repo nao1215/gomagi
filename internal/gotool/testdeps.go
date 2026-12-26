@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -18,13 +19,18 @@ type TestDeps struct {
 	// Deps are the import paths of every package the test binary links,
 	// the package itself included.
 	Deps []string
+	// Execs says that the package, its tests or a package of the patterns
+	// that the binary links imports os/exec, so its tests may start a
+	// process. Deps does not tell: every test binary links os/exec through
+	// the testing package.
+	Execs bool
 }
 
 // ListTestDeps returns the packages that patterns name, resolved from dir
 // with the given build tags, that have tests, and what each test binary
 // links.
 func ListTestDeps(ctx context.Context, dir string, patterns []string, tags string) ([]TestDeps, error) {
-	args := []string{"list", "-e", "-test", "-f", "{{if .ForTest}}{{else if .Module}}{{.ImportPath}}\t{{.Dir}}\t{{.Module.Dir}}\t{{join .Deps \",\"}}{{end}}"}
+	args := []string{"list", "-e", "-test", "-f", "{{if .ForTest}}{{else if .Module}}{{.ImportPath}}\t{{.Dir}}\t{{.Module.Dir}}\t{{join .Deps \",\"}}\t{{join .Imports \",\"}},{{join .TestImports \",\"}},{{join .XTestImports \",\"}}{{end}}"}
 	if tags != "" {
 		args = append(args, "-tags", tags)
 	}
@@ -42,15 +48,21 @@ func ListTestDeps(ctx context.Context, dir string, patterns []string, tags strin
 // those of test binaries, whose import path ends in ".test".
 func parseTestDeps(out []byte) []TestDeps {
 	var list []TestDeps
+	// execs holds the packages that import os/exec, their tests counted.
+	execs := map[string]bool{}
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(nil, 1<<24)
 	for sc.Scan() {
 		fields := strings.Split(sc.Text(), "\t")
-		if len(fields) != 4 {
+		if len(fields) != 5 {
 			continue
 		}
 		path, ok := strings.CutSuffix(fields[0], ".test")
 		if !ok {
+			if slices.Contains(strings.Split(fields[4], ","), "os/exec") {
+				name, _, _ := strings.Cut(fields[0], " ")
+				execs[name] = true
+			}
 			continue
 		}
 		var deps []string
@@ -64,6 +76,9 @@ func parseTestDeps(out []byte) []TestDeps {
 			deps = append(deps, d)
 		}
 		list = append(list, TestDeps{ImportPath: path, Dir: fields[1], ModuleDir: fields[2], Deps: deps})
+	}
+	for i := range list {
+		list[i].Execs = execs[list[i].ImportPath] || slices.ContainsFunc(list[i].Deps, func(d string) bool { return execs[d] })
 	}
 	return list
 }

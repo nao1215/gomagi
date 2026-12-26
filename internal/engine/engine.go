@@ -10,6 +10,7 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -1734,7 +1735,7 @@ func (r *runner) coverStarted(ctx context.Context, u *unit, covdata string, mu *
 		if err := os.MkdirAll(children, 0o750); err != nil {
 			return err
 		}
-		flags := strings.TrimSpace(os.Getenv("GOFLAGS") + " -cover")
+		flags := gotool.WithCover(os.Getenv("GOFLAGS"))
 		release := r.hold(false)
 		res, err := u.execute(ctx, gotool.Run{
 			Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children, "GOFLAGS=" + flags}, TempRoot: r.tests,
@@ -2342,43 +2343,71 @@ func failedByTests(res gotool.Result) bool {
 		res.ExitCode != schemata.ExitEndless && res.ExitCode != schemata.ExitMemory
 }
 
-// killsAlone runs each of the tests that failed in first, a run that a
-// guard or the clock then ended, alone with j's mutant, in the order they
-// ran, and returns the first run that fails by its test. A flaky test is
-// left out: its kill counts only by the repeats of an unsure test.
+// killsAlone runs each of the tests that failed in first, a run that the
+// guard of endless loops then ended, alone with j's mutant, in the order
+// they ran, and returns the first run that fails by its test and passes
+// without the mutant. --matrix names every test that kills, so there all of
+// them run. A flaky test is left out: its kill counts only by the repeats
+// of an unsure test. A run the clock ended is left as it is, since each of
+// its tests could wait as long again.
 func (r *runner) killsAlone(ctx context.Context, u *unit, run gotool.Run, parts int, j job, first gotool.Result) (gotool.Result, []string, bool, error) {
-	if !stoppedAfterFailing(first) {
-		return gotool.Result{}, nil, false, nil
-	}
+	var kill gotool.Result
+	var args, killers []string
 	for _, name := range failedBefore(first) {
 		if u.isFlaky(name) {
 			continue
 		}
 		alone := u.failingAlone(run, []string{name})
 		res, err := r.execute(ctx, u, alone, parts, j.m.ID)
-		if err != nil || failedByTests(res) {
-			return res, alone.Args, err == nil, err
+		if err != nil {
+			return res, alone.Args, false, err
+		}
+		if !failedByTests(res) {
+			continue
+		}
+		// The name is one the output gave, and the test may need another
+		// to pass at all.
+		if passed, err := r.passWithout(ctx, u, run, parts, alone.Args); err != nil || !passed {
+			if err != nil {
+				return res, alone.Args, false, err
+			}
+			continue
+		}
+		if killers == nil {
+			kill, args = res, alone.Args
+		}
+		killers = append(killers, res.Failed...)
+		if !r.opts.Matrix {
+			break
 		}
 	}
-	return gotool.Result{}, nil, false, nil
+	kill.Failed = killers
+	return kill, args, len(killers) > 0, nil
 }
 
-// failedBefore returns the tests of res that failed before the stop. The
-// guard of endless loops fails the test it stops, the last one, which would
-// only loop again alone. The clock names no test.
+// endlessNote starts the line the guard of endless loops writes before it
+// ends the process.
+const endlessNote = "gomagi: the mutant ran more than "
+
+// failedBefore returns the tests of res that failed before the guard of
+// endless loops ended it, and none when it did not. The guard fails the
+// test it stops when that test's own goroutine ran the loop, in the line
+// before its note, and that test would only loop again alone.
 func failedBefore(res gotool.Result) []string {
-	if res.ExitCode == schemata.ExitEndless {
-		return res.Failed[:len(res.Failed)-1]
+	if res.ExitCode != schemata.ExitEndless || res.OutOfMemory {
+		return nil
 	}
-	return res.Failed
-}
-
-// stoppedAfterFailing reports whether a guard or the clock ended res after
-// some of its tests had failed, as a run that does not stop at the first
-// failure can: a later test then loops or blocks under the same mutant.
-func stoppedAfterFailing(res gotool.Result) bool {
-	return len(res.Failed) > 0 && !res.OutOfMemory && res.ExitCode != schemata.ExitMemory &&
-		(res.TimedOut || res.ExitCode == schemata.ExitEndless)
+	before, _, found := bytes.Cut(res.Output, []byte(endlessNote))
+	if !found {
+		return res.Failed
+	}
+	lines := bytes.Split(bytes.TrimRight(before, "\n"), []byte("\n"))
+	last, ok := bytes.CutPrefix(bytes.TrimSpace(lines[len(lines)-1]), []byte("--- FAIL: "))
+	if !ok {
+		return res.Failed
+	}
+	stopped, _, _ := strings.Cut(string(last), " ")
+	return slices.DeleteFunc(slices.Clone(res.Failed), func(name string) bool { return name == stopped })
 }
 
 // markFlaky adds names to the flaky tests of u.
@@ -3086,11 +3115,11 @@ func (r *runner) runAgain(ctx context.Context, u *unit, cases []*difference) err
 		for _, c := range open {
 			js = append(js, c.j)
 		}
-		sa, err := r.runEach(ctx, u, js, r.alone)
+		sa, err := r.runEach(ctx, u, js, r.counted(r.alone))
 		if err != nil {
 			return err
 		}
-		ra, err := r.runEach(ctx, u, js, r.rebuilt)
+		ra, err := r.runEach(ctx, u, js, r.counted(r.rebuilt))
 		if err != nil {
 			return err
 		}

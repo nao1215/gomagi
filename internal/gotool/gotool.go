@@ -97,6 +97,14 @@ func coverMode(flags string) string {
 	return "count"
 }
 
+// WithCover returns the GOFLAGS value flags with what makes every build of
+// the go command count the runs of each line, in the mode gomagi's own
+// coverage build has. The go command's default mode only says that a line
+// ran.
+func WithCover(flags string) string {
+	return strings.TrimSpace(flags + " -cover -covermode=" + coverMode(flags))
+}
+
 // WriteOverlay writes o as a go command overlay file at path.
 func WriteOverlay(path string, o Overlay) error {
 	b, err := json.Marshal(struct {

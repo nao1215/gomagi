@@ -162,7 +162,7 @@ func failed(ctx context.Context, pkgs []*packages.Package, dir string, patterns,
 	return fmt.Errorf("load packages: %s", strings.Join(errs, "; "))
 }
 
-// newerCommand returns, when errs has an import that could not be read and
+// newerCommand returns, when errs has an import whose form is unknown and
 // the go command (running, its GOVERSION) is of a newer Go language than
 // built, the Go that built gomagi, how to get a gomagi that reads what it
 // compiles, and "" otherwise. The go command writes the types of every
@@ -173,7 +173,9 @@ func newerCommand(errs []string, running, built string) string {
 	if have == "" || now == "" || version.Compare(now, have) <= 0 {
 		return ""
 	}
-	if !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "could not import") }) {
+	// The importer of go/types says so of a form it does not know. An
+	// import that fails for a reason of the code reads otherwise.
+	if !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "internal error in importing") }) {
 		return ""
 	}
 	return fmt.Sprintf("the go command is %s, newer than %s that built this gomagi, which cannot read the packages it compiles: install gomagi with it, as in GOTOOLCHAIN=%s go install github.com/nao1215/gomagi/cmd/gomagi@latest", running, built, running)

@@ -70,11 +70,35 @@ func (f *finder) sameClasses(x, y ast.Expr, op token.Token) [][]token.Token {
 		return [][]token.Token{zeroIdentities}
 	case f.constantInt(y, 1) && realNumber(f.info.TypeOf(x)) && slices.Contains(oneIdentities, op):
 		return [][]token.Token{oneIdentities}
-	case (op == token.OR || op == token.XOR) && !f.usesIota(x) && f.bitsOf(x)&f.bitsOf(y) == 0:
+	case (op == token.OR || op == token.XOR) && !f.usesIota(x) && f.bitsOf(x)&f.bitsOf(y) == 0 && !f.repeats(x):
 		// No bit is set on both sides, so | and ^ set the same ones.
 		return [][]token.Token{{token.OR, token.XOR}}
 	}
 	return nil
+}
+
+// repeats reports whether e is in a constant declaration that a constant
+// without a value repeats. Its names can mean other constants each time, as
+// one the group itself declares, and the type checker keeps the values of
+// the last time only.
+func (f *finder) repeats(e ast.Expr) bool {
+	found := false
+	ast.Inspect(f.file, func(n ast.Node) bool {
+		if n == nil || found || n.Pos() > e.Pos() || n.End() < e.End() {
+			return false
+		}
+		d, ok := n.(*ast.GenDecl)
+		if !ok || d.Tok != token.CONST {
+			return true
+		}
+		for _, spec := range d.Specs {
+			if v, ok := spec.(*ast.ValueSpec); ok && len(v.Values) == 0 {
+				found = true
+			}
+		}
+		return false
+	})
+	return found
 }
 
 // usesIota reports whether e reads iota, the counter of a constant

@@ -224,7 +224,7 @@ func (r *runner) reached(path string) *testerReach {
 // The survivors of the packages they link then run only the tests that
 // reach them. When the tests cannot be measured, the survivors run the
 // whole suite, as suiteJobs has them.
-func (r *runner) measureTester(ctx context.Context, path string, deps []string) {
+func (r *runner) measureTester(ctx context.Context, path string, execs bool) {
 	r.reachMu.Lock()
 	_, known := r.reach[path]
 	r.reachMu.Unlock()
@@ -254,7 +254,7 @@ func (r *runner) measureTester(ctx context.Context, path string, deps []string) 
 	if err != nil {
 		return
 	}
-	if r.measureEach(ctx, u, deps, covdata) != nil {
+	if r.measureEach(ctx, u, execs, covdata) != nil {
 		return
 	}
 	// The suite did not run on its own; the tests together stand for it.
@@ -274,7 +274,7 @@ func hasFiles(dir string) bool {
 
 // measureEach measures what each test of u reaches, alone, by the whole
 // suite, and in the commands the tests build.
-func (r *runner) measureEach(ctx context.Context, u *unit, deps []string, covdata string) error {
+func (r *runner) measureEach(ctx context.Context, u *unit, execs bool, covdata string) error {
 	var mu sync.Mutex
 	again, err := r.coverEach(ctx, u, covdata, &mu)
 	if err != nil {
@@ -286,7 +286,7 @@ func (r *runner) measureEach(ctx context.Context, u *unit, deps []string, covdat
 	if err := r.reachBySuite(ctx, u, covdata); err != nil {
 		return err
 	}
-	return r.coverBuilt(ctx, u, deps, covdata, &mu)
+	return r.coverBuilt(ctx, u, execs, covdata, &mu)
 }
 
 // coverBuilt measures what the commands that the tests of u build with the
@@ -296,20 +296,20 @@ func (r *runner) measureEach(ctx context.Context, u *unit, deps []string, covdat
 // runs once with -cover in GOFLAGS, and where a command then wrote what it
 // ran, each test is measured so, as coverStarted does for the tests that
 // start a process. A suite that does not pass so changes nothing.
-func (r *runner) coverBuilt(ctx context.Context, u *unit, deps []string, covdata string, mu *sync.Mutex) error {
-	if !slices.Contains(deps, "os/exec") {
-		// The tests start no process.
+func (r *runner) coverBuilt(ctx context.Context, u *unit, execs bool, covdata string, mu *sync.Mutex) error {
+	if !execs {
+		// Nothing of the run that the tests link imports os/exec.
 		return nil
 	}
-	children := filepath.Join(covdata, "built-suite")
+	profile, children := filepath.Join(u.work, "cover-built-suite.out"), filepath.Join(covdata, "built-suite")
 	if err := os.MkdirAll(children, 0o750); err != nil {
 		return err
 	}
-	flags := strings.TrimSpace(os.Getenv("GOFLAGS") + " -cover")
+	flags := gotool.WithCover(os.Getenv("GOFLAGS"))
 	release := r.hold(false)
 	res, err := u.execute(ctx, gotool.Run{
 		Bin: u.coverBin, Dir: u.pkg.Dir, Timeout: startTimeout, Env: []string{"GOCOVERDIR=" + children, "GOFLAGS=" + flags}, TempRoot: r.tests,
-		Args: gotool.Selection{Timeout: suiteLimit}.Args(),
+		Args: gotool.Selection{Timeout: suiteLimit, CoverProfile: profile}.Args(),
 	}, share, 0)
 	release()
 	if err != nil || !res.Passed {
@@ -321,7 +321,17 @@ func (r *runner) coverBuilt(ctx context.Context, u *unit, deps []string, covdata
 	for i := range u.starter {
 		u.starter[i] = !u.excluded[i]
 	}
-	return r.coverStarted(ctx, u, covdata, mu)
+	if err := r.coverStarted(ctx, u, covdata, mu); err != nil {
+		return err
+	}
+	// What a command ran only in the whole suite, as for a test that
+	// skips alone, runs the whole suite.
+	if b, err := readProfile(ctx, profile, children); err == nil {
+		if each, err := coverage.ParseEach(b, r.coverDirs(u)); err == nil {
+			r.addSuiteReach(u, each, true)
+		}
+	}
+	return nil
 }
 
 // warnTester sends the warnings of u, a package measured only for the
@@ -534,7 +544,7 @@ func (r *runner) runPairs(ctx context.Context, results []Package, groups []strin
 		t := pairs[0].t
 		guard, err := r.guardDir(filepath.Join(r.tmp, "tester"+strconv.Itoa(g)), t.Dir, t.ImportPath)
 		if err == nil {
-			r.measureTester(ctx, groups[g], byTester[groups[g]][0].t.Deps)
+			r.measureTester(ctx, groups[g], byTester[groups[g]][0].t.Execs)
 		}
 		for k := range pairs {
 			pr := &pairs[k]
