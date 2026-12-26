@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -730,8 +729,11 @@ func TestRunBuildsAPackageThatDeclaresAny(t *testing.T) {
 		if m.Status == Killed {
 			killed++
 		}
+		if m.Rebuilt {
+			t.Errorf("the mutant %s on line %d was built alone", m.To, m.Line)
+		}
 	}
-	if killed == 0 || strings.Contains(progress.String(), "one at a time") {
-		t.Errorf("killed %d mutants; the shared build did not hold:\n%s", killed, progress.String())
+	if killed == 0 {
+		t.Errorf("killed no mutant:\n%s", progress.String())
 	}
 }

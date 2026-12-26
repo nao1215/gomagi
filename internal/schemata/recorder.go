@@ -373,7 +373,7 @@ func _gomagiStr[T ~string](id int, x, _ T) T {
 }
 
 // _gomagiZero is x; its mutant may give another value.
-func _gomagiZero[T any](id int, x T) T {
+func _gomagiZero[T interface{}](id int, x T) T {
 	_gomagiOn(id)
 	return x
 }
@@ -386,7 +386,7 @@ func _gomagiCtx(z, b int, x _gomagiContext.Context) _gomagiContext.Context {
 }
 
 // _gomagiCall is f; its mutant calls another function.
-func _gomagiCall[F any](id int, f, g F) F {
+func _gomagiCall[F interface{}](id int, f, g F) F {
 	_gomagiOn(id)
 	return f
 }
@@ -394,7 +394,7 @@ func _gomagiCall[F any](id int, f, g F) F {
 // _gomagiEmpty is x; its mutant returns a new empty slice or map, which a
 // caller that appends to, writes to or compares x can tell apart even from
 // an empty x.
-func _gomagiEmpty[T any](id int, x T, empty func() T) T {
+func _gomagiEmpty[T interface{}](id int, x T, empty func() T) T {
 	_gomagiOn(id)
 	return x
 }
@@ -407,7 +407,7 @@ func _gomagiBuf(id int) int {
 
 // _gomagiRepanic is r; its mutant changes what runs when a panic was
 // recovered.
-func _gomagiRepanic(id int, r any) any {
+func _gomagiRepanic(id int, r interface{}) interface{} {
 	if r != nil {
 		_gomagiOn(id)
 	}

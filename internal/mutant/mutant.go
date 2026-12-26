@@ -1049,6 +1049,10 @@ func (f *finder) sizesMake(stack []ast.Node) bool {
 		switch p := node.(type) {
 		case *ast.ParenExpr, *ast.BinaryExpr, *ast.UnaryExpr:
 		case *ast.CallExpr:
+			// A conversion of a constant is a constant too.
+			if tv, ok := f.info.Types[p.Fun]; ok && tv.IsType() {
+				continue
+			}
 			id, ok := ast.Unparen(p.Fun).(*ast.Ident)
 			if !ok {
 				return false
@@ -1087,15 +1091,15 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 		s.Fallback, s.CheckEach = true, !ok
 		return
 	}
+	if f.folded(t, stack) {
+		s.Fallback, s.CheckEach = true, true
+		return
+	}
 	// The compiler evaluates a constant expression exactly and rounds only
 	// its result; a helper would round each float operand first, so 0.1 +
 	// 0.2 would differ from 0.3 with no mutant active.
 	if operable(t, types.IsFloat|types.IsComplex) {
 		s.Fallback = true
-		return
-	}
-	if f.folded(t, stack) {
-		s.Fallback, s.CheckEach = true, true
 		return
 	}
 	name, ok := f.typeName(t, n.Pos())

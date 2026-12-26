@@ -1480,8 +1480,8 @@ func TestFindRebuildsWhatARangeOverAnArrayNeverRuns(t *testing.T) {
 // with any mutant of the function active.
 func TestFindRebuildsTheConstantSizeOfAMake(t *testing.T) {
 	t.Parallel()
-	src := "package p\n\nconst block int = 4096\n\nfunc f(n int) ([]byte, []byte, int) {\n\ta := make([]byte, block*2)\n\tb := make([]byte, n*2)\n\tc := block * 2\n\treturn a, b, c\n}\n"
-	wantFallback(t, src, token.MUL, map[int]bool{6: true, 7: false, 8: false})
+	src := "package p\n\nconst block int = 4096\n\nfunc f(n int) ([]byte, []byte, int) {\n\ta := make([]byte, block*2)\n\tb := make([]byte, n*2)\n\tc := block * 2\n\td := make([]byte, int(block*2))\n\treturn append(a, d...), b, c\n}\n"
+	wantFallback(t, src, token.MUL, map[int]bool{6: true, 7: false, 8: false, 9: true})
 }
 
 // TestFindRebuildsConstantArithmeticOfATypeParameter: 3 * 2 that becomes a
@@ -1491,6 +1491,11 @@ func TestFindRebuildsConstantArithmeticOfATypeParameter(t *testing.T) {
 	t.Parallel()
 	src := "package p\n\nfunc f[T ~float32 | ~float64](x T) (T, T) {\n\tvar a T = 3 * 2\n\tb := x * 2\n\treturn a, b\n}\n"
 	wantFallback(t, src, token.MUL, map[int]bool{4: true, 5: false})
+	for _, s := range find(t, src) {
+		if s.Line == 4 && !s.CheckEach {
+			t.Errorf("the %s on line 4 is not checked alone, so a mutant that does not compile is not found", s.Op)
+		}
+	}
 }
 
 // TestFindRebuildsTheRemovalOfASelectDefault: a select without its default
