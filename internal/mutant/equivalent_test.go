@@ -785,6 +785,48 @@ func either(n int, p, q []byte) int {
 	}
 	return n
 }
+
+func short(s string, n int) string {
+	if len(s) > n {
+		s = s[:n]
+	}
+	return s
+}
+
+func head(p []byte) []byte {
+	if 8 < len(p) {
+		p = p[0:8]
+	}
+	return p
+}
+
+func spare(p []byte, n int) []byte {
+	if cap(p) > n {
+		p = p[:n]
+	}
+	return p
+}
+
+func tail(s string, n int) string {
+	if len(s) > n {
+		s = s[1:n]
+	}
+	return s
+}
+
+func full(p []byte, n int) []byte {
+	if len(p) > n {
+		p = p[:n:n]
+	}
+	return p
+}
+
+func copied(s, u string, n int) string {
+	if len(s) > n {
+		u = s[:n]
+	}
+	return u
+}
 `
 	want := map[int]string{
 		6:  "<=",
@@ -806,6 +848,15 @@ func either(n int, p, q []byte) int {
 		89:  "<= >=",
 		96:  "<=",
 		103: "<= >=",
+		// A cut to the length it has already gives the same string or
+		// slice. One to its capacity, from another start, with another
+		// capacity or into another variable does not.
+		110: "<=",
+		117: ">=",
+		124: "<= >=",
+		131: "<= >=",
+		138: "<= >=",
+		145: "<= >=",
 	}
 	got := lineMutants(t, src, ConditionalsBoundary, ConditionalsNegation)
 	for line, tos := range want {

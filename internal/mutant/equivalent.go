@@ -359,7 +359,9 @@ func lastStatement(list []ast.Stmt, child ast.Node) bool {
 // moves its boundary when both ways give the same at the only place they
 // part, the two sides being equal: a clamp that writes one side over the
 // other, as if n > max { n = max } does, and a choice that returns one
-// side or else the other, as if a < b { return a } followed by return b.
+// side or else the other, as if a < b { return a } followed by return b,
+// and a cut of a string or slice to a length, which at that length gives
+// what it had, as if len(s) > n { s = s[:n] } does.
 func (f *finder) dropTie(s *Site, n *ast.BinaryExpr, stack []ast.Node) {
 	to, ok := boundarySwap[n.Op]
 	if !ok || len(stack) == 0 {
@@ -369,7 +371,7 @@ func (f *finder) dropTie(s *Site, n *ast.BinaryExpr, stack []ast.Node) {
 	if !ok || stmt.Cond != n || stmt.Init != nil || len(stmt.Body.List) != 1 || !f.exact(n.X) || !f.exact(n.Y) {
 		return
 	}
-	if !f.tieAssigns(stmt, n) && !f.tieReturns(stmt, n, stack[:len(stack)-1]) {
+	if !f.tieAssigns(stmt, n) && !f.tieCuts(stmt, n) && !f.tieReturns(stmt, n, stack[:len(stack)-1]) {
 		return
 	}
 	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return OperatorOf(m.To) == to })
@@ -470,6 +472,42 @@ func (f *finder) tieAssigns(stmt *ast.IfStmt, n *ast.BinaryExpr) bool {
 	}
 	return f.sameOperand(assign.Lhs[0], n.X) && f.sameOperand(assign.Rhs[0], n.Y) ||
 		f.sameOperand(assign.Lhs[0], n.Y) && f.sameOperand(assign.Rhs[0], n.X)
+}
+
+// tieCuts reports whether stmt, an if of n with no else, only cuts a
+// variable of the function from its start to the length n compares its
+// length with: s = s[:m] under len(s) > m. A cut with a capacity sets
+// another capacity, and one to the capacity sets another length.
+func (f *finder) tieCuts(stmt *ast.IfStmt, n *ast.BinaryExpr) bool {
+	assign, ok := stmt.Body.List[0].(*ast.AssignStmt)
+	if !ok || stmt.Else != nil || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return false
+	}
+	cut, ok := ast.Unparen(assign.Rhs[0]).(*ast.SliceExpr)
+	if !ok || !f.ownVar(assign.Lhs[0]) || !f.sameOperand(assign.Lhs[0], cut.X) {
+		return false
+	}
+	return f.cutsTo(cut, n.X, n.Y) || f.cutsTo(cut, n.Y, n.X)
+}
+
+// cutsTo reports whether cut takes its variable from the start to the
+// length to, and length is the len of that variable.
+func (f *finder) cutsTo(cut *ast.SliceExpr, length, to ast.Expr) bool {
+	if cut.Slice3 || cut.High == nil || !f.zeroOrNone(cut.Low) {
+		return false
+	}
+	name, v := f.sized(length)
+	id, ok := ast.Unparen(cut.X).(*ast.Ident)
+	return ok && name == "len" && f.info.Uses[id] == types.Object(v) && f.sameOperand(cut.High, to)
+}
+
+// zeroOrNone reports whether e is absent or the constant 0.
+func (f *finder) zeroOrNone(e ast.Expr) bool {
+	if e == nil {
+		return true
+	}
+	v := f.info.Types[e].Value
+	return v != nil && constant.Compare(v, token.EQL, constant.MakeInt64(0))
 }
 
 // ownVar reports whether e names a variable of a function. A write of the
