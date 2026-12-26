@@ -199,7 +199,7 @@ func diskFull(out []byte) bool {
 	return noRoom.Match(out)
 }
 
-var noRoom = regexp.MustCompile(`(?m): (no space left on device|There is not enough space on the disk\.)\s*$`)
+var noRoom = regexp.MustCompile(`(?mi): '?(no space left on device|there is not enough space on the disk\.)'?\s*$`)
 
 // buildTemp returns the setting that has the go command build beside
 // output, in gomagi's work directory. The go command removes the directory
