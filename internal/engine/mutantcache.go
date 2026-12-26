@@ -445,6 +445,7 @@ func funcHeads(src []byte) []funcHead {
 		// stmts holds the statements around the node being visited, and a
 		// nil for every other node, which Inspect leaves with a nil too.
 		var stmts []ast.Stmt
+		tailed := map[ast.Stmt]bool{}
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			if n == nil {
 				stmts = stmts[:len(stmts)-1]
@@ -460,11 +461,11 @@ func funcHeads(src []byte) []funcHead {
 			case *ast.FuncLit:
 				head.text = append(append(head.text, '\n'), src[at(n.Pos()):at(n.Body.Lbrace)]...)
 				// The statement goes on after the literal, in no block.
-				for _, stmt := range slices.Backward(stmts) {
-					if stmt != nil {
-						head.text = append(append(head.text, '\n'), src[at(n.Body.Rbrace):at(stmt.End())]...)
-						break
-					}
+				// The first literal of a statement is followed by the
+				// others, so its tail holds theirs.
+				if stmt := innermost(stmts); stmt != nil && !tailed[stmt] {
+					tailed[stmt] = true
+					head.text = append(append(head.text, '\n'), src[at(n.Body.Rbrace):at(stmt.End())]...)
 				}
 			}
 			return true
@@ -472,6 +473,16 @@ func funcHeads(src []byte) []funcHead {
 		heads = append(heads, head)
 	}
 	return heads
+}
+
+// innermost returns the last statement of stmts that is not nil, or nil.
+func innermost(stmts []ast.Stmt) ast.Stmt {
+	for _, stmt := range slices.Backward(stmts) {
+		if stmt != nil {
+			return stmt
+		}
+	}
+	return nil
 }
 
 // offsetOf returns the byte offset of p, or -1 when no line of starts holds

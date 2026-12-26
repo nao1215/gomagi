@@ -1083,3 +1083,21 @@ func TestMutantKeyTellsTwoFunctionsOfTheSameTextApart(t *testing.T) {
 		t.Error("the keys changed when the functions moved down a line")
 	}
 }
+
+// TestFuncHeadsKeepOneTailForAStatementOfManyLiterals: a table of function
+// literals is one statement, and what follows its first literal holds what
+// follows the others. A tail for each would grow with the square of the
+// table.
+func TestFuncHeadsKeepOneTailForAStatementOfManyLiterals(t *testing.T) {
+	t.Parallel()
+	var src strings.Builder
+	src.WriteString("package p\n\nfunc F() []func() int {\n\treturn []func() int{\n")
+	for range 200 {
+		src.WriteString("\t\tfunc() int { return 1 },\n")
+	}
+	src.WriteString("\t}\n}\n")
+	heads := funcHeads([]byte(src.String()))
+	if len(heads) != 1 || len(heads[0].text) > 3*src.Len() {
+		t.Errorf("the head of F holds %d bytes for a source of %d", len(heads[0].text), src.Len())
+	}
+}

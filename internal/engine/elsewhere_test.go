@@ -1019,7 +1019,10 @@ func TestMatrixKeepsAKillWhenALaterTestLoopsForever(t *testing.T) {
 	write(t, filepath.Join(dir, "limit", "limit.go"), "package limit\n\nfunc Next(n int) int { return n + 1 }\n")
 	write(t, filepath.Join(dir, "limit", "limit_test.go"), `package limit
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestNext(t *testing.T) {
 	if Next(1) != 2 {
@@ -1030,11 +1033,13 @@ func TestNext(t *testing.T) {
 func TestNextAgain(t *testing.T) { TestNext(t) }
 
 func TestWalk(t *testing.T) {
+	time.Sleep(200 * time.Millisecond)
 	for i := 0; i < 3; i = Next(i) {
 	}
 }
 
 func TestWalkBeside(t *testing.T) {
+	time.Sleep(200 * time.Millisecond)
 	done := make(chan struct{})
 	go func() {
 		for i := 0; i < 3; i = Next(i) {
@@ -1045,7 +1050,8 @@ func TestWalkBeside(t *testing.T) {
 }
 `)
 	// Without --matrix the run stops at the first test that fails, the
-	// quicker of the two by the clock.
+	// quicker of the two by the clock. The tests that loop wait first, so
+	// that they are the slower ones on every machine and run last.
 	for o, killers := range map[*Options][]string{{}: {"TestNext", "TestNextAgain"}, {Matrix: true}: {"TestNext,TestNextAgain"}} {
 		got, _ := runElsewhereIn(t, dir, *o)
 		killer, killed := strings.CutPrefix(got["3:33 ARITHMETIC_BASE -"], "KILLED  ")

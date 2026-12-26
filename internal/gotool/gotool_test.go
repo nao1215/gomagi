@@ -1248,3 +1248,23 @@ func TestLocalDepsIncludesAVendoredPackage(t *testing.T) {
 		t.Errorf("LocalDeps = %v, %v; want the vendored package %s and its file", dirs, files, dep)
 	}
 }
+
+// TestRelativeFollowsTheLinksOfAFileThatIsMissing: the go.sum of a module
+// often does not exist, and its directory can be reached through a link,
+// as a temporary directory is on macOS.
+func TestRelativeFollowsTheLinksOfAFileThatIsMissing(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("making a symbolic link needs a privilege on Windows")
+	}
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "real"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if got := relative(filepath.Join(root, "real"), filepath.Join(root, "link", "go.sum")); got != "go.sum" {
+		t.Errorf("relative = %q, want go.sum", got)
+	}
+}
