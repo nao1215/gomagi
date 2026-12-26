@@ -11,10 +11,21 @@ import (
 
 func TestParseTestDeps(t *testing.T) {
 	t.Parallel()
-	out := []byte("example.com/m/p\t/m/p\t/m\tfmt,example.com/m/q\n" +
-		"example.com/m/q.test\t/m/q\t/m\tfmt,example.com/m/p,example.com/m/q [example.com/m/q.test]\n" +
+	// p imports os/exec, q's tests link p, r's own test imports it, and s
+	// links it only through the testing package, as every test binary does.
+	out := []byte("example.com/m/p\t/m/p\t/m\tfmt,os/exec\tfmt,os/exec,,\n" +
+		"example.com/m/q\t/m/q\t/m\tfmt,example.com/m/p\texample.com/m/p,testing,\n" +
+		"example.com/m/q.test\t/m/q\t/m\tfmt,os/exec,example.com/m/p,example.com/m/q [example.com/m/q.test]\tos,testing,,\n" +
+		"example.com/m/r\t/m/r\t/m\tfmt\tfmt,testing,os/exec\n" +
+		"example.com/m/r.test\t/m/r\t/m\tos/exec,example.com/m/r\tos,testing,,\n" +
+		"example.com/m/s\t/m/s\t/m\tfmt\tfmt,testing,\n" +
+		"example.com/m/s.test\t/m/s\t/m\tos/exec,example.com/m/s\tos,testing,,\n" +
 		"garbage\n")
-	want := []TestDeps{{ImportPath: "example.com/m/q", Dir: "/m/q", ModuleDir: "/m", Deps: []string{"fmt", "example.com/m/p", "example.com/m/q"}}}
+	want := []TestDeps{
+		{ImportPath: "example.com/m/q", Dir: "/m/q", ModuleDir: "/m", Deps: []string{"fmt", "os/exec", "example.com/m/p", "example.com/m/q"}, Execs: true},
+		{ImportPath: "example.com/m/r", Dir: "/m/r", ModuleDir: "/m", Deps: []string{"os/exec", "example.com/m/r"}, Execs: true},
+		{ImportPath: "example.com/m/s", Dir: "/m/s", ModuleDir: "/m", Deps: []string{"os/exec", "example.com/m/s"}},
+	}
 	if got := parseTestDeps(out); !reflect.DeepEqual(got, want) {
 		t.Errorf("parseTestDeps = %+v, want %+v", got, want)
 	}

@@ -1293,3 +1293,31 @@ func f(xs, ys []string, s string, n int) int {
 		}
 	}
 }
+
+// TestFindKeepsOrToXorInAConstantThatRepeats: a constant without a value
+// repeats the expression of the one before it, and the names in it can
+// then mean other constants. The type checker keeps the values of the last
+// time it read the expression, so they say nothing of the first.
+func TestFindKeepsOrToXorInAConstantThatRepeats(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+const k = 0
+
+func f() int {
+	const (
+		k = 1<<k | 3
+		z
+	)
+	const one = 4 | 3
+	return k + z + one
+}
+`
+	got := lineMutants(t, src, ReplaceBitwise)
+	if !slices.Contains(got[7], "^") {
+		t.Errorf("the constant that repeats has %v, want ^ among them", got[7])
+	}
+	if slices.Contains(got[10], "^") {
+		t.Errorf("the constant of its own has %v, want no ^", got[10])
+	}
+}

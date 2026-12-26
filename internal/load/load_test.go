@@ -358,6 +358,7 @@ func TestNewerCommandNamesTheGoThatRunsAndTheGoToInstallWith(t *testing.T) {
 		{"a newer patch of the same language", "go1.26.12", "go1.26.11", unread, ""},
 		{"an older go command", "go1.25.3", "go1.26.11", unread, ""},
 		{"errors of the code alone", "go1.27.0", "go1.26.11", []string{"a.go:9:2: undefined: rand"}, ""},
+		{"an import cycle", "go1.27.0", "go1.26.11", []string{"a.go:3:8: could not import example.com/r/p (import cycle: [example.com/r/p])"}, ""},
 		{"a go command that names no release", "devel go1.28-abcdef", "go1.26.11", unread, ""},
 		{"a development build", "go1.27.0", "devel go1.28-abcdef", unread, ""},
 		{"no go command", "", "go1.26.11", unread, ""},
