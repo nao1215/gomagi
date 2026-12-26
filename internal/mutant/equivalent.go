@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strings"
 )
 
 // A mutant that is the program it came from can never be killed. It costs
@@ -82,7 +83,8 @@ func (f *finder) usesIota(e ast.Expr) bool {
 
 // sameComparisons returns the comparisons that cannot be told from each
 // other when one of x and y is the least value of the other: zero beside a
-// value never below it, or the empty string beside a string. There == is
+// value never below it, -1 beside the index a search returns, or the empty
+// string beside a string. There == is
 // <= and != is >, and with the least value on the left == is >= and != is
 // <.
 func (f *finder) sameComparisons(x, y ast.Expr) [][]token.Token {
@@ -188,12 +190,61 @@ func (f *finder) leastOf(least, other ast.Expr) bool {
 	if f.constantInt(least, 0) {
 		return f.neverNegative(other) || f.maskOf(other) != nil
 	}
+	if f.constantInt(least, -1) {
+		return f.searched(other)
+	}
 	c := f.info.Types[least].Value
 	if c == nil || c.Kind() != constant.String || constant.StringVal(c) != "" {
 		return false
 	}
 	tv := f.info.Types[other]
 	return tv.Value == nil && tv.Type != nil && operable(tv.Type, types.IsString)
+}
+
+// searched reports whether e is the result of a search that gives -1 or
+// an index: the call itself, or a local variable declared with one that
+// nothing sets again and no other code can write.
+func (f *finder) searched(e ast.Expr) bool {
+	if f.searches(e) {
+		return true
+	}
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	obj := f.info.Uses[id]
+	l := f.facts()
+	return obj != nil && f.local(obj) && l.found[obj] && !l.written[obj] && !l.exposed[obj]
+}
+
+// searches reports whether e calls a function of strings, bytes or slices
+// whose name starts with Index or LastIndex. Each returns an int that is
+// -1 when it finds nothing and an index otherwise.
+func (f *finder) searches(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	fun := ast.Unparen(call.Fun)
+	if ix, ok := fun.(*ast.IndexExpr); ok {
+		fun = ix.X
+	}
+	if ix, ok := fun.(*ast.IndexListExpr); ok {
+		fun = ix.X
+	}
+	sel, ok := fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	fn, ok := f.info.Uses[sel.Sel].(*types.Func)
+	if !ok || fn.Pkg() == nil || fn.Signature().Recv() != nil {
+		return false
+	}
+	switch fn.Pkg().Path() {
+	case "strings", "bytes", "slices":
+		return strings.HasPrefix(fn.Name(), "Index") || strings.HasPrefix(fn.Name(), "LastIndex")
+	}
+	return false
 }
 
 // mostOf reports whether most is a constant that no value of other is
@@ -375,6 +426,219 @@ func (f *finder) dropTie(s *Site, n *ast.BinaryExpr, stack []ast.Node) {
 		return
 	}
 	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return OperatorOf(m.To) == to })
+}
+
+// zeroJoins are the operators that give y for a zero x of an integer: x + y,
+// x | y and x ^ y, and with them the plain assignment of y.
+var zeroJoins = []token.Token{token.ADD, token.OR, token.XOR, token.ASSIGN}
+
+// dropFirst removes from s, the site of the assignment n, the mutants that
+// are the program they came from because the variable still holds its zero
+// value: the statement before n declares it with none, or with a constant
+// zero, and nothing runs between the two. Then s += x is s = x for a
+// string, and n += x, n |= x, n ^= x and n = x are one for an integer. A
+// float is left alone, as 0 + -0 is 0 and no -0.
+func (f *finder) dropFirst(s *Site, n *ast.AssignStmt, stack []ast.Node) {
+	op := OperatorOf(n.Tok)
+	t := f.info.TypeOf(n.Lhs[0])
+	if len(stack) == 0 || t == nil || !slices.Contains(zeroJoins, op) || n.Tok == token.ASSIGN {
+		return
+	}
+	same := zeroJoins
+	if stringType(t) {
+		same = []token.Token{token.ADD, token.ASSIGN}
+	} else if !integer(t) {
+		return
+	}
+	id, ok := ast.Unparen(n.Lhs[0]).(*ast.Ident)
+	if !ok || !f.declaresZero(before(stack[len(stack)-1], n), f.info.Uses[id]) {
+		return
+	}
+	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return slices.Contains(same, OperatorOf(m.To)) })
+}
+
+// declaresZero reports whether stmt declares the variable obj, alone, with
+// no value or with a constant zero or empty string.
+func (f *finder) declaresZero(stmt ast.Stmt, obj types.Object) bool {
+	name, value := declared(stmt)
+	if obj == nil || name == nil || f.info.Defs[name] != obj {
+		return false
+	}
+	if value == nil {
+		return true
+	}
+	c := f.info.Types[value].Value
+	if c == nil {
+		return false
+	}
+	if c.Kind() == constant.String {
+		return constant.StringVal(c) == ""
+	}
+	return c.Kind() == constant.Int && constant.Sign(c) == 0
+}
+
+// declared returns the one variable that stmt declares and its value, nil
+// for none: v := x, var v T or var v = x.
+func declared(stmt ast.Stmt) (*ast.Ident, ast.Expr) {
+	switch d := stmt.(type) {
+	case *ast.AssignStmt:
+		if d.Tok == token.DEFINE && len(d.Lhs) == 1 && len(d.Rhs) == 1 {
+			if name, ok := d.Lhs[0].(*ast.Ident); ok {
+				return name, d.Rhs[0]
+			}
+		}
+	case *ast.DeclStmt:
+		decl, ok := d.Decl.(*ast.GenDecl)
+		if !ok || decl.Tok != token.VAR || len(decl.Specs) != 1 {
+			return nil, nil
+		}
+		spec, ok := decl.Specs[0].(*ast.ValueSpec)
+		if !ok || len(spec.Names) != 1 || len(spec.Values) > 1 {
+			return nil, nil
+		}
+		if len(spec.Values) == 1 {
+			return spec.Names[0], spec.Values[0]
+		}
+		return spec.Names[0], nil
+	}
+	return nil, nil
+}
+
+// before returns the statement that precedes s in the list of parent, or
+// nil.
+func before(parent ast.Node, s ast.Stmt) ast.Stmt {
+	if i := slices.Index(stmtsOf(parent), s); i > 0 {
+		return stmtsOf(parent)[i-1]
+	}
+	return nil
+}
+
+// stmtsOf returns the statements of a block or of a clause.
+func stmtsOf(parent ast.Node) []ast.Stmt {
+	switch p := parent.(type) {
+	case *ast.BlockStmt:
+		return p.List
+	case *ast.CaseClause:
+		return p.Body
+	case *ast.CommClause:
+		return p.Body
+	}
+	return nil
+}
+
+// dropApart removes from s, the site of the comparison n, the mutant that
+// moves its boundary when the two sides are known to differ where n runs:
+// < and <= part only when they are equal. Each side is read the same way
+// under the mutant, so the race detector sees no more of it.
+func (f *finder) dropApart(s *Site, n *ast.BinaryExpr, stack []ast.Node) {
+	to, ok := boundarySwap[n.Op]
+	if !ok || !f.apart(n, stack) {
+		return
+	}
+	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return OperatorOf(m.To) == to })
+}
+
+// apart reports whether the sides of n differ whenever n runs: n is the
+// result of a return or the condition of an if that is the first statement
+// under if a != b, or the statement right after an if a == b that always
+// leaves, with no else. Nothing runs between the two comparisons, and the
+// sides hold no call, so both read the same values.
+func (f *finder) apart(n *ast.BinaryExpr, stack []ast.Node) bool {
+	if len(stack) < 2 || !still(n.X) || !still(n.Y) {
+		return false
+	}
+	stmt, ok := stack[len(stack)-1].(ast.Stmt)
+	block, in := stack[len(stack)-2].(*ast.BlockStmt)
+	if !ok || !in || !decides(stmt, n) {
+		return false
+	}
+	switch i := slices.Index(block.List, stmt); {
+	case i == 0 && len(stack) > 2:
+		guard, ok := stack[len(stack)-3].(*ast.IfStmt)
+		return ok && guard.Body == block && guard.Init == nil && f.compares(guard.Cond, token.NEQ, n)
+	case i > 0:
+		return f.leftEqual(block.List[i-1], n)
+	}
+	return false
+}
+
+// leftEqual reports whether stmt is an if with no else that always leaves
+// when the sides of n are equal.
+func (f *finder) leftEqual(stmt ast.Stmt, n *ast.BinaryExpr) bool {
+	guard, ok := stmt.(*ast.IfStmt)
+	return ok && guard.Init == nil && guard.Else == nil && leaves(guard.Body) && f.compares(guard.Cond, token.EQL, n)
+}
+
+// decides reports whether n is a result of the return stmt or the
+// condition of the if stmt, which has no statement before it.
+func decides(stmt ast.Stmt, n *ast.BinaryExpr) bool {
+	switch p := stmt.(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.IfStmt:
+		return p.Cond == n && p.Init == nil
+	}
+	return false
+}
+
+// compares reports whether cond compares the two sides of n with op.
+func (f *finder) compares(cond ast.Expr, op token.Token, n *ast.BinaryExpr) bool {
+	c, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+	if !ok || c.Op != op {
+		return false
+	}
+	return f.alike(c.X, n.X) && f.alike(c.Y, n.Y) || f.alike(c.X, n.Y) && f.alike(c.Y, n.X)
+}
+
+// leaves reports whether the block ends in a return, or in a break, a
+// continue or a goto, so what follows it does not run after it.
+func leaves(b *ast.BlockStmt) bool {
+	if len(b.List) == 0 {
+		return false
+	}
+	switch last := b.List[len(b.List)-1].(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BranchStmt:
+		return last.Tok != token.FALLTHROUGH
+	}
+	return false
+}
+
+// still reports whether e is made of names, fields, elements, constants
+// and the pointers to them alone, so reading it runs no code.
+func still(e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.Ident, *ast.BasicLit:
+		return true
+	case *ast.SelectorExpr:
+		return still(e.X)
+	case *ast.IndexExpr:
+		return still(e.X) && still(e.Index)
+	case *ast.StarExpr:
+		return still(e.X)
+	}
+	return false
+}
+
+// alike reports whether a and b, each still, are the same expression:
+// they read the same, and each name in the one is the object it is in the
+// other.
+func (f *finder) alike(a, b ast.Expr) bool {
+	if types.ExprString(a) != types.ExprString(b) {
+		return false
+	}
+	names := func(e ast.Expr) []types.Object {
+		var out []types.Object
+		ast.Inspect(e, func(n ast.Node) bool {
+			if id, ok := n.(*ast.Ident); ok {
+				out = append(out, f.info.Uses[id])
+			}
+			return true
+		})
+		return out
+	}
+	return slices.Equal(names(a), names(b))
 }
 
 // exact reports whether e is a variable, a constant or a length of a type whose
@@ -560,15 +824,7 @@ func soleResult(s ast.Stmt) ast.Expr {
 // after returns the statement that follows s in the list of parent, nil
 // when parent holds no list with s or s ends it.
 func after(parent ast.Node, s ast.Stmt) ast.Stmt {
-	var list []ast.Stmt
-	switch p := parent.(type) {
-	case *ast.BlockStmt:
-		list = p.List
-	case *ast.CaseClause:
-		list = p.Body
-	case *ast.CommClause:
-		list = p.Body
-	}
+	list := stmtsOf(parent)
 	if i := slices.Index(list, s); i >= 0 && i+1 < len(list) {
 		return list[i+1]
 	}

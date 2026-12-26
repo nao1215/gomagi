@@ -278,3 +278,16 @@ func TestFindFollowsAConstantMutantThroughOtherOperators(t *testing.T) {
 	src := "package p\n\nfunc f() int8 { return ((10 + -5) * 10) / 10 }\n\nfunc g() int8 { return ((10 + -1) * 10) / 10 }\n\nfunc h() uint8 { return ((5 - 1) / 4.0) * 4 }\n\nfunc i() uint8 { return ^(uint8(4) - uint8(1)) }\n"
 	wantFallback(t, src, token.SUB, map[int]bool{3: true, 5: false, 7: true, 9: false})
 }
+
+// TestFindChecksTheSignOfALeastValue: -128 is an int8 and +128 is none, so
+// the mutant of the minus sign does not compile. The type check must see
+// it, or an uncovered one is reported as not covered.
+func TestFindChecksTheSignOfALeastValue(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(n int) int8 {\n\tif n < 0 {\n\t\treturn -128\n\t}\n\treturn 0\n}\n"
+	for _, s := range find(t, src) {
+		if s.Shape == ShapeNegation && !s.CheckEach {
+			t.Errorf("the minus sign on line %d is not checked mutant by mutant", s.Line)
+		}
+	}
+}

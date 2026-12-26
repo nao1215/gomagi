@@ -208,7 +208,9 @@ func TestFindLeavesOutTheZeroReturnOfAZeroVariable(t *testing.T) {
 		"func f(xs []int) (int, bool) {\n\tvar last int\n\tfor _, last = range xs {\n\t}\n\treturn last, false\n}\n": 1,
 		"func f() (any, bool) {\n\tvar zero int\n\treturn zero, false\n}\n":                                          1,
 		// A slice of an array writes through to it.
-		"func f(src []byte) ([1]byte, bool) {\n\tvar zero [1]byte\n\tcopy(zero[:], src)\n\treturn zero, false\n}\n":                            1,
+		"func f(src []byte) ([1]byte, bool) {\n\tvar zero [1]byte\n\tcopy(zero[:], src)\n\treturn zero, false\n}\n": 1,
+		// So does a slice of a type parameter, which may be an array.
+		"func f[T ~[4]byte](src []byte) (T, bool) {\n\tvar zero T\n\tcopy(zero[:], src)\n\treturn zero, false\n}\n":                            1,
 		"func f(src []byte) (struct{ b [1]byte }, bool) {\n\tvar zero struct{ b [1]byte }\n\tcopy(zero.b[0:], src)\n\treturn zero, false\n}\n": 1,
 	}
 	for body, want := range cases {
@@ -1008,5 +1010,197 @@ func marks(tools []*tool, names []string) int {
 		if !slices.Contains(got[line], "continue") {
 			t.Errorf("line %d: mutants to %v, want a continue", line, got[line])
 		}
+	}
+}
+
+// TestFindLeavesOutTheBoundaryWhereTheSidesDiffer: < and <= part only when
+// the two sides are equal, which a comparison right under if a != b, or
+// right after an if a == b that returns, never sees. A statement or a call
+// between the two may change a side, and other sides are another question.
+func TestFindLeavesOutTheBoundaryWhereTheSidesDiffer(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type item struct {
+	key, id int
+	w       float64
+}
+
+func less(a, b item) bool {
+	if a.key != b.key {
+		return a.key < b.key
+	}
+	return a.id < b.id
+}
+
+func after(s []item, i, j int) bool {
+	if s[i].w == s[j].w {
+		return s[i].id > s[j].id
+	}
+	return s[i].w > s[j].w
+}
+
+func sign(a, b *item) int {
+	if b.key != a.key {
+		if a.key < b.key {
+			return -1
+		}
+		return 1
+	}
+	return 0
+}
+
+func moved(a, b item) bool {
+	if a.key != b.key {
+		a.key++
+		return a.key < b.key
+	}
+	return false
+}
+
+func other(a, b item) bool {
+	if a.key != b.key {
+		return a.id < b.id
+	}
+	return false
+}
+
+func called(a, b item, f func() int) bool {
+	if a.key != f() {
+		return a.key < f()
+	}
+	return false
+}
+
+func open(a, b item) bool {
+	if a.key == b.key {
+		a.id++
+	}
+	return a.key < b.key
+}
+`
+	got := lineMutants(t, src)
+	want := map[int][]string{
+		10: {">="},
+		12: {"<=", ">="},
+		17: {"<=", ">="},
+		19: {"<="},
+		24: {">="},
+		35: {"<=", ">="},
+		42: {"<=", ">="},
+		49: {"<=", ">="},
+		58: {"<=", ">="},
+	}
+	for line, w := range want {
+		if !slices.Equal(got[line], w) {
+			t.Errorf("line %d has %v, want %v", line, got[line], w)
+		}
+	}
+}
+
+// TestFindLeavesOutComparisonsWithTheLeastIndexOfASearch: strings.Index
+// and its kin return -1 or an index, so against -1 != is > and == is <=.
+// The same holds for a variable that holds such a result and that nothing
+// else sets. Any other number may be below -1.
+func TestFindLeavesOutComparisonsWithTheLeastIndexOfASearch(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+)
+
+func f(s string, b []byte, xs []int, n int) int {
+	if n != -1 {
+		return 0
+	}
+	if n == -1 {
+		return 0
+	}
+	if strings.IndexByte(s, '@') != -1 {
+		return 1
+	}
+	if bytes.LastIndex(b, b) == -1 {
+		return 2
+	}
+	if i := slices.Index(xs, n); i != -1 {
+		return i
+	}
+	at := strings.Index(s, "x")
+	if at == -1 {
+		return 3
+	}
+	moved := strings.Index(s, "x")
+	moved -= 2
+	if moved != -1 {
+		return 4
+	}
+	if strings.Compare(s, "x") != -1 {
+		return 5
+	}
+	return at
+}
+`
+	got := lineMutants(t, src, ReplaceComparisons)
+	// Of two mutants that are the same program, as == and <= beside !=,
+	// one stays.
+	without := func(line int) []string {
+		return slices.DeleteFunc(slices.Clone(got[line]), func(s string) bool { return s == ">" || s == "<=" })
+	}
+	if !slices.Contains(got[10], ">") || !slices.Contains(got[13], "<=") {
+		t.Fatalf("a number against -1 has %v and %v, want > and <= among them", got[10], got[13])
+	}
+	want := map[int][]string{
+		16: without(10),
+		19: without(13),
+		22: without(10),
+		26: without(13),
+		31: got[10],
+		34: got[10],
+	}
+	for line, w := range want {
+		if !slices.Equal(got[line], w) {
+			t.Errorf("line %d has %v, want %v", line, got[line], w)
+		}
+	}
+}
+
+// TestFindLeavesOutTheFirstAdditionToAZeroVariable: right after var s
+// string, s += x is s = x, and after n := 0 so are n += x, n |= x and
+// n ^= x. A second addition is none, a float has -0, and a statement in
+// between may have written the variable.
+func TestFindLeavesOutTheFirstAdditionToAZeroVariable(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+func f(name string, x int, y float64) (string, int, int, float64, int) {
+	var s string
+	s += "--" + name
+	s += "!"
+	var n int
+	n += x
+	m := 0
+	m |= x
+	var z float64
+	z += y
+	var k int
+	x++
+	k += x
+	return s, n, m, z, k
+}
+`
+	got := lineMutants(t, src, RemoveSelfAssignments, InvertAssignments, ReplaceBitwise)
+	for line, same := range map[int]bool{5: true, 6: false, 8: true, 10: true, 12: false, 15: false} {
+		if slices.Contains(got[line], "=") == same {
+			t.Errorf("line %d has %v, and = is the same program there: %v", line, got[line], same)
+		}
+	}
+	if !slices.Contains(got[8], "-=") {
+		t.Errorf("line 8 has %v, want -= among them", got[8])
+	}
+	if slices.Contains(got[10], "^=") {
+		t.Errorf("line 10 has %v, and ^= is the same program there", got[10])
 	}
 }
