@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `zero-returns` leaves out a `return` without values where no statement of the function writes the named results, as the guard `if s == "" { return }` at the top of `func f(s string) (n int, ok bool)`. The results still hold their zero values there, so the mutant was the same program.
+- `remove-loopctrl` no longer removes the `break` of a search loop that only sets flags, as `for _, v := range values { if v == want { found = true; break } }`. gomagi already left out the `continue` in its place for the same reason.
+- `remove-blocks` empties a `case` that returns when its `switch` ends the body of a loop. gomagi used to take such a `switch` for the statement that ends the function and made no mutant, though the code after the loop ends it.
+- `zero-fields` reports the place where the key of the field starts, so `N: 7` to `N: 0` covers `N: 7` in the JSON and HTML reports. The place used to be the value alone, and the replacement written over it read `N: N: 0`.
 - `replace-comparisons` knows that the index of `for i := range xs` is never above `len(xs)-1`, so `i != len(xs)-1` no longer becomes `<`, nor `i == len(xs)-1` `>=`. This is how a loop tells its last element. The slice or string must be one that nothing replaces.
 - `replace-bitwise` no longer turns `|` into `^`, or `^` into `|`, where no bit can be set on both sides, as in `uint16(b[0])<<8 | uint16(b[1])`. Both set the same bits there. gomagi works out the bits a side may have from constants, unsigned types, conversions, shifts by a constant and masks.
 - gomagi no longer moves the boundary of a comparison whose two sides are known to differ. Under `if a.Key != b.Key`, `return a.Key < b.Key` is the same program with `<=`, and so is the comparison right after `if a.Key == b.Key { return a.ID < b.ID }`. This is the usual shape of a sort by several keys, and the mutant could not be killed.
@@ -36,6 +40,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A separate build of `remove-select-cases` keeps the statements of the `default` it removes under a case that is never chosen. It used to blank them, so a package, a variable or a label that only they use made the build fail. The mutant was then not viable in a separate build and lived or died in the shared one.
+- gomagi no longer makes `x / 0` from `x * 0` where `x` has a type parameter of integers. The compiler rejects it, and the shared build reported a kill for the division by zero at run time.
+- A mutant inside the array of `for range [1]int{*p + 1}` is built alone. Go does not evaluate such an array, and the helper of the shared build made it do so, which could kill a mutant that changes nothing.
 - A command that a test builds with the go command and that ran the line of a mutant more than a million times could kill that mutant by nothing but the count. gomagi measured the command with the go command's default coverage, which only says that a line ran, took that for one run, and the guard of endless loops then stopped the command. The command is now measured by its runs, as the tests are.
 - The HTML report of a run that failed now says so, as the Markdown report does. It holds only the packages that finished, and their totals alone read as a run that passed, as a score of 100% beside a package whose tests fail without a mutant.
 - The Markdown report no longer prints a score that meets `--min-score` as a number below it. A score of 83.333% against `--min-score 83.33` read `meets --min-score 83.33 (score 83.3%)`. It now prints as many digits as it takes, here 83.33%.

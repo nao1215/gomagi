@@ -40,6 +40,11 @@ func (f *finder) removeBranch(n *ast.BranchStmt, stack []ast.Node) (Site, bool) 
 	if (n.Tok == token.BREAK && !breaksLoop(stack)) || (n.Tok == token.CONTINUE && endsBody(n, stack)) || (n.Tok != token.BREAK && n.Tok != token.CONTINUE) {
 		return Site{}, false
 	}
+	// The break ends the body of the loop, so without it the next
+	// iteration starts, as after a continue in its place.
+	if n.Tok == token.BREAK && f.onlyFlags(n, stack) {
+		return Site{}, false
+	}
 	s := f.newSite(ShapeRemove, token.ILLEGAL, n.Pos(), n.End(), n.Pos())
 	s.Text, s.Replacement = n.Tok.String(), "removed"
 	s.Mutants = []Mutant{{Kind: RemoveLoopCtrl}}

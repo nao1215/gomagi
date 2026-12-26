@@ -147,6 +147,9 @@ func (f *finder) zeroField(kv *ast.KeyValueExpr, stack []ast.Node) (Site, bool) 
 	// constant keeps that type, as 1<<63 for a uint64 does.
 	forced := "func(" + name + ") (z " + name + ") { return }(" + Operand + ")"
 	s := f.zeroSite(kv.Value, ZeroFields, name, zeroText(t, name), forced)
+	// The report shows the field with its key, from where the key starts.
+	key := f.fset.Position(kv.Pos())
+	s.Line, s.Column = key.Line, key.Column
 	s.Text = shorten(f.source(kv))
 	s.Replacement = shorten(f.source(kv.Key)) + ": " + zeroText(t, name)
 	return s, true

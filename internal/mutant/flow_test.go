@@ -3,6 +3,7 @@ package mutant
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -73,7 +74,7 @@ func TestApplyFlowMutants(t *testing.T) {
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\t      done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {break; \n\t}\n\tselect {\n\tcase <-ch:\n\tdefault:\n\t}\n}\n",
 		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-func(chan int) (z chan int) { return }(ch):\n\tdefault:\n\t}\n}\n",
-		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\t        \n\t}\n}\n",
+		"package p\n\nfunc f(xs []int, done func(), ch chan int) {\n\tdefer done()\n\tfor range xs {\n\t}\n\tselect {\n\tcase <-ch:\n\tcase <-(chan struct{})(nil):\n\t}\n}\n",
 	}
 	var got []string
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RunNow, BreakRanges, RemoveSelectCases) {
@@ -86,11 +87,12 @@ func TestApplyFlowMutants(t *testing.T) {
 	}
 }
 
-// TestFindChecksADefaultWhoseRemovalMayNotCompile: a variable that only the
-// default of a select reads is unused without it, which the compiler
-// rejects and the switched binary, which keeps the default, does not see.
-// So is a label that only the default branches to.
-func TestFindChecksADefaultWhoseRemovalMayNotCompile(t *testing.T) {
+// TestApplyKeepsWhatOnlyADefaultUses: a variable that only the default of
+// a select reads, a label that only it branches to and a package that only
+// it calls would be unused without its statements, which the compiler
+// rejects. The separate build keeps them under a case that is never
+// chosen, so it compiles as the switched binary does.
+func TestApplyKeepsWhatOnlyADefaultUses(t *testing.T) {
 	t.Parallel()
 	src := `package p
 
@@ -124,11 +126,15 @@ loop:
 `
 	got := map[int]bool{}
 	for _, s := range findFiles(t, [][2]string{{"p.go", src}}, RemoveSelectCases) {
-		if s.Shape == ShapeDefault {
-			got[s.Line] = s.CheckEach
+		if s.Shape != ShapeDefault {
+			continue
 		}
+		applied := string(Apply([]byte(src), &s, s.Mutants[0]))
+		// findFiles fails the test when the source does not compile.
+		findFiles(t, [][2]string{{"p.go", applied}})
+		got[s.Line] = s.CheckEach || strings.Count(applied, neverChosen) != 1
 	}
-	if want := map[int]bool{7: true, 15: false, 25: true}; !maps.Equal(got, want) {
+	if want := map[int]bool{7: false, 15: false, 25: false}; !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }

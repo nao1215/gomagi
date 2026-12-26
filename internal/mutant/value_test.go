@@ -36,8 +36,8 @@ func use(ctx context.Context, other context.Context) {}
 	want := []string{
 		"NIL_CONTEXTS 14:6 ctx -> nil",
 		"NIL_ERRORS 15:9 err -> nil",
-		"ZERO_FIELDS 16:20 name: \"a\" -> name: \"\"",
-		"ZERO_FIELDS 17:37 name: \"b\" -> name: \"\"",
+		"ZERO_FIELDS 16:14 name: \"a\" -> name: \"\"",
+		"ZERO_FIELDS 17:31 name: \"b\" -> name: \"\"",
 		"IGNORE_RECOVERS 19:21 recover() -> panic again",
 		"UNWRAP_ERRORS 20:23 \"open: %w and %%w\" -> \"open: %v and %%w\"",
 	}
@@ -64,8 +64,8 @@ func numeric[T ~int]() T { return 0 }
 	got := optionalMutants(t, src, ZeroReturns, ZeroFields)
 	want := []string{
 		"ZERO_RETURNS 4:2 return 0, 0 -> return nil, 0",
-		"ZERO_FIELDS 7:22 Value: false -> Value: nil",
-		`ZERO_FIELDS 9:30 "empty": struct{}{} -> "empty": nil`,
+		"ZERO_FIELDS 7:15 Value: false -> Value: nil",
+		`ZERO_FIELDS 9:21 "empty": struct{}{} -> "empty": nil`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
@@ -259,8 +259,8 @@ func f() c {
 		}
 	}
 	want := []string{
-		"ZERO_FIELDS 15:51 two: 2 -> two: 0",
-		"ZERO_FIELDS 15:61 value: \"b\" -> value: nil",
+		"ZERO_FIELDS 15:46 two: 2 -> two: 0",
+		"ZERO_FIELDS 15:54 value: \"b\" -> value: nil",
 	}
 	if !slices.Equal(zero, want) {
 		t.Errorf("got %q\nwant %q", zero, want)

@@ -591,13 +591,33 @@ func (f *finder) shared(n ast.Node) bool {
 	return false
 }
 
+// array reports whether e is an array or a pointer to one, whose length is
+// a constant.
+func (f *finder) array(e ast.Expr) bool {
+	t := f.info.TypeOf(e)
+	if t == nil {
+		return false
+	}
+	if p, ok := t.Underlying().(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	_, ok := t.Underlying().(*types.Array)
+	return ok
+}
+
 // unevaluated reports whether the node with parents stack is inside a call
 // that is a constant though its argument is none, as len([1]int{*p + 1})
 // and unsafe.Sizeof(a + b) are: the program never computes the argument,
 // and a call to a helper in it would make the program compute it, or stop
 // the expression from being the constant that an array length must be.
 func (f *finder) unevaluated(stack []ast.Node) bool {
-	for _, n := range stack {
+	for i, n := range stack {
+		// A range with at most one variable does not evaluate an array
+		// that holds no call. Building the site alone is right where the
+		// range has two variables too, and only slower.
+		if loop, ok := n.(*ast.RangeStmt); ok && i+1 < len(stack) && stack[i+1] == ast.Node(loop.X) && f.array(loop.X) {
+			return true
+		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok || f.info.Types[call].Value == nil {
 			continue

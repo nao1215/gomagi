@@ -1463,3 +1463,13 @@ func TestFindKeepsAFileWithACommentThatOnlyLooksLikeALineDirective(t *testing.T)
 		t.Error("a /*line directive inside a line did not skip its file")
 	}
 }
+
+// TestFindRebuildsWhatARangeOverAnArrayNeverRuns: a range with at most one
+// variable over an array does not evaluate the array, so *p + 1 in it
+// never runs. A helper there is a call, which makes the program evaluate
+// it; the site is built alone.
+func TestFindRebuildsWhatARangeOverAnArrayNeverRuns(t *testing.T) {
+	t.Parallel()
+	src := "package p\n\nfunc f(p *int) int {\n\tn := 0\n\tfor range [1]int{*p + 1} {\n\t\tn = n + 2\n\t}\n\treturn n\n}\n"
+	wantFallback(t, src, token.ADD, map[int]bool{5: true, 6: false})
+}
