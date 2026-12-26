@@ -6,6 +6,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- `replace-comparisons` knows two more values that a number cannot pass.
+  - The remainder of a number that is never below zero is never below zero, and neither is its quotient by a constant above zero or its shift to the right. `len(s)%3 != 0` no longer gets `>`, nor `len(s)/2 == 0` `<=`.
+  - A number is never below the least value of its type or above the greatest, so `v == math.MinInt64` no longer gets `<=` and `b == 255` for a `uint8` no longer gets `>=`. This holds for the integer types of a fixed size, since `int` and `uint` have other ends where they have 32 bits.
 - `zero-returns` leaves out a `return` without values where no statement of the function writes the named results, as the guard `if s == "" { return }` at the top of `func f(s string) (n int, ok bool)`. The results still hold their zero values there, so the mutant was the same program.
 - `remove-loopctrl` no longer removes the `break` of a search loop that only sets flags, as `for _, v := range values { if v == want { found = true; break } }`. gomagi already left out the `continue` in its place for the same reason.
 - `remove-blocks` empties a `case` that returns when its `switch` ends the body of a loop. gomagi used to take such a `switch` for the statement that ends the function and made no mutant, though the code after the loop ends it.
