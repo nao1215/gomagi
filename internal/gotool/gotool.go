@@ -351,12 +351,13 @@ func (s Selection) Args() []string {
 }
 
 // shortAsked reports whether goflags, the value of GOFLAGS, asks for
-// -short. The last of several decides, as for the go command.
+// -short, or for -test.short, its other name. The last of several decides,
+// as for the go command.
 func shortAsked(goflags string) bool {
 	short := false
 	for f := range strings.FieldsSeq(goflags) {
 		name, value, set := strings.Cut(strings.TrimLeft(f, "-"), "=")
-		if name != "short" || !strings.HasPrefix(f, "-") {
+		if (name != "short" && name != "test.short") || !strings.HasPrefix(f, "-") {
 			continue
 		}
 		short = true
