@@ -199,13 +199,8 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 	case <-w.exited:
 		// The output stays open while a process the tests started holds
 		// it. Execute gives such a process as long before it stops it.
-		select {
-		case <-w.done:
-		case <-time.After(w.cmd.WaitDelay):
-			if err := stopLeftovers(w.g, w.tmp); err != nil {
-				return Result{}, 0, false, err
-			}
-			<-w.done
+		if err := w.drain(); err != nil {
+			return Result{}, 0, false, err
 		}
 		// A process that ended after its run ended it, as before.
 		select {
@@ -216,7 +211,7 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 		}
 	case <-limit.C:
 		ran, waited, known := schedSince(w.cmd.Process.Pid, mark)
-		if err := w.g.kill(); err != nil {
+		if err := errors.Join(w.g.kill(), w.drain()); err != nil {
 			return Result{}, 0, false, err
 		}
 		res, hits, alive, err := w.ended(start, true)
@@ -225,10 +220,26 @@ func (w *Worker) Run(ctx context.Context, req WorkerRequest, timeout time.Durati
 		}
 		return res, hits, alive, err
 	case <-ctx.Done():
-		err := w.g.kill()
-		<-w.done
+		err := errors.Join(w.g.kill(), w.drain())
 		return Result{}, 0, false, errors.Join(ctx.Err(), err)
 	}
+}
+
+// drain waits for the output of a worker that ended or was killed to end.
+// A process the tests started in a group of its own holds the output open
+// and outlives the group, so one still there after the delay Execute
+// gives such a process is stopped by its temporary directory.
+func (w *Worker) drain() error {
+	select {
+	case <-w.done:
+		return nil
+	case <-time.After(w.cmd.WaitDelay):
+	}
+	if err := stopLeftovers(w.g, w.tmp); err != nil {
+		return err
+	}
+	<-w.done
+	return nil
 }
 
 // finished reports a run that ended with the line end: its exit code and

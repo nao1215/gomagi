@@ -2,6 +2,8 @@ package gotool
 
 import (
 	"context"
+	"errors"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -197,4 +199,58 @@ func TestWorkerThatEndedIsNotTimedOutByAChildItLeft(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Error(err)
 	}
+}
+
+// TestWorkerStoppedDoesNotWaitForAChildInAnotherGroup: a test that started
+// a process in a session of its own and then ran out of time, or was
+// interrupted, leaves that process holding the worker's output after the
+// worker's group is killed. The run ends then, and does not wait for the
+// process to end by itself.
+func TestWorkerStoppedDoesNotWaitForAChildInAnotherGroup(t *testing.T) {
+	t.Parallel()
+	setsid, err := exec.LookPath("setsid")
+	if err != nil || runtime.GOOS != "linux" {
+		t.Skip("needs setsid, and finds the child by its environment as Linux lets it")
+	}
+	script := `read -r req <&3; ` + setsid + ` sleep 30 & sleep 60`
+	start := func() *Worker {
+		t.Helper()
+		w, err := StartWorker(context.Background(), Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", script}, TempRoot: t.TempDir()}, "SERVE")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return w
+	}
+	t.Run("out of time", func(t *testing.T) {
+		t.Parallel()
+		w, began := start(), time.Now()
+		res, _, alive, err := w.Run(context.Background(), WorkerRequest{Test: "TestX"}, time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !res.TimedOut || alive {
+			t.Errorf("timed out %v, alive %v; want a run that ran out of time", res.TimedOut, alive)
+		}
+		if took := time.Since(began); took > 15*time.Second {
+			t.Errorf("the run took %s, as long as the child it left", took)
+		}
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Run("interrupted", func(t *testing.T) {
+		t.Parallel()
+		w, began := start(), time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if _, _, _, err := w.Run(ctx, WorkerRequest{Test: "TestX"}, time.Minute); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("Run = %v, want the end of the context", err)
+		}
+		if took := time.Since(began); took > 15*time.Second {
+			t.Errorf("the run took %s, as long as the child it left", took)
+		}
+		if err := w.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 }
