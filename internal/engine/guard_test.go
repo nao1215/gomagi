@@ -41,7 +41,7 @@ func TestGuardUndoesWhatMutantsWrite(t *testing.T) {
 	write(t, filepath.Join(root, "sub", "sub.go"), "package sub\n")
 	write(t, filepath.Join(root, "nested", "go.mod"), "module nested\n")
 	moved := t.TempDir()
-	g, err := snapshot(root, t.TempDir(), moved)
+	g, err := snapshot(root, t.TempDir(), moved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestGuardEvictMovesNewGoFilesOfThePackageBeforeABuild(t *testing.T) {
 	t.Parallel()
 	root, moved := t.TempDir(), t.TempDir()
 	write(t, filepath.Join(root, "p.go"), "package p\n")
-	g, err := snapshot(root, t.TempDir(), moved)
+	g, err := snapshot(root, t.TempDir(), moved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestGuardWithoutChangesDoesNothing(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	write(t, filepath.Join(root, "p.go"), "package p\n")
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,6 +164,41 @@ func TestGuardWithoutChangesDoesNothing(t *testing.T) {
 	}
 	if len(got.Removed)+len(got.Restored)+len(got.Kept) != 0 {
 		t.Errorf("undo = %+v, want nothing", got)
+	}
+}
+
+// TestGuardLeavesTheCacheAlone: a result another package stores in a cache
+// inside this package's directory while its tests run is not something
+// they wrote.
+func TestGuardLeavesTheCacheAlone(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write(t, filepath.Join(root, "p.go"), "package p\n")
+	own, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own = filepath.Join(own, ".cache", "gomagi")
+	write(t, filepath.Join(own, "old.json"), "{}")
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), []string{own})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(own, "new.json"), "{}")
+	write(t, filepath.Join(own, "old.json"), "{\"a\":1}")
+	write(t, filepath.Join(root, ".cache", "stray"), "x")
+	got, err := g.undo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".cache/stray"}; !slices.Equal(got.Removed, want) || len(got.Restored) != 0 {
+		t.Errorf("undo = %+v, want only %v removed", got, want)
+	}
+	if b, err := os.ReadFile(filepath.Join(own, "old.json")); err != nil || string(b) != "{\"a\":1}" {
+		t.Errorf("old.json = %q, %v", b, err)
+	}
+	if _, err := os.Stat(filepath.Join(own, "new.json")); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -178,7 +213,7 @@ func TestGuardReplacesALinkInsteadOfWritingThroughIt(t *testing.T) {
 	write(t, filepath.Join(root, "fixture.txt"), "original\n")
 	important := filepath.Join(base, "important.txt")
 	write(t, important, "keep me\n")
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +248,7 @@ func TestGuardReplacesALinkedDirectoryInsteadOfWritingThroughIt(t *testing.T) {
 	outside := filepath.Join(base, "outside")
 	important := filepath.Join(outside, "fixture.txt")
 	write(t, important, "keep me\n")
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +292,7 @@ func TestGuardPutsBackDirectoriesLinksAndNewModules(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +337,7 @@ func TestGuardFollowsAPackageDirectoryThatIsALink(t *testing.T) {
 	if err := os.Symlink(target, root); err != nil {
 		t.Fatal(err)
 	}
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +369,7 @@ func TestSnapshotKeepsCopiesWithinTheLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	g, err := snapshot(dir, t.TempDir(), t.TempDir())
+	g, err := snapshot(dir, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +463,7 @@ func TestChanged(t *testing.T) {
 func TestGuardKeepsNewSourcesWhenMovingFails(t *testing.T) {
 	t.Parallel()
 	root, moved := t.TempDir(), t.TempDir()
-	g, err := snapshot(root, t.TempDir(), moved)
+	g, err := snapshot(root, t.TempDir(), moved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +490,7 @@ func TestGuardKeepsOriginalPackageBoundaries(t *testing.T) {
 	write(t, filepath.Join(root, "fixtures", "data"), "original")
 	write(t, filepath.Join(root, "sub", "sub.go"), "package sub\n")
 	write(t, filepath.Join(root, "sub", "notes"), "belongs to sub")
-	g, err := snapshot(root, t.TempDir(), moved)
+	g, err := snapshot(root, t.TempDir(), moved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -479,7 +514,7 @@ func TestGuardRecognizesSubpackagesInBracketedCheckout(t *testing.T) {
 	t.Parallel()
 	root := filepath.Join(t.TempDir(), "checkout[1]")
 	write(t, filepath.Join(root, "sub", "sub.go"), "package sub\n")
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -501,7 +536,7 @@ func TestGuardRestoresFixtureReplacedByDirectory(t *testing.T) {
 	root, moved := t.TempDir(), t.TempDir()
 	fixture := filepath.Join(root, "data")
 	write(t, fixture, "original fixture")
-	g, err := snapshot(root, t.TempDir(), moved)
+	g, err := snapshot(root, t.TempDir(), moved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -532,7 +567,7 @@ func TestGuardMovesLinkedSourcesOfANewDirectory(t *testing.T) {
 	write(t, filepath.Join(root, "fixtures", "data"), "original")
 	target := filepath.Join(base, "target.go")
 	write(t, target, "package target\n")
-	g, err := snapshot(root, t.TempDir(), moved)
+	g, err := snapshot(root, t.TempDir(), moved, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +608,7 @@ func TestGuardRestoresThePermissionsOfADirectory(t *testing.T) {
 	if err := os.Chmod(dir, 0o755|fs.ModeSetgid); err != nil { // #nosec G302 -- the fixture's own directory.
 		t.Fatal(err)
 	}
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +654,7 @@ func TestGuardRestoresAReadOnlyDirectoryAfterWhatIsInIt(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +694,7 @@ func TestGuardLeavesThePermissionsOfAnotherPackage(t *testing.T) {
 	if err := os.Chmod(sub, 0o755); err != nil { // #nosec G302 -- the fixture's own directory.
 		t.Fatal(err)
 	}
-	g, err := snapshot(root, t.TempDir(), t.TempDir())
+	g, err := snapshot(root, t.TempDir(), t.TempDir(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

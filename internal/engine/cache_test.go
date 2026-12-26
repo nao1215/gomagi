@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -332,6 +333,53 @@ func TestRunCachesAPackageThatHoldsTheReport(t *testing.T) {
 	}
 	if got := run(report); strings.Contains(got, "from the cache") {
 		t.Errorf("a new file beside the report did not change the key:\n%s", got)
+	}
+}
+
+// TestRunCachesAPackageThatHoldsTheCache: with the cache inside the package
+// directory, as XDG_CACHE_HOME set to a directory of the checkout puts it,
+// the results stored there are not part of what the next one depends on.
+func TestRunCachesAPackageThatHoldsTheCache(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "leftover")
+	cache := filepath.Join(dir, ".cache", "gomagi")
+	run := func() string {
+		t.Helper()
+		var progress notes
+		if _, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress}); err != nil {
+			t.Fatal(err)
+		}
+		return progress.String()
+	}
+	run()
+	for range 2 {
+		if got := run(); !strings.Contains(got, "from the cache") {
+			t.Errorf("with the cache in the directory the run did not read the result back:\n%s", got)
+		}
+	}
+	// A file beside the cache still counts.
+	if err := os.WriteFile(filepath.Join(dir, ".cache", "other"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(); strings.Contains(got, "from the cache") {
+		t.Errorf("a new file beside the cache did not change the key:\n%s", got)
+	}
+}
+
+// TestOwnDirsHoldTheBuildCache: XDG_CACHE_HOME puts the go command's build
+// cache beside gomagi's, and every build writes to it.
+func TestOwnDirsHoldTheBuildCache(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOCACHE", filepath.Join(root, "go-build"))
+	if err := os.Mkdir(filepath.Join(root, "go-build"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	got := ownDirs(context.Background(), filepath.Join(root, "gomagi"))
+	if want := []string{filepath.Join(root, "gomagi"), filepath.Join(root, "go-build")}; !slices.Equal(got, want) {
+		t.Errorf("ownDirs = %v, want %v", got, want)
 	}
 }
 

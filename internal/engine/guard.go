@@ -73,12 +73,15 @@ type undone struct {
 }
 
 // snapshot records the files under root and copies the small ones into
-// backup, a directory of gomagi's own. New Go files will go to moveTo.
-func snapshot(root, backup, moveTo string) (*guard, error) {
+// backup, a directory of gomagi's own. New Go files will go to moveTo. The
+// directories of own are caches, which another package writes to while the
+// tests of this one run, and are left as they are.
+func snapshot(root, backup, moveTo string, own []string) (*guard, error) {
 	g := &guard{root: root, entries: map[string]entry{}, foreign: map[string]bool{}, moveTo: moveTo}
 	var total int64
+	foreign := foreignTo(own)
 	skip := func(path, rel string) bool {
-		if gotool.ForeignDir(path, rel) {
+		if foreign(path, rel) {
 			g.foreign[rel] = true
 			return true
 		}
