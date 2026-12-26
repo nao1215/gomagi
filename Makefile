@@ -44,11 +44,14 @@ complexity: ## Check function complexity and length
 harai: ## Check for unreachable functions, duplicated statements and misnamed test files
 	$(GO) tool harai
 
+# A scenario that moves HOME would move the module cache with it. A go
+# command that then fetches its toolchain leaves it read-only in the
+# scenario's directory, which atago cannot remove.
 e2e: build ## Run the atago specs against the gomagi command
-	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" env -u GITHUB_ACTIONS $(ATAGO) run --ci e2e/atago
+	GOCACHE="$$($(GO) env GOCACHE)" GOMODCACHE="$$($(GO) env GOMODCACHE)" GOMAGI="$(CURDIR)/gomagi" env -u GITHUB_ACTIONS $(ATAGO) run --ci e2e/atago
 
 thirdparty: build ## Run gomagi on the pinned third-party modules (clones them; tens of minutes)
-	GOCACHE="$$($(GO) env GOCACHE)" GOMAGI="$(CURDIR)/gomagi" env -u GITHUB_ACTIONS $(ATAGO) run --ci --parallel 1 e2e/thirdparty
+	GOCACHE="$$($(GO) env GOCACHE)" GOMODCACHE="$$($(GO) env GOMODCACHE)" GOMAGI="$(CURDIR)/gomagi" env -u GITHUB_ACTIONS $(ATAGO) run --ci --parallel 1 e2e/thirdparty
 
 docs: ## Regenerate the parts of README.md and website/content that restate the code
 	$(GO) run ./cmd/internal/docgen

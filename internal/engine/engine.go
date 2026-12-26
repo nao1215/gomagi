@@ -1896,16 +1896,15 @@ func loopRuns(lines coverage.Executed, site *mutant.Site) int64 {
 }
 
 // reachBySuite runs the whole suite once in the coverage build when a test
-// failed or skipped alone, or no test reached a site alone, and marks the
-// sites that only the suite reaches. A test may reach code only after
-// another test of the suite, as the second call of a function that keeps
-// what it computed does. When that run fails, every site no test reached alone is marked, so its
-// mutants run the whole suite rather than count as not covered.
+// failed or skipped alone, and marks the sites that only the suite reaches.
+// When that run fails, every site no test reached alone is marked, so its
+// mutants run the whole suite rather than count as not covered. A package
+// whose tests all pass alone gets no such run, because it would cost every
+// package a run of its suite to find the few lines a test reaches only
+// after another one.
 func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) error {
 	u.reach = make([]bool, len(u.sites))
-	leans := slices.Contains(u.excluded, true) || u.skippedAlone
-	unreached := len(u.linked) > 0 || slices.ContainsFunc(u.covering, func(tests []int) bool { return len(tests) == 0 })
-	if (!leans && !unreached) || r.opts.SkipSuite {
+	if (!slices.Contains(u.excluded, true) && !u.skippedAlone) || r.opts.SkipSuite {
 		return nil
 	}
 	profile := filepath.Join(u.work, "cover-suite.out")
@@ -1922,7 +1921,7 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 	if err != nil {
 		return err
 	}
-	if !res.Passed && leans {
+	if !res.Passed {
 		r.note(u, "%s: the whole suite failed with coverage; its mutants no test reaches alone run against the whole suite", u.pkg.ImportPath)
 		for s := range u.sites {
 			u.reach[s] = len(u.covering[s]) == 0
@@ -1930,13 +1929,7 @@ func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) erro
 		r.addSuiteReach(u, nil, false)
 		return nil
 	}
-	// A suite that failed here after every test passed alone still wrote
-	// what it ran, and that much it reached.
 	b, err := readProfile(ctx, profile, children)
-	if err != nil && !res.Passed {
-		r.note(u, "%s: the whole suite failed with coverage and left no profile; a line only a later test of the suite reaches counts as not covered", u.pkg.ImportPath)
-		return nil
-	}
 	if err != nil {
 		return fmt.Errorf("read coverage of the whole suite: %w", err)
 	}
