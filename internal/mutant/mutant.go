@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -517,12 +518,31 @@ func hasLineDirective(fset *token.FileSet, file *ast.File) bool {
 	for _, g := range file.Comments {
 		for _, c := range g.List {
 			// //line is a directive only at the start of a line.
-			if strings.HasPrefix(c.Text, "/*line ") || strings.HasPrefix(c.Text, "//line ") && fset.PositionFor(c.Slash, false).Column == 1 {
+			text, block := strings.CutPrefix(c.Text, "/*line ")
+			if !block {
+				var line bool
+				if text, line = strings.CutPrefix(c.Text, "//line "); !line || fset.PositionFor(c.Slash, false).Column != 1 {
+					continue
+				}
+			}
+			if namesLine(strings.TrimSuffix(text, "*/")) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// namesLine reports whether text, what follows the word line in a comment,
+// ends in a colon and a line number, as the compiler asks of a directive.
+// Any other comment that starts with the word moves no position.
+func namesLine(text string) bool {
+	i := strings.LastIndexByte(text, ':')
+	if i < 0 {
+		return false
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(text[i+1:]))
+	return err == nil && n > 0
 }
 
 // ignoreDirective is the comment that keeps gomagi away from code: at the

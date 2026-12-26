@@ -1327,3 +1327,51 @@ func TestCrashKills(t *testing.T) {
 		})
 	}
 }
+
+// TestRunKillsWithTheCommandATestStarts: what a command runs counts for
+// the test that starts it when the test names the file to run, as
+// go run main.go, and when a subtest beside the command skips.
+func TestRunKillsWithTheCommandATestStarts(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"the command is built from a named file": `func TestCLI(t *testing.T) {
+	out, err := exec.Command("go", "run", "main.go").Output()
+	if err != nil || string(out) != "2\n" {
+		t.Fatal(string(out), err)
+	}
+}
+`,
+		"a subtest skips": `func TestCLI(t *testing.T) {
+	out, err := exec.Command("go", "run", ".").Output()
+	if err != nil || string(out) != "2\n" {
+		t.Fatal(string(out), err)
+	}
+	t.Run("optional", func(t *testing.T) { t.Skip("not here") })
+}
+`,
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, "go.mod"), "module example.com/cli\n\ngo 1.26\n")
+			// The go command keeps what it built of a file by its content
+			// and with it the path the file had then, so the file differs
+			// from run to run.
+			write(t, filepath.Join(dir, "main.go"), "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n)\n\nfunc main() { fmt.Println(len(os.Args) + 1) }\n\n// "+filepath.ToSlash(dir)+"\n")
+			write(t, filepath.Join(dir, "main_test.go"), "package main\n\nimport (\n\t\"os/exec\"\n\t\"testing\"\n)\n\n"+test)
+			pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 2, MemoryLimit: 1 << 30})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(pkgs) != 1 || len(pkgs[0].Mutants) == 0 {
+				t.Fatalf("got %+v, want one package with mutants", pkgs)
+			}
+			for _, m := range pkgs[0].Mutants {
+				if m.Status != Killed {
+					t.Errorf("%s is %s, want it killed", place(m), m.Status)
+				}
+			}
+		})
+	}
+}

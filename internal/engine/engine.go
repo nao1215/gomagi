@@ -1760,7 +1760,8 @@ func (r *runner) coverStarted(ctx context.Context, u *unit, covdata string, mu *
 			Args: gotool.Selection{Only: u.tests[i : i+1], Verbose: true, CoverProfile: profile}.Args(),
 		}, share, 0)
 		release()
-		if err != nil || !res.Passed || len(res.Skipped) > 0 {
+		// A subtest that skips takes nothing from what the run reached.
+		if err != nil || !res.Passed {
 			return err
 		}
 		b, err := readProfile(ctx, profile, children)
@@ -1895,12 +1896,15 @@ func loopRuns(lines coverage.Executed, site *mutant.Site) int64 {
 }
 
 // reachBySuite runs the whole suite once in the coverage build when a test
-// failed or skipped alone, and marks the sites that only the suite reaches.
-// When that run fails, every site no test reached alone is marked, so its
+// failed or skipped alone, or no test reached a site alone, and marks the
+// sites that only the suite reaches. A test may reach code only after
+// another test of the suite, as the second call of a function that keeps
+// what it computed does. When that run fails, every site no test reached alone is marked, so its
 // mutants run the whole suite rather than count as not covered.
 func (r *runner) reachBySuite(ctx context.Context, u *unit, covdata string) error {
 	u.reach = make([]bool, len(u.sites))
-	if (!slices.Contains(u.excluded, true) && !u.skippedAlone) || r.opts.SkipSuite {
+	unreached := slices.ContainsFunc(u.covering, func(tests []int) bool { return len(tests) == 0 })
+	if (!slices.Contains(u.excluded, true) && !u.skippedAlone && !unreached) || r.opts.SkipSuite {
 		return nil
 	}
 	profile := filepath.Join(u.work, "cover-suite.out")
@@ -3252,7 +3256,8 @@ func (r *runner) check(ctx context.Context, u *unit, j job, res Mutant, bin stri
 	if decided, _, err := r.batches(ctx, u, j, &res, [][]int{slices.Concat(served...)}, bin, env, false); err != nil || decided {
 		return res, false, false, err
 	}
-	return res, u.wholeSuite || len(u.starters) > 0, ran < len(groups), nil
+	// A site only the suite reaches has no covering test to run before it.
+	return res, u.wholeSuite || len(u.starters) > 0 || u.reach[j.site], ran < len(groups), nil
 }
 
 // batches runs the covering tests of j by groups, in order, until one
