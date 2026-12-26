@@ -257,10 +257,14 @@ func (r *runner) measureTester(ctx context.Context, path string, execs bool) {
 	if r.measureEach(ctx, u, execs, covdata) != nil {
 		return
 	}
-	// The suite did not run on its own; the tests together stand for it.
+	// The suite did not run on its own; the tests together stand for it,
+	// or the suite that ran for the commands they build where that took
+	// longer, as it does when a test skips alone.
+	var alone time.Duration
 	for i := range u.tests {
-		u.full += u.duration[i]
+		alone += u.duration[i]
 	}
+	u.full = max(u.full, alone)
 	r.finishReach(u)
 	r.warnTester(u, u.slowWarnings(r.reachedElsewhere(u)))
 }
@@ -315,6 +319,7 @@ func (r *runner) coverBuilt(ctx context.Context, u *unit, execs bool, covdata st
 	if err != nil || !res.Passed {
 		return err
 	}
+	u.full = res.Elapsed
 	if !hasFiles(children) {
 		return nil
 	}

@@ -1009,11 +1009,13 @@ func TestWalkBeside(t *testing.T) {
 	<-done
 }
 `)
-	for o, killers := range map[*Options]string{{}: "TestNext", {Matrix: true}: "TestNext,TestNextAgain"} {
+	// Without --matrix the run stops at the first test that fails, the
+	// quicker of the two by the clock.
+	for o, killers := range map[*Options][]string{{}: {"TestNext", "TestNextAgain"}, {Matrix: true}: {"TestNext,TestNextAgain"}} {
 		got, _ := runElsewhereIn(t, dir, *o)
-		want := map[string]string{"3:33 ARITHMETIC_BASE -": "KILLED  " + killers}
-		if !maps.Equal(got, want) {
-			t.Errorf("matrix %v: got %v, want %v", o.Matrix, got, want)
+		killer, killed := strings.CutPrefix(got["3:33 ARITHMETIC_BASE -"], "KILLED  ")
+		if len(got) != 1 || !killed || !slices.Contains(killers, killer) {
+			t.Errorf("matrix %v: got %v, want a kill by one of %v", o.Matrix, got, killers)
 		}
 	}
 }
