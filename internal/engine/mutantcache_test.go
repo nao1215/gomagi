@@ -888,3 +888,46 @@ func TestDeclsOfKeepsBothTestsOfOneName(t *testing.T) {
 		t.Error("a change to the test read first left the hash of the name as it was")
 	}
 }
+
+// TestRunKeepsTheMutantsAPartOfThemLeftOut: a run of one shard, or of the
+// lines of a diff, stores the outcomes of its own mutants and keeps those
+// of the others, so the next run of them all still finds them.
+func TestRunKeepsTheMutantsAPartOfThemLeftOut(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "testdata", "ops"))); err != nil {
+		t.Fatal(err)
+	}
+	cache, control := t.TempDir(), t.TempDir()
+	// The key of the package holds every file of its directory and the
+	// outcomes of the mutants do not, so a new note misses the first and
+	// leaves the second to answer.
+	run := func(note string, opts Options) int {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte(note), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var progress notes
+		opts.Dir, opts.Patterns, opts.Workers, opts.MemoryLimit, opts.Observer = dir, []string{"."}, 2, 1<<30, &progress
+		opts.CacheMutants = true
+		if _, err := Run(context.Background(), opts); err != nil {
+			t.Fatal(err)
+		}
+		reused, _ := reusedMutants(progress.String())
+		return reused
+	}
+	run("first", Options{CacheDir: cache})
+	if err := os.CopyFS(control, os.DirFS(cache)); err != nil {
+		t.Fatal(err)
+	}
+	want := run("second", Options{CacheDir: control})
+	if want == 0 {
+		t.Fatal("a run of every mutant reused none of the first run's")
+	}
+	if part := run("third", Options{CacheDir: cache, Shard: Shard{Index: 1, Count: 2}}); part == 0 || part >= want {
+		t.Fatalf("the shard reused %d mutants of %d", part, want)
+	}
+	if got := run("fourth", Options{CacheDir: cache}); got != want {
+		t.Errorf("after a run of one shard, a run of every mutant reused %d, want %d", got, want)
+	}
+}

@@ -583,9 +583,33 @@ func (r *runner) reuseMutants(ctx context.Context, u *unit) {
 	}
 	// What the reused mutants made the tests read stays in the inputs.
 	u.inputs.merge(stored.Inputs)
+	u.leftOut = leftOut(stored.Mutants, u.mutantKeys, r.opts.Shard.Count > 0 || r.opts.Include != nil)
 	if reused > 0 {
 		r.note(u, "%s: %d mutants from the cache by what they depend on", u.pkg.ImportPath, reused)
 	}
+}
+
+// leftOut returns, for a run of a part of the mutants, the stored outcomes
+// of the mutants that have none of keys, those of the run: the mutants of
+// the other shards, or of the lines a diff leaves out. Such a run keeps
+// them, as what they all depend on is as it was. A run of them all keeps
+// none, which drops the outcomes of mutants that are gone, so the file does
+// not grow with every edit.
+func leftOut(stored map[string]mutantEntry, keys map[int]string, part bool) map[string]mutantEntry {
+	if !part {
+		return nil
+	}
+	mine := map[string]bool{}
+	for _, key := range keys {
+		mine[key] = true
+	}
+	out := map[string]mutantEntry{}
+	for key, e := range stored {
+		if !mine[key] {
+			out[key] = e
+		}
+	}
+	return out
 }
 
 // loadMutants reads the stored outcomes of u's mutants when what they all
@@ -616,12 +640,13 @@ func (r *runner) loadMutants(u *unit) (mutantFile, bool) {
 }
 
 // storeMutants writes the outcome of every mutant of res that has a key,
-// replacing what the package stored before.
+// with those u.leftOut holds, replacing what the package stored before.
 func (r *runner) storeMutants(u *unit, res Package) error {
 	if u.mutantCommon == "" {
 		return nil
 	}
 	f := mutantFile{Common: u.mutantCommon, Decls: u.decls, Inputs: u.inputs, InputsHash: u.inputs.hash(u.pkg.ModuleDir), Mutants: map[string]mutantEntry{}}
+	maps.Copy(f.Mutants, u.leftOut)
 	for _, m := range res.Mutants {
 		if e, ok := u.entryOf(m, r.opts.Matrix); ok {
 			f.Mutants[u.mutantKeys[m.ID]] = e
