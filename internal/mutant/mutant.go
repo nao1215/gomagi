@@ -635,7 +635,11 @@ func (f *finder) site(n ast.Node, stack []ast.Node) (Site, bool) {
 		s.Fallback = f.mapElement(n.X)
 		return s, true
 	case *ast.AssignStmt:
-		return f.assign(n)
+		s, ok := f.assign(n)
+		if ok {
+			f.dropFirst(&s, n, stack)
+		}
+		return s, ok
 	case *ast.BranchStmt:
 		return f.branch(n, stack)
 	}
@@ -777,6 +781,7 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	f.widenBinary(&s, n)
 	f.dropSame(&s, n.X, n.Y, n.Op)
 	f.dropTie(&s, n, stack)
+	f.dropApart(&s, n, stack)
 	f.constant(&s, n, stack)
 	s.Fallback = s.Fallback || f.unfit(&s, n, stack)
 	return s, len(s.Mutants) > 0
@@ -1053,7 +1058,9 @@ func (f *finder) constant(s *Site, n ast.Expr, stack []ast.Node) {
 	// context, as 1 << 10 does in a map[string]float64; only integers have
 	// a helper for it.
 	if !ok || untyped(t) || (s.Shape == ShapeBitwise && !integer(t)) {
-		s.Fallback = true
+		// An operand that does not fit its type may not fit under a
+		// mutant either, as the 128 of -128 in an int8.
+		s.Fallback, s.CheckEach = true, !ok
 		return
 	}
 	// The compiler evaluates a constant expression exactly and rounds only

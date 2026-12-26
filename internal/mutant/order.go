@@ -48,6 +48,9 @@ type locals struct {
 	// below zero, and reset those that a statement other than v++ and
 	// v = c with such a constant sets.
 	started, reset map[types.Object]bool
+	// found holds the variables declared with the result of a search that
+	// gives -1 or an index.
+	found map[types.Object]bool
 }
 
 // local reports whether obj is a variable declared in a function.
@@ -63,7 +66,7 @@ func (f *finder) facts() *locals {
 	if f.vars != nil {
 		return f.vars
 	}
-	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}, started: map[types.Object]bool{}, reset: map[types.Object]bool{}}
+	l := &locals{exposed: map[types.Object]bool{}, reads: map[types.Object]int{}, bare: map[types.Object]bool{}, written: map[types.Object]bool{}, ranged: map[types.Object]bool{}, steps: map[ast.Stmt]bool{}, replaced: map[types.Object]bool{}, bounds: map[ast.Expr]*ast.ForStmt{}, started: map[types.Object]bool{}, reset: map[types.Object]bool{}, found: map[types.Object]bool{}}
 	f.vars = l
 	expose := func(e ast.Expr) {
 		if id := base(e); id != nil {
@@ -88,8 +91,9 @@ func (f *finder) facts() *locals {
 }
 
 // addressed returns the operand that n lets other code write through, or
-// nil: that of &v, of v[:] when v is an array, which shares it with whoever
-// gets the slice, and of v.M with a pointer receiver.
+// nil: that of &v, of v[:] when v is an array or of a type parameter that
+// may be one, which shares it with whoever gets the slice, and of v.M with
+// a pointer receiver.
 func (f *finder) addressed(n ast.Node) ast.Expr {
 	switch n := n.(type) {
 	case *ast.UnaryExpr:
@@ -99,6 +103,10 @@ func (f *finder) addressed(n ast.Node) ast.Expr {
 	case *ast.SliceExpr:
 		if t := f.info.TypeOf(n.X); t != nil {
 			if _, ok := t.Underlying().(*types.Array); ok {
+				return n.X
+			}
+			// A type parameter may stand for an array.
+			if _, ok := types.Unalias(t).(*types.TypeParam); ok {
 				return n.X
 			}
 		}
@@ -166,6 +174,9 @@ func (f *finder) start(l *locals, n ast.Node) {
 		id, ok := name.(*ast.Ident)
 		if ok && f.notNegative(values[i]) {
 			l.started[f.info.Defs[id]] = true
+		}
+		if ok && f.searches(values[i]) {
+			l.found[f.info.Defs[id]] = true
 		}
 	}
 }
