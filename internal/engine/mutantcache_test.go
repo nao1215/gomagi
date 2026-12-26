@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -961,5 +962,124 @@ func TestLeftOutDropsWhatADeclarationThatWentMayHaveFed(t *testing.T) {
 	}
 	if got := leftOut(stored, keys, stored.Decls, false); len(got) != 0 {
 		t.Errorf("in a run of every mutant, left out %v, want none", got)
+	}
+}
+
+// TestRunKeepsApproximateResultsOutOfThePlainCache: a result that
+// --cache-mutants put together from what each mutant depends on is an
+// approximation, and --cache alone is how a user checks it. A run with
+// --cache alone must not read such a result back as its own.
+func TestRunKeepsApproximateResultsOutOfThePlainCache(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join("..", "..", "testdata", "ops"))); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	run := func(opts Options) string {
+		t.Helper()
+		var progress notes
+		opts.Dir, opts.Patterns, opts.Workers, opts.MemoryLimit, opts.Observer = dir, []string{"."}, 2, 1<<30, &progress
+		opts.CacheDir = cache
+		if _, err := Run(context.Background(), opts); err != nil {
+			t.Fatal(err)
+		}
+		return progress.String()
+	}
+	run(Options{CacheMutants: true})
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if progress := run(Options{CacheMutants: true}); !strings.Contains(progress, "by what they depend on") {
+		t.Fatalf("the second run reused no mutant:\n%s", progress)
+	}
+	if progress := run(Options{}); strings.Contains(progress, "from the cache") {
+		t.Errorf("--cache alone read back what --cache-mutants stored:\n%s", progress)
+	}
+	if progress := run(Options{}); !strings.Contains(progress, "from the cache") {
+		t.Errorf("--cache alone did not read back its own result:\n%s", progress)
+	}
+	if progress := run(Options{CacheMutants: true}); !strings.Contains(progress, "from the cache") {
+		t.Errorf("--cache-mutants did not read back its own result:\n%s", progress)
+	}
+}
+
+// TestBlockDigestFollowsWhatComesAfterAFunctionLiteral: coverage ends the
+// block of a statement at the brace of a function literal in it, and the
+// block of the literal at its closing brace. What the statement holds after
+// that, the arguments the literal is called with, is in neither.
+func TestBlockDigestFollowsWhatComesAfterAFunctionLiteral(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(string(filepath.Separator), "m", "p")
+	file := filepath.Join(dir, "p.go")
+	const blocks = "example.com/p/p.go:3.14,4.25 1 1\nexample.com/p/p.go:4.25,4.37 1 1\nexample.com/p/p.go:7.14,8.25 1 0\nexample.com/p/p.go:8.25,8.37 1 0\n"
+	digest := func(src string) string {
+		u := &unit{pkg: &load.Package{Sources: map[string][]byte{file: []byte(src)}}}
+		u.lines = lineStarts(u.pkg.Sources)
+		lines, err := coverage.Parse([]byte("mode: count\n"+blocks), "example.com/p", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return blockDigest(u, lines)
+	}
+	const src = "package p\n\nfunc N() int {\n\treturn func(x int) int { return x }(1)\n}\n\nfunc M() int {\n\treturn func(x int) int { return x }(5)\n}\n"
+	if digest(src) == digest(strings.Replace(src, "}(1)", "}(0)", 1)) {
+		t.Error("an edit to the argument of a literal the test called left its digest as it was")
+	}
+	if digest(src) != digest(strings.Replace(src, "}(5)", "}(6)", 1)) {
+		t.Error("an edit to the argument of a literal the test never called changed its digest")
+	}
+}
+
+// TestStoredKillDoesNotHoldOnceItsTestIsFlaky: a kill by a test that fails
+// now and then without a mutant counts only when it repeats. One stored
+// before the test showed that was held to less, so it runs again.
+func TestStoredKillDoesNotHoldOnceItsTestIsFlaky(t *testing.T) {
+	t.Parallel()
+	u := &unit{
+		tests: []string{"TestA", "TestB"}, digests: []string{"a", "b"},
+		excluded: []bool{false, false}, covering: [][]int{{0, 1}}, reach: []bool{false},
+		sites: []mutant.Site{{}},
+	}
+	killedByA := mutantEntry{Status: Killed, KilledBy: []string{"TestA"}, Alone: true, Tests: map[string]string{"TestA": "a"}}
+	killedByB := mutantEntry{Status: Killed, KilledBy: []string{"TestB"}, Alone: true, Tests: map[string]string{"TestB": "b"}}
+	lived := mutantEntry{Status: Lived, Tests: map[string]string{"TestA": "a", "TestB": "b"}}
+	u.markFlaky([]string{"TestA"})
+	if u.holds(killedByA, 0) {
+		t.Error("a kill by TestA still holds after TestA turned out flaky")
+	}
+	if !u.holds(killedByB, 0) || !u.holds(lived, 0) {
+		t.Error("outcomes that rest on no failure of the flaky test stopped holding")
+	}
+}
+
+// TestMutantKeyTellsTwoFunctionsOfTheSameTextApart: a file can declare
+// init more than once, with the same text, and the two run at different
+// times. Their mutants are two mutants, each with its own outcome.
+func TestMutantKeyTellsTwoFunctionsOfTheSameTextApart(t *testing.T) {
+	t.Parallel()
+	const fn = "func init() { x++ }"
+	const src = "package p\n\nvar x int\n\n" + fn + "\n\nfunc init() { x = 0 }\n\n" + fn + "\n"
+	file := filepath.Join(t.TempDir(), "p.go")
+	first, second := strings.Index(src, fn), strings.LastIndex(src, fn)
+	site := func(at int) mutant.Site {
+		op := at + strings.Index(fn, "++")
+		return mutant.Site{File: file, Func: [2]int{at, at + len(fn)}, Start: op - 1, End: op + 2, OpOffset: op}
+	}
+	keys := func(src string, sites ...mutant.Site) []string {
+		u := &unit{pkg: &load.Package{Sources: map[string][]byte{file: []byte(src)}}, sites: sites}
+		var out []string
+		for s := range sites {
+			out = append(out, u.mutantKey("common", s, mutant.Mutant{Kind: mutant.IncrementDecrement, From: token.INC, To: token.DEC}))
+		}
+		return out
+	}
+	both := keys(src, site(first), site(second))
+	if both[0] == both[1] {
+		t.Error("the mutants of two init functions of the same text have one key")
+	}
+	// A line added above moves both functions and changes neither key.
+	if moved := keys("\n"+src, site(first+1), site(second+1)); !slices.Equal(moved, both) {
+		t.Error("the keys changed when the functions moved down a line")
 	}
 }

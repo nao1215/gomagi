@@ -356,7 +356,7 @@ func TestBuildFilesListsWhatABuildReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{filepath.Join(app, "app.go"), filepath.Join(app, "app_test.go"), filepath.Join(app, "data.txt"), filepath.Join(dep, "dep.go")}
+	want := []string{filepath.Join(app, "app.go"), filepath.Join(app, "app_test.go"), filepath.Join(app, "data.txt"), filepath.Join(dep, "dep.go"), filepath.Join(dep, "go.mod")}
 	switch runtime.GOARCH {
 	case "amd64", "arm64":
 		want = append(want, filepath.Join(dep, "dep_"+runtime.GOARCH+".s"))
@@ -938,17 +938,18 @@ func TestMajorSuffixRequiresACanonicalVersion(t *testing.T) {
 	}
 }
 
-func TestBuildFilesKeepsOnlyLocallyChangeableModules(t *testing.T) {
+func TestLocalKeepsOnlyLocallyChangeableModules(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name, module string
-		want         bool
+		name, module, below string
+		want                bool
 	}{
-		{"standard library", `null`, false},
-		{"main module", `{"Main":true}`, true},
-		{"versioned dependency", `{"Main":false}`, false},
-		{"local replacement", `{"Replace":{"Version":""}}`, true},
-		{"versioned replacement", `{"Replace":{"Version":"v1.2.3"}}`, false},
+		{"standard library", `null`, "p", false},
+		{"main module", `{"Main":true}`, "p", true},
+		{"versioned dependency", `{"Main":false}`, "p", false},
+		{"vendored dependency", `{"Main":false}`, "vendor/example.com/p", true},
+		{"local replacement", `{"Replace":{"Version":""}}`, "p", true},
+		{"versioned replacement", `{"Replace":{"Version":"v1.2.3"}}`, "p", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -956,13 +957,10 @@ func TestBuildFilesKeepsOnlyLocallyChangeableModules(t *testing.T) {
 			if err := json.Unmarshal([]byte(`{"Module":`+c.module+`}`), &p); err != nil {
 				t.Fatal(err)
 			}
-			p.Dir, p.ImportPath, p.GoFiles = t.TempDir(), "example.com/p", []string{"p.go"}
-			var want []string
-			if c.want {
-				want = []string{filepath.Join(p.Dir, "p.go")}
-			}
-			if got := p.buildFiles(p.ImportPath); !slices.Equal(got, want) {
-				t.Errorf("buildFiles = %v, want %v", got, want)
+			root := t.TempDir()
+			p.Dir = filepath.Join(root, filepath.FromSlash(c.below))
+			if got := p.local(root); got != c.want {
+				t.Errorf("local = %t, want %t", got, c.want)
 			}
 		})
 	}
@@ -1183,5 +1181,70 @@ func TestArgsRunTheBinaryAsTheGoCommandDoes(t *testing.T) {
 		if got := slices.Contains(args, "-test.short"); got != tc.short {
 			t.Errorf("GOFLAGS %q: -test.short is %t in %v, want %t", tc.goflags, got, args, tc.short)
 		}
+	}
+}
+
+// TestEnvIsTheSameInAnotherCheckout: a cache restored into a checkout at
+// another path is read back only when the key names no absolute path, so
+// the workspace and its modules are named from the module's directory.
+func TestEnvIsTheSameInAnotherCheckout(t *testing.T) {
+	t.Parallel()
+	files := map[string]string{
+		"go.work":     "go 1.26\n\nuse (\n\t./mod\n\t./peer\n)\n",
+		"mod/go.mod":  "module example.com/mod\n\ngo 1.26\n",
+		"peer/go.mod": "module example.com/peer\n\ngo 1.26\n",
+	}
+	var envs []string
+	for range 2 {
+		env, err := Env(context.Background(), filepath.Join(writeTree(t, files), "mod"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		envs = append(envs, env)
+	}
+	if envs[0] != envs[1] {
+		t.Errorf("Env differs between two checkouts of one workspace:\n%s\n%s", envs[0], envs[1])
+	}
+}
+
+// TestLocalDepsIncludesTheModuleFileOfAReplacedModule: the go.mod of a
+// module replaced by a local directory sets the language version its
+// packages build with, and it is outside the directory of a package below
+// the module's root.
+func TestLocalDepsIncludesTheModuleFileOfAReplacedModule(t *testing.T) {
+	t.Parallel()
+	root := writeTree(t, map[string]string{
+		"app/go.mod":     "module example.com/app\n\ngo 1.26\n\nrequire example.com/dep v0.0.0\n\nreplace example.com/dep => ../dep\n",
+		"app/app.go":     "package app\n\nimport \"example.com/dep/sub\"\n\n// F adds one to sub.Input.\nfunc F() int { return sub.Input() + 1 }\n",
+		"dep/go.mod":     "module example.com/dep\n\ngo 1.21\n",
+		"dep/sub/sub.go": "package sub\n\n// Input returns two.\nfunc Input() int { return 2 }\n",
+	})
+	_, got, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: filepath.Join(root, "app"), ImportPath: "example.com/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, "dep", "go.mod"); !slices.Contains(got, want) {
+		t.Errorf("LocalDeps files = %v, want %s among them", got, want)
+	}
+}
+
+// TestLocalDepsIncludesAVendoredPackage: the source the tests build from
+// the vendor directory can be edited while go.mod, go.sum and
+// vendor/modules.txt stay as they are.
+func TestLocalDepsIncludesAVendoredPackage(t *testing.T) {
+	t.Parallel()
+	root := writeTree(t, map[string]string{
+		"go.mod":                      "module example.com/app\n\ngo 1.26\n\nrequire example.com/dep v1.0.0\n",
+		"app.go":                      "package app\n\nimport \"example.com/dep\"\n\n// F adds one to dep.N.\nfunc F() int { return dep.N + 1 }\n",
+		"vendor/modules.txt":          "# example.com/dep v1.0.0\n## explicit; go 1.22\nexample.com/dep\n",
+		"vendor/example.com/dep/d.go": "package dep\n\n// N is one.\nconst N = 1\n",
+	})
+	dirs, files, err := LocalDeps(context.Background(), BuildOptions{ModuleDir: root, ImportPath: "example.com/app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dep := filepath.Join(root, "vendor", "example.com", "dep")
+	if !slices.Contains(dirs, dep) || !slices.Contains(files, filepath.Join(dep, "d.go")) {
+		t.Errorf("LocalDeps = %v, %v; want the vendored package %s and its file", dirs, files, dep)
 	}
 }

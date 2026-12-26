@@ -43,6 +43,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--cache` alone no longer reads back a result that a run with `--cache-mutants` stored. Such a result can hold outcomes kept by what each mutant depends on, which is an approximation, and `--cache` alone is the way to check it. The two now keep their results apart.
+- `--cache` runs a package again after an edit to a package in the module's `vendor` directory, or to the `go.mod` of a module that a `replace` directive points at a local directory. Neither changed `go.mod`, `go.sum` or `vendor/modules.txt`, so the stored result came back.
+- `--cache-mutants` runs a mutant again in three more cases.
+  - A test it rests on calls a function literal on the spot, as in `func(x int) int { ... }(1)`, and the argument changed. Coverage counts what follows the literal's closing brace in no block.
+  - The test that killed it failed and then passed without a mutant in this run. A kill by such a test counts only when it repeats, and the stored one may not have.
+  - It is in one of two `init` functions of the same text in one file. The two shared an entry, so the outcome of one was reported for both.
+- `--diff` reads the changed lines of a Go file that a git attribute such as `-diff` marks as binary. Git printed no lines for it, so its mutants were left out and a gate on the changed lines passed with nothing to judge.
+- A cache restored into a checkout at another path is read back in a workspace too. The key named `go.work` and the `go.mod` of each workspace module by absolute path.
 - With `--matrix`, a mutant that one test kills is no longer reported as timed out when a later test then waits until the time limit ends the process. The test that failed runs alone and kills the mutant, as it does without `--matrix`.
 - The run count of a mutant adds the runs in a process that the tests start to those in the test itself. gomagi took the count of the test alone, so code that ran once there and more than a million times in the process was stopped as an endless loop, and the mutant was reported as killed.
 - A separate build of `remove-select-cases` keeps the statements of the `default` it removes under a case that is never chosen. It used to blank them, so a package, a variable or a label that only they use made the build fail. The mutant was then not viable in a separate build and lived or died in the shared one.

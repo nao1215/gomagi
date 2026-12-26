@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -441,7 +442,16 @@ func funcHeads(src []byte) []funcHead {
 		}
 		head := funcHead{from: at(fn.Pos()), to: at(fn.End())}
 		head.text = append(head.text, src[head.from:at(fn.Body.Lbrace)]...)
+		// stmts holds the statements around the node being visited, and a
+		// nil for every other node, which Inspect leaves with a nil too.
+		var stmts []ast.Stmt
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if n == nil {
+				stmts = stmts[:len(stmts)-1]
+				return true
+			}
+			stmt, _ := n.(ast.Stmt) //nolint:errcheck // nil for a node that is no statement
+			stmts = append(stmts, stmt)
 			switch n := n.(type) {
 			case *ast.CaseClause:
 				head.text = append(append(head.text, '\n'), src[at(n.Case):at(n.Colon)]...)
@@ -449,6 +459,13 @@ func funcHeads(src []byte) []funcHead {
 				head.text = append(append(head.text, '\n'), src[at(n.Case):at(n.Colon)]...)
 			case *ast.FuncLit:
 				head.text = append(append(head.text, '\n'), src[at(n.Pos()):at(n.Body.Lbrace)]...)
+				// The statement goes on after the literal, in no block.
+				for _, stmt := range slices.Backward(stmts) {
+					if stmt != nil {
+						head.text = append(append(head.text, '\n'), src[at(n.Body.Rbrace):at(stmt.End())]...)
+						break
+					}
+				}
 			}
 			return true
 		})
@@ -479,6 +496,11 @@ func (u *unit) mutantKey(common string, s int, m mutant.Mutant) string {
 	keyLine(h, "common %s\n", common)
 	keyLine(h, "file %s\nfunc %d\n", filepath.Base(site.File), site.Func[1]-site.Func[0])
 	h.Write(src[site.Func[0]:site.Func[1]])
+	// Only init and _ can be declared twice, so other keys stay as they
+	// were.
+	if n := bytes.Count(src[:site.Func[0]], src[site.Func[0]:site.Func[1]]); n > 0 {
+		keyLine(h, "\nafter %d of the same text", n)
+	}
 	keyLine(h, "\nsite %d %d %d %d %d\n", site.Shape, site.Op, site.Start-site.Func[0], site.End-site.Func[0], site.OpOffset-site.Func[0])
 	keyLine(h, "mutant %s %s %s\n", m.Kind, m.From, m.To)
 	if m.Forced != "" {
@@ -522,9 +544,15 @@ func (u *unit) digestOf(name string) string {
 
 // holds reports whether e still decides the mutant of site s: every test it
 // rests on ran the same code alone, and for any outcome but a kill by
-// tests alone, the mutant runs exactly those tests.
+// tests alone, the mutant runs exactly those tests. A kill by a test that
+// is flaky now does not hold.
 func (u *unit) holds(e mutantEntry, s int) bool {
 	if len(e.Tests) == 0 {
+		return false
+	}
+	// A kill by a flaky test counts only when it repeats, which the run
+	// that stored it may not have asked of it.
+	if e.Status == Killed && slices.ContainsFunc(e.KilledBy, u.isFlaky) {
 		return false
 	}
 	if e.Alone {

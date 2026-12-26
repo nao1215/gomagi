@@ -408,3 +408,21 @@ func TestSinceReadsTheFileAndNotItsTextConversion(t *testing.T) {
 		t.Errorf("want line 3 of a.go and not line 1, got %v", lines)
 	}
 }
+
+// TestSinceReadsAFileThatGitTakesForBinary: an attribute can tell git to
+// show no lines of a file, which it then reports as "Binary files differ".
+// The changed lines of a Go file are wanted all the same.
+func TestSinceReadsAFileThatGitTakesForBinary(t *testing.T) {
+	t.Parallel()
+	dir := repo(t, nil, "a.go")
+	if err := os.WriteFile(filepath.Join(dir, ".git", "info", "attributes"), []byte("a.go -diff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := Since(context.Background(), dir, "HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file := filepath.Join(dir, "a.go"); !lines.Contains(file, 3) {
+		t.Errorf("line 3 of a.go is not reported as changed: %v", lines)
+	}
+}

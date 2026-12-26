@@ -303,8 +303,10 @@ func selfHash() (string, error) {
 // command's settings and the module's go.mod and go.sum.
 func (r *runner) keyBase(ctx context.Context, h hash.Hash, moduleDir string) error {
 	keyLine(h, "gomagi %s\n", r.self)
-	keyLine(h, "options tags=%q covering-only=%t whole-suite=%t matrix=%t verify=%d memory=%d\n",
-		r.opts.Tags, r.opts.SkipSuite, r.opts.WholeSuite, r.opts.Matrix, r.opts.Verify, r.opts.MemoryLimit)
+	// The results that CacheMutants puts together are approximate, so a run
+	// without it reads none of them.
+	keyLine(h, "options tags=%q covering-only=%t whole-suite=%t matrix=%t verify=%d memory=%d by-mutant=%t\n",
+		r.opts.Tags, r.opts.SkipSuite, r.opts.WholeSuite, r.opts.Matrix, r.opts.Verify, r.opts.MemoryLimit, r.opts.CacheMutants && r.opts.CacheDir != "")
 	env, err := gotool.Env(ctx, moduleDir)
 	if err != nil {
 		return err
