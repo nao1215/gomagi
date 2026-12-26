@@ -9,6 +9,7 @@ import (
 	"go/build"
 	"go/version"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -94,15 +95,7 @@ func Packages(ctx context.Context, dir string, patterns []string, tags string, k
 		}
 	})
 	if len(errs) > 0 {
-		if hint := newerGo(pkgs, runtime.Version()); hint != "" {
-			// The type errors that come with it only restate it, and name
-			// neither cause nor cure.
-			return nil, fmt.Errorf("load packages: %s", hint)
-		}
-		if hint := otherModule(dir, patterns); hint != "" {
-			errs = slices.Insert(errs, 0, hint)
-		}
-		return nil, fmt.Errorf("load packages: %s", strings.Join(errs, "; "))
+		return nil, failed(ctx, pkgs, dir, patterns, errs)
 	}
 	out := make([]Package, 0, len(pkgs))
 	for _, p := range pkgs {
@@ -150,6 +143,52 @@ func newerGo(pkgs []*packages.Package, built string) string {
 		hint = fmt.Sprintf("%s needs go %s, newer than %s that built this gomagi: install gomagi with Go %s or newer, as in GOTOOLCHAIN=%s go install github.com/nao1215/gomagi/cmd/gomagi@latest", p.Module.Path, need, built, need, toolchain)
 	})
 	return hint
+}
+
+// failed returns the error for packages that loaded with errs, led by what
+// gomagi knows of the cause.
+func failed(ctx context.Context, pkgs []*packages.Package, dir string, patterns, errs []string) error {
+	if hint := newerGo(pkgs, runtime.Version()); hint != "" {
+		// The type errors that come with it only restate it, and name
+		// neither cause nor cure.
+		return fmt.Errorf("load packages: %s", hint)
+	}
+	if hint := newerCommand(errs, goVersion(ctx, dir), runtime.Version()); hint != "" {
+		return fmt.Errorf("load packages: %s", hint)
+	}
+	if hint := otherModule(dir, patterns); hint != "" {
+		errs = slices.Insert(errs, 0, hint)
+	}
+	return fmt.Errorf("load packages: %s", strings.Join(errs, "; "))
+}
+
+// newerCommand returns, when errs has an import that could not be read and
+// the go command (running, its GOVERSION) is of a newer Go language than
+// built, the Go that built gomagi, how to get a gomagi that reads what it
+// compiles, and "" otherwise. The go command writes the types of every
+// package, the standard library among them, in the form of its own release,
+// so the go line of the module does not tell.
+func newerCommand(errs []string, running, built string) string {
+	have, now := version.Lang(built), version.Lang(running)
+	if have == "" || now == "" || version.Compare(now, have) <= 0 {
+		return ""
+	}
+	if !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "could not import") }) {
+		return ""
+	}
+	return fmt.Sprintf("the go command is %s, newer than %s that built this gomagi, which cannot read the packages it compiles: install gomagi with it, as in GOTOOLCHAIN=%s go install github.com/nao1215/gomagi/cmd/gomagi@latest", running, built, running)
+}
+
+// goVersion returns the GOVERSION of the go command that runs in dir, and
+// "" when it does not say.
+func goVersion(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // otherModule returns, for the first pattern that names a directory in a

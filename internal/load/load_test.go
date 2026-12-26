@@ -342,3 +342,32 @@ func TestPackagesTellsFindTheKindsLeftOut(t *testing.T) {
 		t.Errorf("NEGATE_CONDITIONS made %d mutants with CONDITIONALS_NEGATION and %d without, want more without", with, without)
 	}
 }
+
+// TestNewerCommandNamesTheGoThatRunsAndTheGoToInstallWith: a go command
+// newer than the Go that built gomagi writes type data that gomagi cannot
+// read, for the standard library too, whatever the go line of the module.
+func TestNewerCommandNamesTheGoThatRunsAndTheGoToInstallWith(t *testing.T) {
+	t.Parallel()
+	unread := []string{`a.go:5:8: could not import math/rand/v2 (internal error in importing "math/rand/v2")`}
+	tests := []struct {
+		name, running, built string
+		errs                 []string
+		want                 string
+	}{
+		{"a newer go command", "go1.27.0", "go1.26.11", unread, "the go command is go1.27.0, newer than go1.26.11 that built this gomagi, which cannot read the packages it compiles: install gomagi with it, as in GOTOOLCHAIN=go1.27.0 go install github.com/nao1215/gomagi/cmd/gomagi@latest"},
+		{"a newer patch of the same language", "go1.26.12", "go1.26.11", unread, ""},
+		{"an older go command", "go1.25.3", "go1.26.11", unread, ""},
+		{"errors of the code alone", "go1.27.0", "go1.26.11", []string{"a.go:9:2: undefined: rand"}, ""},
+		{"a go command that names no release", "devel go1.28-abcdef", "go1.26.11", unread, ""},
+		{"a development build", "go1.27.0", "devel go1.28-abcdef", unread, ""},
+		{"no go command", "", "go1.26.11", unread, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := newerCommand(tt.errs, tt.running, tt.built); got != tt.want {
+				t.Errorf("newerCommand(%q, %q) = %q, want %q", tt.running, tt.built, got, tt.want)
+			}
+		})
+	}
+}
