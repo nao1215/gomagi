@@ -535,3 +535,168 @@ func after(parent ast.Node, s ast.Stmt) ast.Stmt {
 	}
 	return nil
 }
+
+// onlyFlags reports whether n, a break under the nodes of stack, ends a
+// range whose whole body is one if that writes constants and breaks. Every
+// later element that the condition holds for writes the same constants
+// again, so a continue in place of the break gives the same.
+func (f *finder) onlyFlags(n *ast.BranchStmt, stack []ast.Node) bool {
+	loop, cond := searchLoop(stack)
+	if loop == nil {
+		return false
+	}
+	last := len(cond.Body.List) - 1
+	if last < 0 || cond.Body.List[last] != ast.Stmt(n) {
+		return false
+	}
+	each := map[types.Object]bool{}
+	for _, e := range []ast.Expr{loop.Key, loop.Value} {
+		if id, ok := e.(*ast.Ident); ok {
+			each[f.info.Defs[id]] = true
+		}
+	}
+	return f.ends(loop.X) && f.reads(cond.Cond) && f.writesConstants(cond.Body.List[:last], each)
+}
+
+// searchLoop returns the range and the if at the end of stack when the
+// body of the range is that if alone, with no else and no statement of its
+// own, and the body of the if is the last node. It returns nil for a range
+// that assigns its key or value to variables declared before it, which
+// hold the place of the break after the loop.
+func searchLoop(stack []ast.Node) (*ast.RangeStmt, *ast.IfStmt) {
+	if len(stack) < 4 {
+		return nil, nil
+	}
+	body, okBody := stack[len(stack)-1].(*ast.BlockStmt)
+	cond, okCond := stack[len(stack)-2].(*ast.IfStmt)
+	all, okAll := stack[len(stack)-3].(*ast.BlockStmt)
+	loop, okLoop := stack[len(stack)-4].(*ast.RangeStmt)
+	if !okBody || !okCond || !okAll || !okLoop {
+		return nil, nil
+	}
+	if cond.Body != body || cond.Init != nil || cond.Else != nil {
+		return nil, nil
+	}
+	if loop.Body != all || len(all.List) != 1 || loop.Tok == token.ASSIGN {
+		return nil, nil
+	}
+	return loop, cond
+}
+
+// ends reports whether a range over e ends by itself and takes its
+// elements without running code: e is a slice, an array, a map, a string
+// or an integer, and not a channel or a function.
+func (f *finder) ends(e ast.Expr) bool {
+	t := f.info.TypeOf(e)
+	if t == nil {
+		return false
+	}
+	switch t := t.Underlying().(type) {
+	case *types.Slice, *types.Array, *types.Map:
+		return true
+	case *types.Basic:
+		return t.Info()&(types.IsString|types.IsInteger) != 0
+	}
+	return false
+}
+
+// reads reports whether evaluating e only reads values and cannot panic:
+// e is made of variables, constants and fields reached without a pointer,
+// compared as basic types and joined with !, && and ||.
+func (f *finder) reads(e ast.Expr) bool {
+	switch e := ast.Unparen(e).(type) {
+	case *ast.BasicLit:
+		return true
+	case *ast.Ident:
+		return f.value(e)
+	case *ast.UnaryExpr:
+		return e.Op == token.NOT && f.reads(e.X)
+	case *ast.BinaryExpr:
+		return f.readsBoth(e)
+	case *ast.SelectorExpr:
+		if sel, ok := f.info.Selections[e]; ok {
+			return sel.Kind() == types.FieldVal && !sel.Indirect() && f.reads(e.X)
+		}
+		// A name of another package.
+		return f.value(e.Sel)
+	}
+	return false
+}
+
+// readsBoth reports whether the two sides of e only read values, and e
+// joins them with && or || or compares them as basic types.
+func (f *finder) readsBoth(e *ast.BinaryExpr) bool {
+	switch e.Op {
+	case token.LAND, token.LOR:
+	case token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ:
+		if !f.basic(e.X) || !f.basic(e.Y) {
+			return false
+		}
+	default:
+		return false
+	}
+	return f.reads(e.X) && f.reads(e.Y)
+}
+
+// value reports whether id names a variable or a constant.
+func (f *finder) value(id *ast.Ident) bool {
+	switch f.info.Uses[id].(type) {
+	case *types.Var, *types.Const:
+		return true
+	}
+	return false
+}
+
+// basic reports whether e has a basic type, whose comparison cannot panic
+// as that of two interfaces can.
+func (f *finder) basic(e ast.Expr) bool {
+	t := f.info.TypeOf(e)
+	if t == nil {
+		return false
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Kind() != types.UntypedNil
+}
+
+// writesConstants reports whether each of stmts assigns constants to
+// variables or to fields of variables that none of them assigns, so that
+// running them a second time changes nothing and fails nowhere the first
+// time did not. The variables of each, the key and the value of the range,
+// are another place at each element, so a write to or through one is not
+// the same write again.
+func (f *finder) writesConstants(stmts []ast.Stmt, each map[types.Object]bool) bool {
+	set := map[types.Object]bool{}
+	var roots []types.Object
+	for _, s := range stmts {
+		assign, ok := s.(*ast.AssignStmt)
+		if !ok || assign.Tok != token.ASSIGN || len(assign.Lhs) != len(assign.Rhs) {
+			return false
+		}
+		for i, lhs := range assign.Lhs {
+			whole, root := f.placeOf(lhs)
+			if f.info.Types[assign.Rhs[i]].Value == nil || each[whole] || each[root] || (whole == nil && root == nil) {
+				return false
+			}
+			if whole != nil {
+				set[whole] = true
+			} else {
+				roots = append(roots, root)
+			}
+		}
+	}
+	return !slices.ContainsFunc(roots, func(o types.Object) bool { return set[o] })
+}
+
+// placeOf returns the variable that lhs names, or the variable whose field
+// lhs names, and neither for another place.
+func (f *finder) placeOf(lhs ast.Expr) (whole, root types.Object) {
+	switch lhs := lhs.(type) {
+	case *ast.Ident:
+		return f.info.Uses[lhs], nil
+	case *ast.SelectorExpr:
+		if id, ok := lhs.X.(*ast.Ident); ok {
+			return nil, f.info.Uses[id]
+		}
+	}
+	return nil, nil
+}

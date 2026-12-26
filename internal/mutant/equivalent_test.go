@@ -239,7 +239,7 @@ func TestFindLeavesOutLoopControlAtTheEndOfALoopBody(t *testing.T) {
 		{"a switch that ends a case of the last switch", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\tdefault:\n\t\t\tn++\n\t\t}\n\t}", 0},
 		{"a statement after the inner switch", "for _, x := range xs {\n\t\tswitch {\n\t\tcase x > 0:\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tcontinue\n\t\t\t}\n\t\t\tn++\n\t\t}\n\t}", 1},
 		{"the last switch of an inner loop", "for range xs {\n\t\tfor _, x := range xs {\n\t\t\tswitch x {\n\t\t\tcase 1:\n\t\t\t\tbreak\n\t\t\t}\n\t\t}\n\t\tn++\n\t}", 0},
-		{"a break of the loop itself", "for _, x := range xs {\n\t\tif x > 0 {\n\t\t\tbreak\n\t\t}\n\t}", 1},
+		{"a break of the loop itself", "for _, x := range xs {\n\t\tif x > 0 {\n\t\t\tn += x\n\t\t\tbreak\n\t\t}\n\t}", 1},
 		{"a labeled switch", "for _, x := range xs {\n\tsw:\n\t\tswitch x {\n\t\tcase 1:\n\t\t\tbreak\n\t\tcase 2:\n\t\t\tbreak sw\n\t\t}\n\t}", 0},
 		{"a switch in the post statement's loop", "for i := 0; i < len(xs); i++ {\n\t\tswitch xs[i] {\n\t\tcase 1:\n\t\t\tcontinue\n\t\t}\n\t}", 0},
 		{"a switch in a function literal, not in its loop", "for range xs {\n\t\tfunc() {\n\t\t\tfor _, x := range xs {\n\t\t\t\tswitch x {\n\t\t\t\tcase 1:\n\t\t\t\t\tbreak\n\t\t\t\t}\n\t\t\t\tn++\n\t\t\t}\n\t\t}()\n\t}", 1},
@@ -811,6 +811,130 @@ func either(n int, p, q []byte) int {
 	for line, tos := range want {
 		if g := strings.Join(got[line], " "); g != tos {
 			t.Errorf("line %d: mutants to %q, want %q", line, g, tos)
+		}
+	}
+}
+
+// TestFindLeavesOutTheBreakAfterOnlySettingFlags: a range whose body is one
+// if that writes constants and breaks gives the same with a continue, as
+// every later match writes the same constants again. The condition must
+// read values only: a call may do something, and a pointer, an index or an
+// interface may panic on an element the break never reached.
+func TestFindLeavesOutTheBreakAfterOnlySettingFlags(t *testing.T) {
+	t.Parallel()
+	src := `package p
+
+type tool struct {
+	ok   bool
+	name string
+}
+
+type state struct{ ready bool }
+
+func flags(s *state, tools []tool) (found bool) {
+	for _, t := range tools {
+		if !t.ok {
+			s.ready = false
+			break
+		}
+	}
+	for _, t := range tools {
+		if t.name == "x" && t.ok {
+			found = true
+			break
+		}
+	}
+	return found
+}
+
+func kept(tools []*tool, names []string, any []interface{}, c chan tool) (n int, found bool) {
+	for _, t := range tools {
+		if !t.ok {
+			found = true
+			break
+		}
+	}
+	for i := range names {
+		if names[i] == "x" {
+			found = true
+			break
+		}
+	}
+	for _, v := range any {
+		if v == any[0] {
+			found = true
+			break
+		}
+	}
+	for t := range c {
+		if t.ok {
+			found = true
+			break
+		}
+	}
+	for _, t := range tools {
+		if t != nil {
+			n++
+			break
+		}
+	}
+	for _, name := range names {
+		if len(name) > 0 {
+			found = true
+			break
+		}
+		n = 1
+	}
+	for _, name := range names {
+		if name == "x" {
+			found = true
+			break
+		} else {
+			n = 2
+		}
+	}
+	for _, name := range names {
+		if name == "x" {
+			n = len(name)
+			break
+		}
+	}
+	return n, found
+}
+
+func marks(tools []*tool, names []string) int {
+	for _, t := range tools {
+		if names[0] == "x" || len(names) > 3 {
+			break
+		}
+		_ = t
+	}
+	for _, t := range tools {
+		if true {
+			t.ok = true
+			break
+		}
+	}
+	var at int
+	for at = range names {
+		if at > 2 {
+			break
+		}
+	}
+	return at
+}
+`
+	got := lineMutants(t, src, InvertLoopCtrl)
+	for _, line := range []int{14, 20} {
+		if len(got[line]) != 0 {
+			t.Errorf("line %d: mutants to %v, want none", line, got[line])
+		}
+	}
+	// Line 91 writes through the element of each match, and line 97
+	// leaves the index of the first match in a variable of the function.
+	for _, line := range []int{30, 36, 42, 48, 54, 60, 67, 75, 91, 97} {
+		if !slices.Contains(got[line], "continue") {
+			t.Errorf("line %d: mutants to %v, want a continue", line, got[line])
 		}
 	}
 }
