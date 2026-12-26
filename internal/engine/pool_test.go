@@ -291,3 +291,37 @@ func TestPoolWakesTheWaitersBehindACanceledFirstOne(t *testing.T) {
 		t.Fatal("the waiter that fits the free part still waits after the one before it gave up")
 	}
 }
+
+// TestPoolHandsANewFirstWaiterTheFreeParts: a waiter that goes before the
+// ones already waiting used to wait for the next release though the free
+// parts were enough for it, which left part of a worker idle.
+func TestPoolHandsANewFirstWaiterTheFreeParts(t *testing.T) {
+	t.Parallel()
+	p := newPool(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.acquire(ctx, 0, share-2); err != nil {
+		t.Fatal(err)
+	}
+	later := make(chan error, 1)
+	go func() { later <- p.acquire(ctx, 5, share) }()
+	for {
+		p.mu.Lock()
+		n := len(p.waiting)
+		p.mu.Unlock()
+		if n == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	short, stop := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer stop()
+	if err := p.acquire(short, 1, 2); err != nil {
+		t.Fatalf("a waiter of a lower rank that fits the free parts got %v", err)
+	}
+	p.release(2)
+	p.release(share - 2)
+	if err := <-later; err != nil {
+		t.Fatal(err)
+	}
+}
