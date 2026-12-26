@@ -493,3 +493,35 @@ func TestPackageCacheTracksEmbeddedFileInAnotherPackageDirectory(t *testing.T) {
 		}
 	}
 }
+
+// TestRunReadsTheVariablesOfEveryServedRun: a process that serves many
+// runs gets a log of what each read. The testing package writes out only
+// the log of the first, so the variable a later run read was not among the
+// inputs and a change of it left the result of the cache in place.
+func TestRunReadsTheVariablesOfEveryServedRun(t *testing.T) {
+	dir, cache := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p.go"), "package p\n\nfunc A(n int) int { return n + 1 }\n\nfunc B(n int) int { return n + 2 }\n")
+	write(t, filepath.Join(dir, "p_test.go"), "package p\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n)\n\nfunc init() { time.Sleep(50 * time.Millisecond) }\n\nfunc TestA(t *testing.T) {\n\tif A(0) != 1 {\n\t\tt.Fail()\n\t}\n}\n\nfunc TestB(t *testing.T) {\n\tif B(0) != 2 && os.Getenv(\"GOMAGI_TEST_STRICT\") == \"1\" {\n\t\tt.Fail()\n\t}\n}\n")
+	lived := func(strict string) int {
+		t.Setenv("GOMAGI_TEST_STRICT", strict)
+		var progress notes
+		pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30, CacheDir: cache, Observer: &progress})
+		if err != nil {
+			t.Fatalf("%v\n%s", err, progress.String())
+		}
+		n := 0
+		for _, m := range pkgs[0].Mutants {
+			if m.Status == Lived {
+				n++
+			}
+		}
+		return n
+	}
+	if n := lived("1"); n != 0 {
+		t.Fatalf("%d mutants lived with the variable set, want 0", n)
+	}
+	if n := lived("0"); n != 1 {
+		t.Errorf("%d mutants lived after the variable changed, want 1", n)
+	}
+}

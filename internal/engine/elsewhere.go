@@ -238,6 +238,7 @@ func (r *runner) measureTester(ctx context.Context, path string, execs bool) {
 	if err := os.MkdirAll(u.work, 0o750); err != nil {
 		return
 	}
+	defer gotool.RemoveAll(u.work) //nolint:errcheck // the work directory is removed at the end anyway.
 	coverErr, err := r.buildCover(ctx, u)
 	if err != nil || <-coverErr != nil || len(u.linked) == 0 {
 		return
@@ -652,6 +653,7 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 	}
 	u := &unit{pool: r.pool, stall: r.stall, pkg: p, sites: survivorSites(p.Sites, ids), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
 	u.work = filepath.Join(r.tmp, "elsewhere"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
+	defer gotool.RemoveAll(u.work) //nolint:errcheck // the work directory is removed at the end anyway.
 	var jobs []elsewhereJob
 	var err error
 	if reach := r.reached(t.ImportPath); reach != nil {

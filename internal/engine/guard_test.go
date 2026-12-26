@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -735,5 +736,91 @@ func TestRunBuildsAPackageThatDeclaresAny(t *testing.T) {
 	}
 	if killed == 0 {
 		t.Errorf("killed no mutant:\n%s", progress.String())
+	}
+}
+
+// TestRunLeavesItsOwnWorkDirectoryOutOfThePackage: with the temporary
+// directory inside the package, as a CI that keeps it in the checkout has
+// it, the files gomagi writes there are not files the tests or the mutants
+// wrote into the package.
+func TestRunLeavesItsOwnWorkDirectoryOutOfThePackage(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p.go"), "package p\n\nconst Limit = 4 * 25\n\nfunc A(n int) int { return n + 1 }\n")
+	write(t, filepath.Join(dir, "p_test.go"), "package p\n\nimport \"testing\"\n\nfunc TestLimit(t *testing.T) {\n\tif Limit != 100 || A(0) != 1 {\n\t\tt.Fail()\n\t}\n}\n")
+	tmp := filepath.Join(dir, "testdata", "tmp")
+	if err := os.MkdirAll(tmp, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30, MoveDir: t.TempDir(), Observer: &progress})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, progress.String())
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Mutants) != 2 {
+		t.Fatalf("got %+v", pkgs)
+	}
+	if got := progress.String(); strings.Contains(got, "wrote") {
+		t.Errorf("gomagi's own files count as written into the package:\n%s", got)
+	}
+}
+
+// TestRunRemovesTheWorkOfAPackageThatIsDone: the binaries and profiles of a
+// package go when the package is done, so a module with many packages
+// holds those of the packages under way and not of every one so far. The
+// test of the importing package looks, while it kills a survivor of the
+// first, at what is left of that package.
+func TestRunRemovesTheWorkOfAPackageThatIsDone(t *testing.T) {
+	dir, tmp := t.TempDir(), t.TempDir()
+	out := filepath.Join(t.TempDir(), "left")
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/m\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "a", "a.go"), "package a\n\nfunc A(n int) int { return n + 1 }\n")
+	write(t, filepath.Join(dir, "a", "a_test.go"), "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { _ = A(0) }\n")
+	write(t, filepath.Join(dir, "b", "b.go"), "package b\n")
+	write(t, filepath.Join(dir, "b", "b_test.go"), "package b\n\nimport (\n\t\"os\"\n\t\"path/filepath\"\n\t\"strings\"\n\t\"testing\"\n\n\t\"example.com/m/a\"\n)\n\nfunc TestB(t *testing.T) {\n\tif a.A(0) != 1 {\n\t\tleft, _ := filepath.Glob(filepath.Join(os.Getenv(\"GOMAGI_TEST_TMP\"), \"gomagi-*\", \"p[0-9]*\"))\n\t\t_ = os.WriteFile(os.Getenv(\"GOMAGI_TEST_OUT\"), []byte(strings.Join(left, \"\\n\")), 0o600)\n\t\tt.Fail()\n\t}\n}\n")
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("GOMAGI_TEST_TMP", tmp)
+	t.Setenv("GOMAGI_TEST_OUT", out)
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"./..."}, Workers: 1, MemoryLimit: 1 << 30, Observer: &progress})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, progress.String())
+	}
+	left, err := os.ReadFile(out) // #nosec G304 -- the test of the fixture wrote this file under t.TempDir.
+	if err != nil {
+		t.Fatalf("the importing package did not run a survivor: %v\n%+v\n%s", err, pkgs, progress.String())
+	}
+	if len(left) > 0 {
+		t.Errorf("the work of a package that is done is still there:\n%s", left)
+	}
+}
+
+// TestMatrixNamesEveryTestThatAPanickingMutantFails: a mutant that panics
+// ends the process in the first test that reaches it, before the other
+// tests ran. --matrix names every test that kills, so the others run too.
+func TestMatrixNamesEveryTestThatAPanickingMutantFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "go.mod"), "module example.com/p\n\ngo 1.26\n")
+	write(t, filepath.Join(dir, "p.go"), "package p\n\nfunc Mul(a, b int) int { return a * b }\n")
+	write(t, filepath.Join(dir, "p_test.go"), "package p\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { _ = Mul(1, 0) }\n\nfunc TestB(t *testing.T) { _ = Mul(1, 0) }\n")
+	var progress notes
+	pkgs, err := Run(context.Background(), Options{Dir: dir, Patterns: []string{"."}, Workers: 1, MemoryLimit: 1 << 30, Matrix: true, Observer: &progress})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, progress.String())
+	}
+	found := false
+	for _, m := range pkgs[0].Mutants {
+		if m.To != "/" {
+			continue
+		}
+		found = true
+		if got := slices.Sorted(slices.Values(m.KilledBy)); m.Status != Killed || !slices.Equal(got, []string{"TestA", "TestB"}) {
+			t.Errorf("* -> %s is %s by %v, want killed by TestA and TestB", m.To, m.Status, m.KilledBy)
+		}
+	}
+	if !found {
+		t.Fatalf("no mutant divides: %+v", pkgs[0].Mutants)
 	}
 }

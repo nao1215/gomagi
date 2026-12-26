@@ -201,6 +201,37 @@ func TestWorkerThatEndedIsNotTimedOutByAChildItLeft(t *testing.T) {
 	}
 }
 
+// TestWorkerThatEndedBeforeARequestDoesNotWaitForAChildItLeft: a worker
+// that ended between two runs, as one whose goroutine panics late does,
+// can leave a process holding its output. The request that finds the
+// worker gone ends then and does not wait for that process.
+func TestWorkerThatEndedBeforeARequestDoesNotWaitForAChildItLeft(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in worker is a shell script")
+	}
+	ctx := context.Background()
+	w, err := StartWorker(ctx, Run{Bin: "/bin/sh", Dir: t.TempDir(), Args: []string{"-c", `exec 3<&-; sleep 30 & exit 1`}, TempRoot: t.TempDir()}, "SERVE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-w.exited
+	start := time.Now()
+	res, _, alive, err := w.Run(ctx, WorkerRequest{Test: "TestX"}, 20*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Passed || alive {
+		t.Errorf("passed %v, alive %v; want a run that ended with its worker", res.Passed, alive)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("the run took %s, as long as the child the worker left", took)
+	}
+	if err := w.Close(); err != nil {
+		t.Error(err)
+	}
+}
+
 // TestWorkerStoppedDoesNotWaitForAChildInAnotherGroup: a test that started
 // a process in a session of its own and then ran out of time, or was
 // interrupted, leaves that process holding the worker's output after the

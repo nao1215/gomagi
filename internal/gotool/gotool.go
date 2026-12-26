@@ -172,6 +172,7 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	}
 	args = append(args, o.ImportPath)
 	cmd := goCommand(ctx, o.ModuleDir, args...)
+	cmd.Env = append(cmd.Env, buildTemp(o.Output)...)
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
@@ -187,6 +188,32 @@ func BuildTest(ctx context.Context, o BuildOptions) error {
 	}
 	return &BuildError{Output: string(out), Errors: parseCompileErrors(o.ModuleDir, out)}
 }
+
+// buildTemp returns the setting that has the go command build beside
+// output, in gomagi's work directory. The go command removes the directory
+// it builds in when it ends, and a build that is interrupted ends without
+// that, so the directory would stay in the temporary directory. A user who
+// chose GOTMPDIR keeps it.
+func buildTemp(output string) []string {
+	if storedTemp() != "" {
+		return nil
+	}
+	dir := filepath.Join(filepath.Dir(output), "go-tmp")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil
+	}
+	return []string{"GOTMPDIR=" + dir}
+}
+
+// storedTemp is GOTMPDIR as the go command has it, from the environment or
+// from what go env -w stored.
+var storedTemp = sync.OnceValue(func() string {
+	out, err := goCommand(context.Background(), "", "env", "GOTMPDIR").Output()
+	if err != nil {
+		return os.Getenv("GOTMPDIR")
+	}
+	return strings.TrimSpace(string(out))
+})
 
 // toolKilled reports whether out, the output of a failed build, says that
 // a signal ended the compiler, the linker or another tool of the go

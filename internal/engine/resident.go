@@ -399,6 +399,12 @@ func (rs *residents) runLogged(ctx context.Context, p *resident, test string, en
 		_ = os.Remove(log) //nolint:errcheck // the work directory is removed at the end anyway.
 		return res, alive, err
 	}
+	// A process that goes on serving wrote at least the start of the lookup
+	// that pushes the log out. An empty log is one that was never written,
+	// and without the file the mutant runs again next time.
+	if info, statErr := os.Stat(log); err == nil && alive && statErr == nil && info.Size() == 0 {
+		_ = os.Remove(log) //nolint:errcheck // the work directory is removed at the end anyway.
+	}
 	rs.logged(log, mutant)
 	return res, alive, err
 }

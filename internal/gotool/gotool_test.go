@@ -661,6 +661,31 @@ func TestWriteOverlay(t *testing.T) {
 	}
 }
 
+// TestBuildTestKeepsTheGoCommandsWorkBesideTheBinary: the go command
+// builds in a directory of its own under the temporary directory and
+// removes it when it ends. A build that is interrupted never removes it, so
+// it lies beside the binary, which gomagi removes. -work makes the go
+// command leave the directory, as an interrupted one does.
+func TestBuildTestKeepsTheGoCommandsWorkBesideTheBinary(t *testing.T) {
+	if storedTemp() != "" {
+		t.Skip("GOTMPDIR is set")
+	}
+	dir := writeTree(t, map[string]string{
+		"go.mod":    "module example.com/p\n\ngo 1.26\n",
+		"p.go":      "package p\n\n// F returns one.\nfunc F() int { return 1 }\n",
+		"p_test.go": "package p\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) {\n\tif F() != 1 {\n\t\tt.Fatal()\n\t}\n}\n",
+	})
+	t.Setenv("GOFLAGS", "-work")
+	out := t.TempDir()
+	if err := BuildTest(context.Background(), BuildOptions{ModuleDir: dir, ImportPath: "example.com/p", Output: filepath.Join(out, "p.test")}); err != nil {
+		t.Fatal(err)
+	}
+	left, err := filepath.Glob(filepath.Join(out, "*", "go-build*"))
+	if err != nil || len(left) != 1 {
+		t.Errorf("the go command's work is not beside the binary: %v, %v", left, err)
+	}
+}
+
 func TestBuildTest(t *testing.T) {
 	t.Parallel()
 	dir := writeTree(t, map[string]string{
