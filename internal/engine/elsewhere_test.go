@@ -59,8 +59,8 @@ var elsewhereWant = map[string]string{
 	"8:11 ARITHMETIC_BASE -": "KILLED example.com/elsewhere/price TestDiscount",
 	// No test of limit calls Floor; price's tests do, and a floor at
 	// the same value gives the same price.
-	"14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED",
-	"14:7 CONDITIONALS_NEGATION >=": "KILLED example.com/elsewhere/price TestDiscount",
+	"14:17 CONDITIONALS_BOUNDARY <=": "NOT COVERED",
+	"14:17 CONDITIONALS_NEGATION >=": "KILLED example.com/elsewhere/price TestDiscount",
 }
 
 func TestRunKillsSurvivorsWithTheTestsOfAnImporter(t *testing.T) {
@@ -282,7 +282,7 @@ func TestRunReadsTheRunsOfSurvivorsElsewhereFromTheCache(t *testing.T) {
 	if err := os.WriteFile(stored[0], b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unkilled := map[string]string{"8:11 ARITHMETIC_BASE -": "LIVED", "14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED", "14:7 CONDITIONALS_NEGATION >=": "NOT COVERED"}
+	unkilled := map[string]string{"8:11 ARITHMETIC_BASE -": "LIVED", "14:17 CONDITIONALS_BOUNDARY <=": "NOT COVERED", "14:17 CONDITIONALS_NEGATION >=": "NOT COVERED"}
 	got, progress := runElsewhereIn(t, dir, Options{CacheDir: cache})
 	if !maps.Equal(got, unkilled) {
 		t.Errorf("cached run: got %v, want %v\n%s", got, unkilled, strings.Join(progress, "\n"))
@@ -481,9 +481,9 @@ func TestRunLeavesOtherPackagesOutWithCoveringOnly(t *testing.T) {
 	t.Parallel()
 	got, _ := runElsewhereFixture(t, true)
 	want := map[string]string{
-		"8:11 ARITHMETIC_BASE -":        "LIVED",
-		"14:7 CONDITIONALS_BOUNDARY <=": "NOT COVERED",
-		"14:7 CONDITIONALS_NEGATION >=": "NOT COVERED",
+		"8:11 ARITHMETIC_BASE -":         "LIVED",
+		"14:17 CONDITIONALS_BOUNDARY <=": "NOT COVERED",
+		"14:17 CONDITIONALS_NEGATION >=": "NOT COVERED",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)

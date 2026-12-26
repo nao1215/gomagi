@@ -11,8 +11,8 @@ func Sum(a, b int) int {
 // Floor returns n, or min when n is less. No test of this package reaches
 // it.
 func Floor(n, min int) int {
-	if n < min {
-		return min
+	if m := min; n < m {
+		return m
 	}
 	return n
 }

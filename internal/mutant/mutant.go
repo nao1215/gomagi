@@ -776,6 +776,7 @@ func (f *finder) binary(n *ast.BinaryExpr, stack []ast.Node) (Site, bool) {
 	}
 	f.widenBinary(&s, n)
 	f.dropSame(&s, n.X, n.Y, n.Op)
+	f.dropTie(&s, n, stack)
 	f.constant(&s, n, stack)
 	s.Fallback = s.Fallback || f.unfit(&s, n, stack)
 	return s, len(s.Mutants) > 0

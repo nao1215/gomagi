@@ -26,14 +26,13 @@ scenarios:
             contains:
               - |
                 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
-                LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
               - |
-                Killed: 22, Lived: 2, Not covered: 2
+                Killed: 22, Lived: 1, Not covered: 2
                 Timed out: 1, Not viable: 0
-                Mutation score: 91.67%
-                Mutant coverage: 92.59%
+                Mutation score: 95.65%
+                Mutant coverage: 92.31%
           stderr:
-            contains: "example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests"
+            contains: "example.com/calc: 26 mutants (1 rebuilt one at a time), 9 tests"
             # No test of calc starts a process, so no survivor runs the
             # whole suite and the recorder never runs.
             not_contains: survivors never changed a value
@@ -54,7 +53,7 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 22, Lived: 2, Not covered: 2"
+            contains: "Killed: 22, Lived: 1, Not covered: 2"
 
   - name: --whole-suite runs the suite for a survivor unless the recorder saw no change
     steps:
@@ -68,11 +67,11 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 22, Lived: 2, Not covered: 2"
+            contains: "Killed: 22, Lived: 1, Not covered: 2"
           stderr:
             # The two survivors compare values that are never equal in the
             # suite, so their boundary mutants change nothing there.
-            matches: '(?m)^2 survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them$'
+            matches: '(?m)^1 survivors never changed a value in a run of the whole suite without a mutant; the suite did not run again for them$'
 
   - name: the JSON report keeps the gremlins fields and names the killing test
     steps:
@@ -95,7 +94,7 @@ scenarios:
               - path: "$.files['calc.go'].mutants[0].killedBy[0]"
                 equals: TestLimit
               - path: "$.files['calc.go'].mutants"
-                length: 27
+                length: 26
 
   - name: a mutation score below --min-score exits 3
     steps:
@@ -103,13 +102,13 @@ scenarios:
       - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
       - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
-          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --min-score 95 .
+          command: ${env:GOMAGI} run --workers 2 --memory-limit 256 --min-score 96 .
           cwd: calc
           timeout: 120s
       - assert:
           exit_code: 3
           stderr:
-            contains: "gomagi: mutation score 91.67% is below --min-score 95.00%"
+            contains: "gomagi: mutation score 95.65% is below --min-score 96.00%"
 
   - name: verification compiles switched mutants on their own and agrees
     steps:
@@ -282,8 +281,8 @@ scenarios:
             // Floor returns n, or min when n is less. No test of this package reaches
             // it.
             func Floor(n, min int) int {
-            	if n < min { // never below min
-            		return min
+            	if m := min; n < m { // never below min
+            		return m
             	}
             	return n
             }
@@ -390,7 +389,7 @@ scenarios:
             contains:
               - "LIVED REMOVE_BLOCKS clamp.go:10:3 if n < lo { … } -> if n < lo {} (covered by TestClamp)"
               - "LIVED REMOVE_BLOCKS loops.go:31:3 default: … -> default: (covered by TestPoll)"
-              - "Killed: 12, Lived: 5, Not covered: 1"
+              - "Killed: 12, Lived: 3, Not covered: 1"
               - "Timed out: 2, Not viable: 0"
 
   - name: --include-mutators remove-assignments removes an assignment no test reads
@@ -515,7 +514,7 @@ scenarios:
           exit_code: 0
           stdout:
             contains:
-              - "NOT COVERED ZERO_RETURNS limit/limit.go:15:3 return min -> return 0: the coverage of its package's tests did not record it"
+              - "NOT COVERED ZERO_RETURNS limit/limit.go:15:3 return m -> return 0: the coverage of its package's tests did not record it"
               - "--critical mutants: 7 (killed 5, not covered 2)"
             not_contains: ["price/price.go"]
 
@@ -615,7 +614,6 @@ scenarios:
           stdout:
             contains:
               - "::warning file=calc/calc.go,line=13,col=7,title=LIVED CONDITIONALS_BOUNDARY::< -> <= survived the tests (covered by TestClamp)\n"
-              - "::warning file=calc/calc.go,line=16,col=7,title=LIVED CONDITIONALS_BOUNDARY::> -> >= survived the tests (covered by TestClamp)\n"
 
   - name: outside GitHub Actions no warning is written
     steps:
@@ -654,7 +652,7 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 22, Lived: 2, Not covered: 2"
+            contains: "Killed: 22, Lived: 1, Not covered: 2"
             not_contains: calc_gen.go
 
   - name: --min-coverage fails a run whose tests reach too few mutants
@@ -669,9 +667,9 @@ scenarios:
       - assert:
           exit_code: 3
           stdout:
-            contains: "Mutant coverage: 92.59%"
+            contains: "Mutant coverage: 92.31%"
           stderr:
-            contains: "gomagi: mutant coverage 92.59% is below --min-coverage 95.00%"
+            contains: "gomagi: mutant coverage 92.31% is below --min-coverage 95.00%"
 
   - name: an --exclude that is not a regular expression is a usage error
     steps:
@@ -877,7 +875,7 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 12, Lived: 0, Not covered: 1\nTimed out: 1, Not viable: 0"
+            contains: "Killed: 12, Lived: 0, Not covered: 1\nTimed out: 0, Not viable: 0"
       - run:
           command: ${env:GOMAGI} run --workers 2 --shard 2/2 .
           cwd: calc
@@ -885,7 +883,7 @@ scenarios:
       - assert:
           exit_code: 0
           stdout:
-            contains: "Killed: 10, Lived: 2, Not covered: 1\nTimed out: 0, Not viable: 0"
+            contains: "Killed: 10, Lived: 1, Not covered: 1\nTimed out: 1, Not viable: 0"
 
   - name: an .html output is a page with the lived mutants and their source
     steps:
@@ -902,7 +900,7 @@ scenarios:
             path: calc/report.html
             contains:
               - "<title>gomagi report</title>"
-              - "<summary><code>calc.go</code>: 2 lived of 27</summary>"
+              - "<summary><code>calc.go</code>: 1 lived of 26</summary>"
               - '<td class="lived">LIVED</td>'
 
   - name: an .md output and a GitHub Actions job get the verdict and a line per lived mutant
@@ -911,7 +909,7 @@ scenarios:
       - fixture: {path: calc/calc.go, from: ../../testdata/calc/calc.go}
       - fixture: {path: calc/calc_test.go, from: ../../testdata/calc/calc_test.go}
       - run:
-          command: ${env:GOMAGI} run --workers 2 --min-score 95 --output report.md .
+          command: ${env:GOMAGI} run --workers 2 --min-score 96 --output report.md .
           cwd: calc
           env:
             GITHUB_ACTIONS: "true"
@@ -929,17 +927,17 @@ scenarios:
           file:
             path: calc/report.md
             contains:
-              - "<!-- gomagi -->\n## Mutation testing\n\n2 of 24 mutants lived, below --min-score 95 (score 91.7%).\n"
+              - "<!-- gomagi -->\n## Mutation testing\n\n1 of 23 mutants lived, below --min-score 96 (score 95.7%).\n"
               - "- [calc.go:13](https://github.com/o/r/blob/abc/calc/calc.go#L13) `<` to `<=`, covered by TestClamp\n"
               - "Reported by [gomagi](https://github.com/nao1215/gomagi) "
       - assert:
           file:
             path: summary.md
-            contains: "2 of 24 mutants lived, below --min-score 95 (score 91.7%)."
+            contains: "1 of 23 mutants lived, below --min-score 96 (score 95.7%)."
       - assert:
           file:
             path: outputs
-            contains: "score=91.67\ncoverage=92.59\nkilled=22\nlived=2\nnot-covered=2\ntimed-out=1\nnot-viable=0\n"
+            contains: "score=95.65\ncoverage=92.31\nkilled=22\nlived=1\nnot-covered=2\ntimed-out=1\nnot-viable=0\n"
 
   - name: --cache reuses the result of a package that did not change
     steps:

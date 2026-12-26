@@ -38,16 +38,15 @@ On the fixture module [testdata/calc](https://github.com/nao1215/gomagi/tree/mai
 
 <!-- output: testdata/calc -->
 ```text
-example.com/calc: 27 mutants (1 rebuilt one at a time), 9 tests, build 255ms, coverage 82ms
+example.com/calc: 26 mutants (1 rebuilt one at a time), 9 tests, build 252ms, coverage 93ms
 1 runs stopped as endless loops ran again with a 10 times higher run count; 0 of them then finished
 LIVED CONDITIONALS_BOUNDARY calc.go:13:7 < -> <= (covered by TestClamp)
-LIVED CONDITIONALS_BOUNDARY calc.go:16:7 > -> >= (covered by TestClamp)
 
-Killed: 22, Lived: 2, Not covered: 2
+Killed: 22, Lived: 1, Not covered: 2
 Timed out: 1, Not viable: 0
-Mutation score: 91.67%
-Mutant coverage: 92.59%
-Elapsed: 1.043s
+Mutation score: 95.65%
+Mutant coverage: 92.31%
+Elapsed: 782ms
 ```
 
 Each LIVED line is a change no test noticed, with the tests that ran it. The score is killed / (killed + lived). A lived mutant means a missing test, or a change no caller can observe; [Getting started](https://nao1215.github.io/gomagi/getting-started/) shows how to tell them apart, how to mark the second kind with `//gomagi:ignore` and how to read the `HINT` lines.

@@ -354,3 +354,184 @@ func lastStatement(list []ast.Stmt, child ast.Node) bool {
 	}
 	return len(list) > 0 && list[len(list)-1] == child
 }
+
+// dropTie takes out of s, the site of the comparison n, the mutant that
+// moves its boundary when both ways give the same at the only place they
+// part, the two sides being equal: a clamp that writes one side over the
+// other, as if n > max { n = max } does, and a choice that returns one
+// side or else the other, as if a < b { return a } followed by return b.
+func (f *finder) dropTie(s *Site, n *ast.BinaryExpr, stack []ast.Node) {
+	to, ok := boundarySwap[n.Op]
+	if !ok || len(stack) == 0 {
+		return
+	}
+	stmt, ok := stack[len(stack)-1].(*ast.IfStmt)
+	if !ok || stmt.Cond != n || stmt.Init != nil || len(stmt.Body.List) != 1 || !f.exact(n.X) || !f.exact(n.Y) {
+		return
+	}
+	if !f.tieAssigns(stmt, n) && !f.tieReturns(stmt, n, stack[:len(stack)-1]) {
+		return
+	}
+	s.Mutants = slices.DeleteFunc(s.Mutants, func(m Mutant) bool { return OperatorOf(m.To) == to })
+}
+
+// exact reports whether e is a variable, a constant or a length of a type whose
+// equal values are the same value: an integer or a string. Of floats, 0
+// and -0 are equal.
+func (f *finder) exact(e ast.Expr) bool {
+	t := f.info.TypeOf(e)
+	if t == nil {
+		return false
+	}
+	b, ok := t.Underlying().(*types.Basic)
+	if !ok || b.Info()&(types.IsInteger|types.IsString) == 0 {
+		return false
+	}
+	if f.info.Types[e].Value != nil {
+		return true
+	}
+	if name, _ := f.sized(e); name != "" {
+		return true
+	}
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	_, isVar := f.info.Uses[id].(*types.Var)
+	return isVar
+}
+
+// sized returns the builtin, len or cap, and the variable of e when e
+// measures a slice, an array, a map or a string that a variable holds. A
+// channel is left out, as its length is another one at the next reading.
+func (f *finder) sized(e ast.Expr) (string, *types.Var) {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	if !ok || len(call.Args) != 1 {
+		return "", nil
+	}
+	fun, ok := ast.Unparen(call.Fun).(*ast.Ident)
+	if !ok {
+		return "", nil
+	}
+	b, ok := f.info.Uses[fun].(*types.Builtin)
+	if !ok || (b.Name() != "len" && b.Name() != "cap") {
+		return "", nil
+	}
+	arg, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+	if !ok {
+		return "", nil
+	}
+	v, ok := f.info.Uses[arg].(*types.Var)
+	if !ok {
+		return "", nil
+	}
+	switch t := v.Type().Underlying().(type) {
+	case *types.Slice, *types.Array, *types.Map:
+	case *types.Basic:
+		if t.Info()&types.IsString == 0 {
+			return "", nil
+		}
+	default:
+		return "", nil
+	}
+	return b.Name(), v
+}
+
+// sameOperand reports whether a and b, each a variable, a constant or a
+// length, are the same variable, the same constant of one type or the same
+// length of one variable.
+func (f *finder) sameOperand(a, b ast.Expr) bool {
+	if !types.Identical(f.info.TypeOf(a), f.info.TypeOf(b)) {
+		return false
+	}
+	va, vb := f.info.Types[a].Value, f.info.Types[b].Value
+	if va != nil || vb != nil {
+		return va != nil && vb != nil && constant.Compare(va, token.EQL, vb)
+	}
+	na, sa := f.sized(a)
+	nb, sb := f.sized(b)
+	if na != "" || nb != "" {
+		return na == nb && sa == sb
+	}
+	ia, okA := ast.Unparen(a).(*ast.Ident)
+	ib, okB := ast.Unparen(b).(*ast.Ident)
+	return okA && okB && f.info.Uses[ia] != nil && f.info.Uses[ia] == f.info.Uses[ib]
+}
+
+// tieAssigns reports whether stmt, an if of n with no else, only writes
+// one side of n over the other.
+func (f *finder) tieAssigns(stmt *ast.IfStmt, n *ast.BinaryExpr) bool {
+	assign, ok := stmt.Body.List[0].(*ast.AssignStmt)
+	if !ok || stmt.Else != nil || assign.Tok != token.ASSIGN || len(assign.Lhs) != 1 || len(assign.Rhs) != 1 {
+		return false
+	}
+	if !f.ownVar(assign.Lhs[0]) {
+		return false
+	}
+	return f.sameOperand(assign.Lhs[0], n.X) && f.sameOperand(assign.Rhs[0], n.Y) ||
+		f.sameOperand(assign.Lhs[0], n.Y) && f.sameOperand(assign.Rhs[0], n.X)
+}
+
+// ownVar reports whether e names a variable of a function. A write of the
+// value a variable of the package holds already is one more write for the
+// race detector to see.
+func (f *finder) ownVar(e ast.Expr) bool {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return false
+	}
+	v, ok := f.info.Uses[id].(*types.Var)
+	return ok && v.Pkg() != nil && v.Parent() != v.Pkg().Scope()
+}
+
+// tieReturns reports whether stmt, an if of n under the nodes of stack,
+// returns one side of n, and what runs otherwise, its else or the
+// statement after it, returns the other.
+func (f *finder) tieReturns(stmt *ast.IfStmt, n *ast.BinaryExpr, stack []ast.Node) bool {
+	then := soleResult(stmt.Body.List[0])
+	var otherwise ast.Expr
+	switch e := stmt.Else.(type) {
+	case nil:
+		if len(stack) == 0 {
+			return false
+		}
+		otherwise = soleResult(after(stack[len(stack)-1], stmt))
+	case *ast.BlockStmt:
+		if len(e.List) == 1 {
+			otherwise = soleResult(e.List[0])
+		}
+	}
+	if then == nil || otherwise == nil {
+		return false
+	}
+	return f.sameOperand(then, n.X) && f.sameOperand(otherwise, n.Y) ||
+		f.sameOperand(then, n.Y) && f.sameOperand(otherwise, n.X)
+}
+
+// soleResult returns the one result of the return statement s, nil for
+// any other statement.
+func soleResult(s ast.Stmt) ast.Expr {
+	ret, ok := s.(*ast.ReturnStmt)
+	if !ok || len(ret.Results) != 1 {
+		return nil
+	}
+	return ret.Results[0]
+}
+
+// after returns the statement that follows s in the list of parent, nil
+// when parent holds no list with s or s ends it.
+func after(parent ast.Node, s ast.Stmt) ast.Stmt {
+	var list []ast.Stmt
+	switch p := parent.(type) {
+	case *ast.BlockStmt:
+		list = p.List
+	case *ast.CaseClause:
+		list = p.Body
+	case *ast.CommClause:
+		list = p.Body
+	}
+	if i := slices.Index(list, s); i >= 0 && i+1 < len(list) {
+		return list[i+1]
+	}
+	return nil
+}

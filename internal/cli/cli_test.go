@@ -123,11 +123,11 @@ func TestRunOnFixture(t *testing.T) {
 	t.Chdir(dir)
 	report := filepath.Join(t.TempDir(), "report.json")
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), []string{"run", "--workers", "2", "--memory-limit", "256", "--min-score", "95", "--matrix", "--output", report, "."}, &stdout, &stderr)
+	code := Run(context.Background(), []string{"run", "--workers", "2", "--memory-limit", "256", "--min-score", "96", "--matrix", "--output", report, "."}, &stdout, &stderr)
 	if code != ExitThreshold {
 		t.Fatalf("code = %d, want %d\nstderr: %s", code, ExitThreshold, stderr.String())
 	}
-	for _, want := range []string{"Killed: 22, Lived: 2, Not covered: 2", "Kills by test (example.com/calc):"} {
+	for _, want := range []string{"Killed: 22, Lived: 1, Not covered: 2", "Kills by test (example.com/calc):"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout lacks %q:\n%s", want, stdout.String())
 		}

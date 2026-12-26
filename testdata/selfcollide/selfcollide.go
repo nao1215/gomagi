@@ -5,7 +5,7 @@ package selfcollide
 
 // Cap returns n, or 100 when n is above 100.
 func Cap(n int) int {
-	if n > 100 {
+	if n > 99 {
 		return 100
 	}
 	return n
