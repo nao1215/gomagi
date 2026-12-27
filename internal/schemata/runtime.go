@@ -10,8 +10,10 @@ import (
 	"go/token"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -67,6 +69,7 @@ func WithRuntime(src []byte) ([]byte, error) {
 	fmt.Fprintf(b, runtimeCore, ExitEndless, ExitMemory)
 	b.WriteString(operatorCore)
 	fmt.Fprintf(b, noteCore, EnvChildLog)
+	b.WriteString(passCore())
 	for _, h := range binaryHelpers {
 		fmt.Fprintf(b, "\nfunc %s[T %s](id int, x, y T) T {\n\tif _gomagiOn(id) {\n\t\treturn x %s y\n\t}\n\treturn x %s y\n}\n", h.name, h.constraint, h.mutant, h.original)
 	}
@@ -248,7 +251,7 @@ const noteCore = `
 // the file the environment names, so gomagi can tell the tests that start
 // processes running the package from those that do not.
 func init() {
-	if path := _gomagiOS.Getenv(%[1]q); path != "" {
+	if path := _gomagiPassedEnv(%[1]q); path != "" {
 		_gomagiNoteStart(path)
 	}
 }
@@ -265,13 +268,104 @@ func _gomagiNoteStart(path string) {
 }
 `
 
+// passed are the variables a test process writes for the processes it
+// starts with an environment of their own.
+var passed = []string{EnvActive, EnvHitLimit, EnvLoopLimit, EnvMemoryLimit, EnvChildLog, EnvRecord}
+
+// passCore returns the helpers that hand gomagi's variables to a process a
+// test starts without them, as with cmd.Env = []string{"HELPER=1"}. Such a
+// process inherits nothing that names its mutant, so the test process
+// writes the variables into a file named by its own process ID, and a
+// process that finds EnvParent missing reads the file of its
+// parent. Only the process gomagi started writes one, which gomagi
+// removes; a serving process writes none, since its mutant changes with
+// each request, and a mutant that lives there runs again in a process of
+// its own.
+func passCore() string {
+	names := make([]string, len(passed))
+	for i, name := range passed {
+		names[i] = strconv.Quote(name)
+	}
+	return fmt.Sprintf(passSource, PassDir(), EnvParent, EnvServe, strings.Join(names, ", "))
+}
+
+// EnvParent holds gomagi's process ID in the environment of every test
+// process gomagi starts, as gotool.EnvParent.
+const EnvParent = "GOMAGI_PARENT"
+
+// PassDir returns the directory of gotool.PassDir, which gotool makes.
+// Its path goes into the rewritten package, so it is the same for every
+// run: a path of one run would have the go command compile the package
+// again each time.
+func PassDir() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "gomagi", "passed")
+}
+
+// #nosec G101 -- the source of a helper, which holds no credential.
+const passSource = `
+// _gomagiPassedEnv returns the variable name of the environment, or of
+// what the parent wrote.
+func _gomagiPassedEnv(name string) string {
+	if v := _gomagiOS.Getenv(name); v != "" {
+		return v
+	}
+	return _gomagiPassed[name]
+}
+
+// _gomagiPass returns what the parent wrote for a process started without
+// gomagi's environment, for _gomagiPassed, the first variable of the
+// switch. The environment itself stays as the test made it, which a test
+// that checks it may rely on.
+
+func _gomagiPass() map[string]string {
+	const dir = %[1]q
+	sep := string(_gomagiOS.PathSeparator)
+	if parent := _gomagiOS.Getenv(%[2]q); parent != "" {
+		if parent != _gomagiStrconv.Itoa(_gomagiOS.Getppid()) || _gomagiOS.Getenv(%[3]q) != "" {
+			return nil
+		}
+		var b []byte
+		for _, name := range [...]string{%[4]s} {
+			if v := _gomagiOS.Getenv(name); v != "" {
+				b = append(b, name+"="+v+"\n"...)
+			}
+		}
+		_ = _gomagiOS.WriteFile(dir+sep+_gomagiStrconv.Itoa(_gomagiOS.Getpid()), b, 0o600)
+		return nil
+	}
+	b, err := _gomagiOS.ReadFile(dir + sep + _gomagiStrconv.Itoa(_gomagiOS.Getppid()))
+	if err != nil {
+		return nil
+	}
+	vars := map[string]string{}
+	for start, i := 0, 0; i < len(b); i++ {
+		if b[i] != '\n' {
+			continue
+		}
+		line := string(b[start:i])
+		start = i + 1
+		for j := 0; j < len(line); j++ {
+			if line[j] == '=' {
+				vars[line[:j]] = line[j+1:]
+				break
+			}
+		}
+	}
+	return vars
+}
+`
+
 // runtimeSwitch declares, on one line, every package variable the helpers
 // read: the active mutant, the limits of its guards, the count of its runs
 // and the count of the iterations of the loops of its function's switched
 // copy. WithRuntime puts it before the variables of its file, so none of
 // them, nor those of the files after it, waits for one of these and is
 // initialized out of its order.
-const runtimeSwitch = `var (_gomagiActive = int(_gomagiEnv(%[1]q)); _gomagiLimit = _gomagiNoLimit(_gomagiEnv(%[2]q)); _gomagiMemory = _gomagiEnv(%[3]q); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[4]q)); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)`
+const runtimeSwitch = `var (_gomagiPassed = _gomagiPass(); _gomagiActive = int(_gomagiEnv(%[1]q)); _gomagiLimit = _gomagiNoLimit(_gomagiEnv(%[2]q)); _gomagiMemory = _gomagiEnv(%[3]q); _gomagiLoopLimit = _gomagiNoLimit(_gomagiEnv(%[4]q)); _gomagiHits _gomagiAtomic.Int64; _gomagiLoops _gomagiAtomic.Int64)`
 
 // runtimeCore holds the guards and the helpers whose shape is unlike the
 // generated families.
@@ -287,7 +381,7 @@ func _gomagiNoLimit(n int64) int64 {
 }
 
 func _gomagiEnv(name string) int64 {
-	n, err := _gomagiStrconv.ParseInt(_gomagiOS.Getenv(name), 10, 64)
+	n, err := _gomagiStrconv.ParseInt(_gomagiPassedEnv(name), 10, 64)
 	if err != nil || n < 0 {
 		return 0
 	}

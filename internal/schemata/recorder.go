@@ -29,6 +29,7 @@ func WithRecorder(src []byte, ids int) ([]byte, error) {
 		return nil, err
 	}
 	fmt.Fprintf(b, recorderCore, ExitRecord, EnvRecord)
+	b.WriteString(passCore())
 	b.WriteString(operatorCore)
 	b.WriteString(familyRecorder)
 	for _, h := range binaryHelpers {
@@ -100,7 +101,7 @@ var recorderImports = []string{
 // _gomagiSeen in plain flags, which a helper reads within the inlining
 // budget; a read that misses a note only takes the slower path, which
 // checks _gomagiSeen again.
-const recorderSwitch = `var (_gomagiRecord = _gomagiOS.Getenv(%[1]q); _gomagiSeen [%[2]d]_gomagiAtomic.Bool; _gomagiNoted [%[2]d]bool; _gomagiOnce _gomagiSync.Once; _gomagiOut *_gomagiOS.File)`
+const recorderSwitch = `var (_gomagiPassed = _gomagiPass(); _gomagiRecord = _gomagiPassedEnv(%[1]q); _gomagiSeen [%[2]d]_gomagiAtomic.Bool; _gomagiNoted [%[2]d]bool; _gomagiOnce _gomagiSync.Once; _gomagiOut *_gomagiOS.File)`
 
 // familyRecorder holds the recorder's helpers of the operator families:
 // each notes the mutants whose operator gives another value than the
@@ -217,7 +218,7 @@ func _gomagiMark(id int) {
 		// the environment yet then.
 		path := _gomagiRecord
 		if path == "" {
-			path = _gomagiOS.Getenv(%[2]q)
+			path = _gomagiPassedEnv(%[2]q)
 		}
 		_gomagiOut, _ = _gomagiOS.OpenFile(path, _gomagiOS.O_APPEND|_gomagiOS.O_CREATE|_gomagiOS.O_WRONLY, 0o600)
 	})
