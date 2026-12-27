@@ -113,6 +113,69 @@ func helper(conf *struct{ Name string }) { conf.Name = "x" }
 func TestHelper(t *testing.T) { helper(nil) }`,
 		},
 		{
+			name: "a value put back where that may not run, or changed first",
+			test: `package p
+func TestCounter(t *testing.T) {
+	n := total
+	n++
+	total = n
+}
+func TestBranch(t *testing.T) {
+	old := total
+	total = old + 1
+	if testing.Short() {
+		total = old
+	}
+}
+func TestEarly(t *testing.T) {
+	old := total
+	total = 5
+	if testing.Short() {
+		return
+	}
+	total = old
+}
+func TestNotCalled(t *testing.T) {
+	old := total
+	total = 5
+	_ = func() { total = old }
+}
+func TestLate(t *testing.T) {
+	old := total
+	total = 5
+	total = old
+	if testing.Short() {
+		return
+	}
+}`,
+			want: []string{"TestBranch", "TestCounter", "TestEarly", "TestNotCalled"},
+		},
+		{
+			name: "a name of an inner scope does not hide the variable outside it",
+			test: `package p
+import yaml "example.com/yaml.v3"
+import "example.com/go-conf"
+func TestInner(t *testing.T) {
+	func(total int) {}(1)
+	total++
+}
+func TestBlock(t *testing.T) {
+	if cache := 1; cache > 0 {
+		list := []int{cache}
+		_ = list
+	}
+	cache["k"] = 1
+}
+func TestAfter(t *testing.T) {
+	list = append(list, 1)
+	list := 1
+	_ = list
+}
+func TestNamed(t *testing.T) { conf.Default = nil }
+func TestYAML(t *testing.T) { yaml.Strict = true }`,
+			want: []string{"TestAfter", "TestBlock", "TestInner", "TestNamed", "TestYAML"},
+		},
+		{
 			name: "a test that names a function that leaves a variable",
 			test: `package p
 type fake struct{}
