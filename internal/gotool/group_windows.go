@@ -39,13 +39,22 @@ func (g *group) started() error {
 	return nil
 }
 
-// ended reports whether the test process has already exited.
+// endGrace is how long ended waits for a process that is being ended. A
+// process whose time limit passed as it started is killed at once, and
+// for a moment it refuses a job while it still reports no exit code.
+const endGrace = 2000
+
+// ended reports whether the test process has already exited, or exits
+// within endGrace milliseconds.
 func (g *group) ended() bool {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(g.cmd.Process.Pid)) // #nosec G115 -- a process id fits in 32 bits.
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(g.cmd.Process.Pid)) // #nosec G115 -- a process id fits in 32 bits.
 	if err != nil {
 		return true
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a query handle.
+	if event, err := windows.WaitForSingleObject(h, endGrace); err == nil && event == windows.WAIT_OBJECT_0 {
+		return true
+	}
 	var code uint32
 	const stillActive = 259
 	return windows.GetExitCodeProcess(h, &code) != nil || code != stillActive
