@@ -297,10 +297,14 @@ const EnvParent = "GOMAGI_PARENT"
 // Its path goes into the rewritten package, so it is the same for every
 // run: a path of one run would have the go command compile the package
 // again each time.
+//
+// Without a cache directory of the user it returns nothing, and nothing is
+// passed: a directory under the shared temporary one could be made by
+// another user, who would then choose what the processes read.
 func PassDir() string {
 	base, err := os.UserCacheDir()
 	if err != nil {
-		base = os.TempDir()
+		return ""
 	}
 	return filepath.Join(base, "gomagi", "passed")
 }
@@ -323,6 +327,9 @@ func _gomagiPassedEnv(name string) string {
 
 func _gomagiPass() map[string]string {
 	const dir = %[1]q
+	if dir == "" {
+		return nil
+	}
 	sep := string(_gomagiOS.PathSeparator)
 	if parent := _gomagiOS.Getenv(%[2]q); parent != "" {
 		if parent != _gomagiStrconv.Itoa(_gomagiOS.Getppid()) || _gomagiOS.Getenv(%[3]q) != "" {
@@ -331,10 +338,15 @@ func _gomagiPass() map[string]string {
 		var b []byte
 		for _, name := range [...]string{%[4]s} {
 			if v := _gomagiOS.Getenv(name); v != "" {
-				b = append(b, name+"="+v+"\n"...)
+				b = append(b, name+"="+_gomagiStrconv.Quote(v)+"\n"...)
 			}
 		}
-		_ = _gomagiOS.WriteFile(dir+sep+_gomagiStrconv.Itoa(_gomagiOS.Getpid()), b, 0o600)
+		// The file appears whole or not at all: a process that read the
+		// start of one would run the mutant without its limits.
+		path := dir + sep + _gomagiStrconv.Itoa(_gomagiOS.Getpid())
+		if err := _gomagiOS.WriteFile(path+".tmp", b, 0o600); err != nil || _gomagiOS.Rename(path+".tmp", path) != nil {
+			_ = _gomagiOS.Remove(path + ".tmp")
+		}
 		return nil
 	}
 	b, err := _gomagiOS.ReadFile(dir + sep + _gomagiStrconv.Itoa(_gomagiOS.Getppid()))
@@ -350,7 +362,9 @@ func _gomagiPass() map[string]string {
 		start = i + 1
 		for j := 0; j < len(line); j++ {
 			if line[j] == '=' {
-				vars[line[:j]] = line[j+1:]
+				if v, err := _gomagiStrconv.Unquote(line[j+1:]); err == nil {
+					vars[line[:j]] = v
+				}
 				break
 			}
 		}

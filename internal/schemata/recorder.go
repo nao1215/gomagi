@@ -220,6 +220,10 @@ func _gomagiMark(id int) {
 		if path == "" {
 			path = _gomagiPassedEnv(%[2]q)
 		}
+		if path == "" {
+			// Nor is what the parent wrote read yet then.
+			path = _gomagiPass()[%[2]q]
+		}
 		_gomagiOut, _ = _gomagiOS.OpenFile(path, _gomagiOS.O_APPEND|_gomagiOS.O_CREATE|_gomagiOS.O_WRONLY, 0o600)
 	})
 	if _gomagiOut == nil {

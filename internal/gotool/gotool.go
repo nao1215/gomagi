@@ -564,11 +564,13 @@ func Execute(parent context.Context, r Run) (Result, error) {
 	out := &limitedBuffer{limit: maxOutput}
 	cmd.Stdout = out
 	cmd.Stderr = out
+	// The directory is there before the process writes into it.
+	passed := PassDir()
 	start := time.Now()
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
-	defer dropPassed(cmd.Process.Pid)
+	defer dropPassed(passed, cmd.Process.Pid)
 	var ran, waited time.Duration
 	var waitedKnown atomic.Bool
 	pid := cmd.Process.Pid
@@ -661,19 +663,22 @@ func exited(res Result, code int) Result {
 const EnvParent = "GOMAGI_PARENT"
 
 // passedFor is how long a file may stay in PassDir. A run that ended
-// without removing its files leaves them, and no test process runs for an
-// hour.
-const passedFor = time.Hour
+// without removing its files leaves them, and no test process runs for a
+// day.
+const passedFor = 24 * time.Hour
 
 // PassDir returns the directory that holds, under the process ID of each
 // running test process, the variables gomagi set for it. The rewritten
-// package holds the same path, from schemata.PassDir. A directory that cannot be made passes nothing, and the processes a
-// test starts with an environment of its own then run without a mutant,
-// as they did before.
+// package holds the same path, from schemata.PassDir. Without a cache
+// directory of the user it returns nothing, and nothing is passed: a
+// directory under the shared temporary one could be made by another user.
+// A directory that cannot be made passes nothing either, and the
+// processes a test starts with an environment of its own then run without
+// a mutant, as they did before.
 var PassDir = sync.OnceValue(func() string {
 	base, err := os.UserCacheDir()
 	if err != nil {
-		base = os.TempDir()
+		return ""
 	}
 	dir := filepath.Join(base, "gomagi", "passed")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -691,10 +696,15 @@ var PassDir = sync.OnceValue(func() string {
 	return dir
 })
 
-// dropPassed removes what the test process pid wrote into PassDir. A
-// process that wrote nothing leaves nothing to remove.
-func dropPassed(pid int) {
-	_ = os.Remove(filepath.Join(PassDir(), strconv.Itoa(pid))) //nolint:errcheck // see PassDir.
+// dropPassed removes what the test process pid wrote into dir. A process
+// that wrote nothing leaves nothing to remove.
+func dropPassed(dir string, pid int) {
+	if dir == "" {
+		return
+	}
+	for _, name := range []string{strconv.Itoa(pid), strconv.Itoa(pid) + ".tmp"} {
+		_ = os.Remove(filepath.Join(dir, name)) //nolint:errcheck // see PassDir.
+	}
 }
 
 // inherited returns the environment of gomagi without the variables that
