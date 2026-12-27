@@ -3,6 +3,7 @@ package load
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -370,5 +371,73 @@ func TestNewerCommandNamesTheGoThatRunsAndTheGoToInstallWith(t *testing.T) {
 				t.Errorf("newerCommand(%q, %q) = %q, want %q", tt.running, tt.built, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestPackagesKeepsASiteWhenALaterLineOfItIsAccepted: a statement that
+// goes over several lines is changed by a change to any of them, so the
+// lines of a diff select its sites wherever in it they fall. The lines
+// inside a block or a function literal within the site belong to the
+// statements there, and select only those.
+func TestPackagesKeepsASiteWhenALaterLineOfItIsAccepted(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src := `package p
+
+func Sum(a, b, c int) int {
+	total := a +
+		b
+	note(
+		total,
+	)
+	if total > 0 {
+		total++
+		c++
+	}
+	go func() {
+		total--
+	}()
+	return total + c
+}
+
+func note(int) {}
+`
+	for name, content := range map[string]string{"go.mod": "module example.com/p\n\ngo 1.22\n", "p.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		line int
+		want []string
+	}{
+		{4, []string{"4 ARITHMETIC_BASE"}},
+		{5, []string{"4 ARITHMETIC_BASE"}},
+		{7, []string{"6 REMOVE_CALLS"}},
+		{8, []string{"6 REMOVE_CALLS"}},
+		{9, []string{"9 CONDITIONALS_BOUNDARY", "9 CONDITIONALS_NEGATION"}},
+		{11, []string{"10 REMOVE_BLOCKS", "11 INCREMENT_DECREMENT"}},
+		{14, []string{"14 INCREMENT_DECREMENT"}},
+		{15, []string{"13 REMOVE_STATEMENTS"}},
+	}
+	for _, c := range cases {
+		keep := Filter{
+			Lines:    func(_ string, line int) bool { return line == c.line },
+			Optional: []mutant.Kind{mutant.RemoveCalls, mutant.RemoveBlocks, mutant.RemoveStatements},
+		}
+		pkgs, err := Packages(context.Background(), dir, []string{"."}, "", keep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, s := range pkgs[0].Sites {
+			for _, m := range s.Mutants {
+				got = append(got, fmt.Sprintf("%d %s", s.Line, m.Kind))
+			}
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("line %d: got %v, want %v", c.line, got, c.want)
+		}
 	}
 }

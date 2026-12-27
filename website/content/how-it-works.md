@@ -54,6 +54,7 @@ A test that takes a few milliseconds spends most of its run starting the process
 - A process that ends decides the run only by the mutant's endless loop or the time running out. A panic or an exit may come from a goroutine an earlier run left behind.
 - The tests of a run go one at a time in source order, the order `-test.run` runs them in a process of its own.
 - A run that takes longer than twice a test's median run starts a process of its own, and a package stops keeping binaries running once a hundred runs show that it costs more time than it saves.
+- A test that leaves a package variable changed starts a process for every run, since in a kept one it would meet what its earlier runs left. gomagi reads the test files for a function that adds to such a variable, writes an element of it, or assigns it without putting back the value it saved first, and for the tests that call one. It reads them without types, so it does not see a write through a local pointer or by a method.
 
 With `--workers 4`, the median of three runs over the whole module, nao1215/imaging, a fork of disintegration/imaging whose tests take a few milliseconds each, went from 20.6s to 16.7s. On mvdan.cc/gofumpt and on the nine modules of the speed table it made no difference of more than half a second.
 
