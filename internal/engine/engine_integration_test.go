@@ -964,6 +964,26 @@ func TestRunLetsLiveAMutantThatOnlyFailsOnWhatEarlierRunsLeft(t *testing.T) {
 	}
 }
 
+// TestRunLetsLiveAMutantThatOnlyFailsOnWhatItsTestLeft: the test of
+// leftstate counts its runs in a package variable of the test file and
+// calls Add and Sub with the count. Under go test the count is zero and
+// both mutants live. A serving process runs the test once for each mutant,
+// and the second run used to fail with the mutant and pass without it.
+func TestRunLetsLiveAMutantThatOnlyFailsOnWhatItsTestLeft(t *testing.T) {
+	t.Parallel()
+	got, err := run(t, "leftstate", Options{Workers: 1, serveAlways: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]Status{
+		"10:11 ARITHMETIC_BASE -": Lived,
+		"15:11 ARITHMETIC_BASE +": Lived,
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}
+
 // TestRunStopsAMutantCompiledOnItsOwnByItsMemory: where gomagi does not
 // read the memory of a test process, as outside Linux, a binary compiled
 // for one mutant has to watch its own. The mutant of growalone appends

@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- A test that keeps state in a package variable could kill a mutant that lives under `go test`. A test binary kept running runs such a test once for each mutant, so a test that appends to a variable of its file, or counts its runs there, met what its earlier runs left. A mutant that only shows with a count above zero then failed the test, and gomagi reported it KILLED. A test that leaves a package variable changed now starts a process for every run. A test that saves the value and puts it back, as `old := timeout`, `timeout = time.Second` and `defer func() { timeout = old }()` do, still runs in the kept binary. On spf13/pflag 20 of 197 tests leave a variable changed, and the run took 3.3 s before and after with the same 400 outcomes.
+- `--diff` selects a mutant when the change is on a later line of its expression or statement. The mutant of a call that goes over several lines sits on the first line, and so does the one of `a +` with its other operand on the next line, so a change below that line used to leave it out. A changed statement also selects the `remove-blocks` mutant of the block it sits in directly. A line inside a nested block or a function literal selects only the mutants there.
+
 ## [0.11.0] - 2026-12-27
 
 ### Changed

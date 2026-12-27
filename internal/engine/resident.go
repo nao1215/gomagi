@@ -60,6 +60,21 @@ type residents struct {
 	// init holds the mutants whose sites run before any test does, which
 	// never run served; set before the first run and only read after.
 	init map[int]bool
+	// leavers names the functions of the test files that leave a package
+	// variable changed. A test that is one never runs served, where it
+	// would meet what its earlier runs left; set as init is.
+	leavers map[string]bool
+}
+
+// leaves reports whether one of tests leaves a package variable changed.
+func (rs *residents) leaves(tests []string) bool {
+	for _, test := range tests {
+		top, _, _ := strings.Cut(test, "/")
+		if rs.leavers[top] {
+			return true
+		}
+	}
+	return false
 }
 
 // account adds a served run that took spent, which a process of its own
@@ -276,7 +291,7 @@ func (r *runner) startServing(u *unit) {
 // the time they took served is lost.
 func (u *unit) residentRun(ctx context.Context, run gotool.Run, mutant int) (gotool.Result, bool, error) {
 	alone := u.alone(run.Resident)
-	if alone > u.residents.longest || u.residents.init[mutant] || u.residents.endedOne(mutant) {
+	if alone > u.residents.longest || u.residents.init[mutant] || u.residents.leaves(run.Resident) || u.residents.endedOne(mutant) {
 		return gotool.Result{}, false, nil
 	}
 	start := time.Now()
@@ -531,6 +546,7 @@ func (r *runner) decideServe(ctx context.Context, u *unit) error {
 		u.residents.start = gotool.Run{}
 		return nil
 	}
+	u.residents.leavers = stateLeavers(u.pkg.Dir)
 	return r.findInit(ctx, u)
 }
 

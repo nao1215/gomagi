@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"go/ast"
 	"go/build"
+	"go/token"
 	"go/version"
 	"os"
 	"os/exec"
@@ -44,7 +46,9 @@ var errNoPackages = errors.New("no packages matched")
 
 // Filter selects the mutants Packages keeps. A nil field keeps every one.
 type Filter struct {
-	// Lines keeps the sites on the lines it accepts.
+	// Lines keeps the sites one of whose lines it accepts: the line of the
+	// operator, and the other lines of the expression or the statements the
+	// site rewrites, less those inside a block within them.
 	Lines func(file string, line int) bool
 	// Kinds keeps the mutants of the kinds it accepts; a site left with no
 	// mutant goes.
@@ -253,7 +257,7 @@ func convert(p *packages.Package, keep Filter) (Package, error) {
 	}
 	// Before the viability checks, which type-check the package once per
 	// mutant they look at.
-	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, mutant.Wanted{Optional: keep.Optional, Critical: keep.Critical, CriticalKinds: keep.CriticalKinds, Disabled: keep.Disabled}))
+	sites := keep.apply(mutant.Find(p.Fset, p.Syntax, p.TypesInfo, p.Types, mutant.Wanted{Optional: keep.Optional, Critical: keep.Critical, CriticalKinds: keep.CriticalKinds, Disabled: keep.Disabled}), newSpans(p.Fset, p.Syntax))
 	markNotViable(p, sources, sites)
 	return Package{
 		ImportPath: p.PkgPath,
@@ -266,10 +270,16 @@ func convert(p *packages.Package, keep Filter) (Package, error) {
 	}, nil
 }
 
-// apply returns the sites and mutants f keeps.
-func (f Filter) apply(sites []mutant.Site) []mutant.Site {
+// apply returns the sites and mutants f keeps. within gives the lines of
+// a site beside the one its operator is on.
+func (f Filter) apply(sites []mutant.Site, within spans) []mutant.Site {
 	if f.Lines != nil {
-		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool { return !f.Lines(s.File, s.Line) })
+		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool {
+			if f.Lines(s.File, s.Line) {
+				return false
+			}
+			return !slices.ContainsFunc(within.lines(&s), func(line int) bool { return f.Lines(s.File, line) })
+		})
 	}
 	if f.Kinds != nil {
 		for i := range sites {
@@ -278,4 +288,73 @@ func (f Filter) apply(sites []mutant.Site) []mutant.Site {
 		sites = slices.DeleteFunc(sites, func(s mutant.Site) bool { return len(s.Mutants) == 0 })
 	}
 	return sites
+}
+
+// spans holds, by file name, the files of a package and the blocks of
+// each: the line a block opens on, and the first and the last line it
+// holds after that one. A block is what braces hold, or a case of a switch
+// or a select.
+type spans map[string]*span
+
+// span is one file of spans.
+type span struct {
+	file   *token.File
+	blocks [][3]int
+}
+
+// newSpans returns the spans of files.
+func newSpans(fset *token.FileSet, files []*ast.File) spans {
+	all := spans{}
+	for _, f := range files {
+		file := fset.File(f.Pos())
+		if file == nil {
+			continue
+		}
+		sp := &span{file: file}
+		ast.Inspect(f, func(n ast.Node) bool {
+			var open token.Pos
+			last := 0
+			switch n := n.(type) {
+			case *ast.BlockStmt:
+				if n.Lbrace.IsValid() && n.Rbrace.IsValid() {
+					open, last = n.Lbrace, file.Line(n.Rbrace)-1
+				}
+			case *ast.CaseClause:
+				open, last = n.Colon, file.Line(n.End())
+			case *ast.CommClause:
+				open, last = n.Colon, file.Line(n.End())
+			}
+			if open.IsValid() && file.Line(open) < last {
+				sp.blocks = append(sp.blocks, [3]int{file.Line(open), file.Line(open) + 1, last})
+			}
+			return true
+		})
+		all[file.Name()] = sp
+	}
+	return all
+}
+
+// lines returns the lines of s other than the one its operator is on: the
+// lines its expression or its statements go over, less those a block that
+// opens within them holds, a function literal's body included. Those belong to the statements of the block, which have sites
+// of their own. A site on one line has none.
+func (sp spans) lines(s *mutant.Site) []int {
+	f := sp[s.File]
+	if f == nil || s.Start < 0 || s.End > f.file.Size() || s.Start >= s.End {
+		return nil
+	}
+	first, last := f.file.Line(f.file.Pos(s.Start)), f.file.Line(f.file.Pos(s.End-1))
+	if first == last {
+		return nil
+	}
+	var lines []int
+	for line := first; line <= last; line++ {
+		inBlock := slices.ContainsFunc(f.blocks, func(b [3]int) bool {
+			return first <= b[0] && b[2] <= last && b[1] <= line && line <= b[2]
+		})
+		if line != s.Line && !inBlock {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
