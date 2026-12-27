@@ -471,7 +471,7 @@ func (r *runner) elsewhere(ctx context.Context, results []Package) {
 	}
 	var targets []int
 	for i := range results {
-		if len(survivors(results[i])) > 0 && r.byPath[results[i].ImportPath] != nil {
+		if p := r.byPath[results[i].ImportPath]; p != nil && len(survivors(results[i], p)) > 0 {
 			targets = append(targets, i)
 		}
 	}
@@ -626,13 +626,36 @@ func (r *runner) markKills(res *Package, pr elsewherePair) int {
 	return n
 }
 
-// survivors returns the IDs of the mutants of res that its tests let live
-// or never reached and that the shared binary switches.
-func survivors(res Package) []int {
+// survivors returns the IDs of the mutants of res, the result of p, that
+// its tests let live or never reached: those the shared binary switches,
+// and those compiled one at a time where coverage tells which tests reach
+// them. A constant expression and the initializer of a package variable
+// have no coverage block, so every test of every importer would run for
+// each such mutant with a binary of its own, and they are left out.
+func survivors(res Package, p *load.Package) []int {
 	var ids []int
+	alone := aloneReached(p)
 	for _, m := range res.Mutants {
-		if (m.Status == Lived || m.Status == NotCovered) && !m.Rebuilt {
+		if (m.Status == Lived || m.Status == NotCovered) && (!m.Rebuilt || alone[m.ID]) {
 			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+// aloneReached returns the IDs of the mutants of p, when it is not nil,
+// whose sites cannot be switched and are neither a constant expression nor
+// the initializer of a package variable.
+func aloneReached(p *load.Package) map[int]bool {
+	ids := map[int]bool{}
+	if p == nil {
+		return ids
+	}
+	for i := range p.Sites {
+		if s := &p.Sites[i]; !s.Constant && !s.Init {
+			for _, m := range s.Mutants {
+				ids[m.ID] = true
+			}
 		}
 	}
 	return ids
@@ -657,14 +680,14 @@ var elsewhereSeq atomic.Int64
 // killElsewhere runs the survivors of res, the result of p, with the tests
 // of t and returns the tests that killed each it killed, by mutant ID.
 func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps, only []int, killed map[int]bool) (elsewhereOutcome, error) {
-	ids := survivors(res)
+	ids := survivors(res, p)
 	if only != nil {
 		ids = slices.DeleteFunc(ids, func(id int) bool { return !slices.Contains(only, id) })
 	}
 	if len(ids) == 0 {
 		return elsewhereOutcome{complete: true}, nil
 	}
-	u := &unit{pool: r.pool, stall: r.stall, pkg: p, sites: survivorSites(p.Sites, ids), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
+	u := &unit{pool: r.pool, stall: r.stall, pkg: p, sites: survivorSites(p.Sites, ids, rebuiltIDs(res)), original: map[string]string{}, logInputs: r.opts.CacheDir != ""}
 	u.work = filepath.Join(r.tmp, "elsewhere"+strconv.FormatInt(elsewhereSeq.Add(1), 10))
 	defer gotool.RemoveAll(u.work) //nolint:errcheck // the work directory is removed at the end anyway.
 	var jobs []elsewhereJob
@@ -695,21 +718,7 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 	}
 	// The tests that fail beside a copy of their suite run last, one run
 	// at a time, so no worker waits for them while other runs are left.
-	by := make([][]string, len(jobs))
-	later := make([]bool, len(jobs))
-	err = parallel(ctx, max(r.opts.Workers, 1), len(jobs), func(_, i int) error {
-		var err error
-		by[i], later[i], err = r.runElsewhereShared(ctx, u, t, bin, jobs[i])
-		return err
-	})
-	for i := range jobs {
-		if err != nil {
-			break
-		}
-		if later[i] {
-			by[i], err = r.runElsewhereAlone(ctx, u, t, bin, jobs[i])
-		}
-	}
+	by, err := r.runElsewhereJobs(ctx, u, t, bin, jobs)
 	slices.Sort(u.again)
 	out := elsewhereOutcome{kills: map[int][]string{}, inputs: u.inputs, again: slices.Compact(u.again), complete: !u.inputsLost}
 	for i, j := range jobs {
@@ -718,6 +727,34 @@ func (r *runner) killElsewhere(ctx context.Context, p *load.Package, res Package
 		}
 	}
 	return out, err
+}
+
+// runElsewhereJobs runs jobs with the tests of t and returns the tests
+// that killed the mutant of each, nil where none did.
+func (r *runner) runElsewhereJobs(ctx context.Context, u *unit, t gotool.TestDeps, bin string, jobs []elsewhereJob) ([][]string, error) {
+	by := make([][]string, len(jobs))
+	later := make([]bool, len(jobs))
+	err := parallel(ctx, max(r.opts.Workers, 1), len(jobs), func(_, i int) error {
+		viable, err := r.buildOne(ctx, u, t, &jobs[i], i)
+		if err != nil || !viable {
+			return err
+		}
+		by[i], later[i], err = r.runElsewhereShared(ctx, u, t, bin, jobs[i])
+		if !later[i] {
+			dropOne(&jobs[i])
+		}
+		return err
+	})
+	for i := range jobs {
+		if err != nil {
+			break
+		}
+		if later[i] {
+			by[i], err = r.runElsewhereAlone(ctx, u, t, bin, jobs[i])
+			dropOne(&jobs[i])
+		}
+	}
+	return by, err
 }
 
 // elsewhereOutcome is what came of running a package's survivors with the
@@ -736,11 +773,72 @@ type elsewhereOutcome struct {
 // elsewhereJob is one survivor to run with the tests of another package:
 // the tests to run, none for all of them, how often they ran its site and
 // its function's loops without it, and how long they may take with it.
+//
+// one is the binary of those tests compiled with only this mutant, for a
+// mutant the shared binary cannot switch; empty otherwise.
 type elsewhereJob struct {
 	site, id    int
 	only        []string
 	runs, loops int64
 	timeout     time.Duration
+	one         string
+}
+
+// buildOne compiles the tests of t with only the mutant of j, the i-th job,
+// applied when the shared binary cannot switch it, and sets j.one. It
+// reports false when the mutant does not compile there.
+func (r *runner) buildOne(ctx context.Context, u *unit, t gotool.TestDeps, j *elsewhereJob, i int) (bool, error) {
+	site := &u.sites[j.site]
+	k := slices.IndexFunc(site.Mutants, func(m mutant.Mutant) bool { return m.ID == j.id })
+	if !site.Fallback || k < 0 {
+		return true, nil
+	}
+	dir := filepath.Join(u.work, "one"+strconv.Itoa(i))
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return false, fmt.Errorf("create work directory: %w", err)
+	}
+	// The binary has no runtime of the shared one to watch its memory.
+	applied, err := schemata.WithGuard(mutant.Apply(u.pkg.Sources[site.File], site, site.Mutants[k]))
+	if err != nil {
+		return false, err
+	}
+	src := filepath.Join(dir, filepath.Base(site.File))
+	if err := os.WriteFile(src, applied, 0o600); err != nil {
+		return false, fmt.Errorf("write mutant source: %w", err)
+	}
+	overlayFile := filepath.Join(dir, overlayName)
+	if err := gotool.WriteOverlay(overlayFile, gotool.Overlay{site.File: src}); err != nil {
+		return false, err
+	}
+	bin := gotool.TestBinary(dir, t.ImportPath)
+	err = u.build(ctx, gotool.BuildOptions{ModuleDir: t.ModuleDir, ImportPath: t.ImportPath, Output: bin, OverlayFile: overlayFile, Tags: r.opts.Tags})
+	if _, failed := errors.AsType[*gotool.BuildError](err); failed {
+		_ = gotool.RemoveAll(dir) //nolint:errcheck // the work directory is removed at the end anyway.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	j.one = bin
+	return true, nil
+}
+
+// dropOne removes the binary compiled for j alone, with its directory.
+func dropOne(j *elsewhereJob) {
+	if j.one != "" {
+		_ = gotool.RemoveAll(filepath.Dir(j.one)) //nolint:errcheck // the work directory is removed at the end anyway.
+	}
+}
+
+// rebuiltIDs returns the IDs of the mutants of res compiled one at a time.
+func rebuiltIDs(res Package) map[int]bool {
+	ids := map[int]bool{}
+	for _, m := range res.Mutants {
+		if m.Rebuilt {
+			ids[m.ID] = true
+		}
+	}
+	return ids
 }
 
 // coveringJobs returns the jobs of u's survivors that a test measured in
@@ -807,13 +905,14 @@ func (r *runner) suiteJobs(ctx context.Context, u *unit, t gotool.TestDeps) ([]e
 }
 
 // survivorSites returns the sites of sites with only the mutants ids names,
-// leaving out the sites with none.
-func survivorSites(sites []mutant.Site, ids []int) []mutant.Site {
+// leaving out the sites with none. Only the sites of the mutants rebuilt
+// names stay out of the shared binary.
+func survivorSites(sites []mutant.Site, ids []int, rebuilt map[int]bool) []mutant.Site {
 	var out []mutant.Site
 	for _, s := range sites {
 		kept := slices.DeleteFunc(slices.Clone(s.Mutants), func(m mutant.Mutant) bool { return !slices.Contains(ids, m.ID) })
 		if len(kept) > 0 {
-			s.Mutants, s.Fallback = kept, false
+			s.Mutants, s.Fallback = kept, rebuilt[kept[0].ID]
 			out = append(out, s)
 		}
 	}
@@ -936,6 +1035,12 @@ func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDe
 	if len(u.sites[j.site].Loops) > 0 {
 		env = append(env, schemata.EnvLoopLimit+"="+strconv.FormatInt(hitLimit(j.loops), 10))
 	}
+	// A mutant compiled alone runs in its own binary, which holds it
+	// whatever the environment says; bin runs the tests without it.
+	with := bin
+	if j.one != "" {
+		with, env = j.one, append(overlayEnv(j.one), r.aloneEnv()...)
+	}
 	timeout := j.timeout
 	// A run that hit its time limit kills nothing. When a busy machine may
 	// have slowed it, the mutant runs again next time rather than come from
@@ -951,15 +1056,15 @@ func (r *runner) runElsewhereTests(ctx context.Context, u *unit, t gotool.TestDe
 	}
 	// selected runs the tests names alone, with mutant or, for 0, without.
 	selected := func(names []string, mutant int) (gotool.Result, error) {
-		runEnv := env
+		runBin, runEnv := with, env
 		if mutant == 0 {
-			runEnv = overlayEnv(bin)
+			runBin, runEnv = bin, overlayEnv(bin)
 		}
-		return once(gotool.Run{Bin: bin, Dir: t.Dir, Env: runEnv, Timeout: timeout, Args: gotool.Selection{Only: names}.Args()}, mutant)
+		return once(gotool.Run{Bin: runBin, Dir: t.Dir, Env: runEnv, Timeout: timeout, Args: gotool.Selection{Only: names}.Args()}, mutant)
 	}
 	// --matrix names every test that kills, so no failure ends the run.
 	all := func() (gotool.Result, error) {
-		return once(gotool.Run{Bin: bin, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: !r.opts.Matrix}.Args()}, j.id)
+		return once(gotool.Run{Bin: with, Dir: t.Dir, Env: env, Timeout: timeout, Args: gotool.Selection{Only: only, FailFast: !r.opts.Matrix}.Args()}, j.id)
 	}
 	return killsElsewhere(only, all, selected, j.id)
 }

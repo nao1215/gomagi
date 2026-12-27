@@ -394,7 +394,7 @@ func (r *runner) readElsewhere(key string, readable bool, results, moduleDir str
 // one whose runs' reads are all known without an error. Only the mutants a
 // stored outcome names to run again run again.
 func (r *runner) cachedElsewhere(ctx context.Context, p *load.Package, res Package, t gotool.TestDeps, killed map[int]bool) (map[int][]string, error) {
-	ids := survivors(res)
+	ids := survivors(res, p)
 	key, readable, results := "", false, ""
 	if len(ids) > 0 && r.opts.CacheDir != "" {
 		key, readable, results = r.elsewhereKey(p.ImportPath, t.ImportPath, ids)

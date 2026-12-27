@@ -111,6 +111,65 @@ func TestInitialPrice(t *testing.T) {
 	}
 }
 
+// TestImporterCanKillAMutantCompiledOnItsOwn: the element of a map takes
+// no address, so the mutant of counts[k]++ is compiled alone and no shared
+// binary switches it. The tests of an importer that reach it still run
+// with it, in a binary of theirs compiled with that one mutant. A constant
+// expression has no coverage to tell which tests reach it, and its mutant
+// stays with the tests of its own package.
+func TestImporterCanKillAMutantCompiledOnItsOwn(t *testing.T) {
+	t.Parallel()
+	dir := copyFixture(t, "elsewhere")
+	for name, src := range map[string]string{
+		"limit/rate.go": `package limit
+
+// Rate is what a unit costs.
+const Rate = 2 + 3
+
+var counts = map[string]int{}
+
+// Count adds one to the count of k and returns it.
+func Count(k string) int {
+	counts[k]++
+	return counts[k]
+}
+`,
+		"price/price_test.go": `package price_test
+import (
+	"testing"
+	"example.com/elsewhere/limit"
+)
+func TestRate(t *testing.T) {
+	if limit.Rate != 5 {
+		t.Fatal(limit.Rate)
+	}
+}
+func TestCount(t *testing.T) {
+	if got := limit.Count("a"); got != 1 {
+		t.Fatal(got)
+	}
+}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	include := func(file string, _ int) bool { return filepath.Base(file) == "rate.go" }
+	for _, c := range []struct {
+		coveringOnly bool
+		want         map[string]string
+	}{
+		{false, map[string]string{"4:16 ARITHMETIC_BASE -": "LIVED", "10:11 INCREMENT_DECREMENT --": "KILLED example.com/elsewhere/price TestCount"}},
+		{true, map[string]string{"4:16 ARITHMETIC_BASE -": "LIVED", "10:11 INCREMENT_DECREMENT --": "NOT COVERED"}},
+	} {
+		got, _ := runElsewhereIn(t, dir, Options{Include: include, SkipSuite: c.coveringOnly})
+		if !maps.Equal(got, c.want) {
+			t.Errorf("covering-only %t: got %v, want %v", c.coveringOnly, got, c.want)
+		}
+	}
+}
+
 // Both audit and price kill Sum, but only price kills a mutant of Floor.
 // Count the actual mutants price sees, including when audit stops killing
 // Sum and the cached result of price must no longer leave it out.
@@ -500,8 +559,20 @@ func TestSurvivors(t *testing.T) {
 		{ID: 5, Status: TimedOut},
 		{ID: 6, Status: NotViable},
 	}}
-	if got, want := survivors(res), []int{1, 3}; !slices.Equal(got, want) {
+	if got, want := survivors(res, nil), []int{1, 3}; !slices.Equal(got, want) {
 		t.Errorf("survivors = %v, want %v", got, want)
+	}
+	// A mutant compiled alone counts where coverage tells which tests reach
+	// it: not in a constant expression or the initializer of a variable.
+	res.Mutants = append(res.Mutants, Mutant{ID: 7, Status: Lived, Rebuilt: true}, Mutant{ID: 8, Status: NotCovered, Rebuilt: true}, Mutant{ID: 9, Status: NotViable, Rebuilt: true})
+	p := &load.Package{Sites: []mutant.Site{
+		{Fallback: true, Mutants: []mutant.Mutant{{ID: 4}}},
+		{Fallback: true, Constant: true, Mutants: []mutant.Mutant{{ID: 7}}},
+		{Fallback: true, Init: true, Mutants: []mutant.Mutant{{ID: 8}}},
+		{Fallback: true, Mutants: []mutant.Mutant{{ID: 9}}},
+	}}
+	if got, want := survivors(res, p), []int{1, 3, 4}; !slices.Equal(got, want) {
+		t.Errorf("survivors with the sites = %v, want %v", got, want)
 	}
 }
 
@@ -512,7 +583,7 @@ func TestSurvivorSites(t *testing.T) {
 		{Line: 2, Mutants: []mutant.Mutant{{ID: 3}}},
 		{Line: 3, Mutants: []mutant.Mutant{{ID: 4}, {ID: 5}}},
 	}
-	got := survivorSites(sites, []int{2, 5})
+	got := survivorSites(sites, []int{2, 5}, nil)
 	want := []mutant.Site{
 		{Line: 1, Mutants: []mutant.Mutant{{ID: 2}}},
 		{Line: 3, Mutants: []mutant.Mutant{{ID: 5}}},
@@ -522,6 +593,9 @@ func TestSurvivorSites(t *testing.T) {
 	}
 	if len(sites[0].Mutants) != 2 {
 		t.Errorf("survivorSites changed its input: %+v", sites[0])
+	}
+	if got := survivorSites(sites, []int{2, 5}, map[int]bool{2: true}); !got[0].Fallback || got[1].Fallback {
+		t.Errorf("survivorSites keeps %+v out of the shared binary, want only the first", got)
 	}
 }
 
@@ -621,7 +695,7 @@ func TestCoveringJobs(t *testing.T) {
 		}},
 	}
 	// The survivors are 3 and 4: the site of 4 no test of q ran.
-	u := &unit{pkg: p, sites: survivorSites(p.Sites, []int{3, 4})}
+	u := &unit{pkg: p, sites: survivorSites(p.Sites, []int{3, 4}, nil)}
 	got := coveringJobs(u, p, reach)
 	want := []elsewhereJob{{
 		site: 0, id: 3, only: []string{"TestQuick", "TestSlow"}, runs: 5, loops: 12,
