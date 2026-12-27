@@ -557,6 +557,7 @@ func Execute(parent context.Context, r Run) (Result, error) {
 		return Result{}, fmt.Errorf("create a temporary directory for %s: %w", r.Bin, err)
 	}
 	defer removeTemp()
+	cmd.Env = append(cmd.Env, EnvParent+"="+strconv.Itoa(os.Getpid()))
 	cmd.WaitDelay = time.Second
 	g := newGroup(cmd)
 	defer g.close()
@@ -567,6 +568,7 @@ func Execute(parent context.Context, r Run) (Result, error) {
 	if err := cmd.Start(); err != nil {
 		return Result{}, fmt.Errorf("start %s: %w", r.Bin, err)
 	}
+	defer dropPassed(cmd.Process.Pid)
 	var ran, waited time.Duration
 	var waitedKnown atomic.Bool
 	pid := cmd.Process.Pid
@@ -651,6 +653,50 @@ func exited(res Result, code int) Result {
 	return res
 }
 
+// EnvParent holds gomagi's process ID in the environment of every test
+// process gomagi starts. A process of the rewritten package whose parent
+// it names writes what gomagi set for it into PassDir, and one that finds
+// the variable missing was started with an environment made from nothing
+// and reads what its parent wrote.
+const EnvParent = "GOMAGI_PARENT"
+
+// passedFor is how long a file may stay in PassDir. A run that ended
+// without removing its files leaves them, and no test process runs for an
+// hour.
+const passedFor = time.Hour
+
+// PassDir returns the directory that holds, under the process ID of each
+// running test process, the variables gomagi set for it. The rewritten
+// package holds the same path, from schemata.PassDir. A directory that cannot be made passes nothing, and the processes a
+// test starts with an environment of its own then run without a mutant,
+// as they did before.
+var PassDir = sync.OnceValue(func() string {
+	base, err := os.UserCacheDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "gomagi", "passed")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return dir
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return dir
+	}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > passedFor {
+			_ = os.Remove(filepath.Join(dir, e.Name())) //nolint:errcheck // a file that stays is removed by a later run.
+		}
+	}
+	return dir
+})
+
+// dropPassed removes what the test process pid wrote into PassDir. A
+// process that wrote nothing leaves nothing to remove.
+func dropPassed(pid int) {
+	_ = os.Remove(filepath.Join(PassDir(), strconv.Itoa(pid))) //nolint:errcheck // see PassDir.
+}
+
 // inherited returns the environment of gomagi without the variables that
 // would change what a test binary does behind gomagi's back: GOCOVERDIR
 // makes a cover-instrumented binary write coverage data, an inherited
@@ -681,7 +727,7 @@ func inherited(goroot string) []string {
 		// Windows reads the names of variables in any case.
 		name, _, _ := strings.Cut(kv, "=")
 		switch name = strings.ToUpper(name); name {
-		case "GOCOVERDIR", "GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "RAPID_SHRINKTIME", "RAPID_NOFAILFILE", "GOROOT", "PATH":
+		case "GOCOVERDIR", "GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", EnvParent, "RAPID_SHRINKTIME", "RAPID_NOFAILFILE", "GOROOT", "PATH":
 			continue
 		case "RAPID_SEED":
 			seeded = true

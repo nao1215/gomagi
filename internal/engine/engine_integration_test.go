@@ -13,7 +13,9 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nao1215/gomagi/internal/gotool"
 	"github.com/nao1215/gomagi/internal/mutant"
+	"github.com/nao1215/gomagi/internal/schemata"
 )
 
 // Each fixture runs in a fresh directory. Let the go command reuse compiled
@@ -981,6 +983,32 @@ func TestRunLetsLiveAMutantThatOnlyFailsOnWhatItsTestLeft(t *testing.T) {
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}
+
+// TestRunPassesTheMutantToAProcessWithItsOwnEnvironment: the test of
+// ownenv starts its binary again with cmd.Env holding one variable, and
+// only that process calls Double with a value that tells the mutant
+// apart. It used to run without the mutant, which lived. A serving process
+// passes nothing, and the mutant that lives there runs again in a process
+// of its own.
+func TestRunPassesTheMutantToAProcessWithItsOwnEnvironment(t *testing.T) {
+	t.Parallel()
+	if schemata.PassDir() != gotool.PassDir() || schemata.EnvParent != gotool.EnvParent {
+		t.Fatalf("the rewritten package reads %s in %s, and gomagi sets %s and removes from %s",
+			schemata.EnvParent, schemata.PassDir(), gotool.EnvParent, gotool.PassDir())
+	}
+	for name, o := range map[string]Options{"a process per run": {Workers: 1}, "a serving process": {Workers: 1, serveAlways: true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, err := run(t, "ownenv", o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[string]Status{"7:11 ARITHMETIC_BASE /": Killed}; !maps.Equal(got, want) {
+				t.Errorf("got  %v\nwant %v", got, want)
+			}
+		})
 	}
 }
 

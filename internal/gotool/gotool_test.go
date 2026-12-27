@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1015,14 +1017,49 @@ func TestInheritedGivesTheGoThatBuilds(t *testing.T) {
 // binary. Windows reads a name in any case, so one in another case goes
 // too.
 func TestInheritedDropsGomagisOwnSwitches(t *testing.T) {
-	for _, kv := range []string{"GOMAGI_ACTIVE=3", "Gomagi_Record=/tmp/record", "GOMAGI_CHILDLOG=/tmp/log", "GOCOVERDIR=/tmp/cover"} {
+	for _, kv := range []string{"GOMAGI_ACTIVE=3", "Gomagi_Record=/tmp/record", "GOMAGI_CHILDLOG=/tmp/log", "GOCOVERDIR=/tmp/cover", "GOMAGI_PARENT=1"} {
 		k, v, _ := strings.Cut(kv, "=")
 		t.Setenv(k, v)
 	}
 	for _, kv := range inherited(t.TempDir()) {
-		if k, _, _ := strings.Cut(kv, "="); slices.Contains([]string{"GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "GOCOVERDIR"}, strings.ToUpper(k)) {
+		if k, _, _ := strings.Cut(kv, "="); slices.Contains([]string{"GOMAGI_ACTIVE", "GOMAGI_RECORD", "GOMAGI_CHILDLOG", "GOCOVERDIR", EnvParent}, strings.ToUpper(k)) {
 			t.Errorf("inherited keeps %s", kv)
 		}
+	}
+}
+
+// TestExecuteNamesItselfAndRemovesWhatTheProcessPassed: the test process
+// finds gomagi's process ID in EnvParent, and the file it wrote under its
+// own in PassDir is gone when the run ends.
+func TestExecuteNamesItselfAndRemovesWhatTheProcessPassed(t *testing.T) {
+	if at := os.Getenv("GOTOOL_PASSED_AT"); at != "" {
+		if os.Getenv(EnvParent) != strconv.Itoa(os.Getppid()) {
+			t.Fatalf("%s = %q, want the parent %d", EnvParent, os.Getenv(EnvParent), os.Getppid())
+		}
+		pid := strconv.Itoa(os.Getpid())
+		if err := os.WriteFile(filepath.Join(PassDir(), pid), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(at, []byte(pid), 0o600); err != nil { // #nosec G703 -- the test below names the file.
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Parallel()
+	at := filepath.Join(t.TempDir(), "pid")
+	res, err := Execute(context.Background(), Run{
+		Bin: os.Args[0], Args: []string{"-test.run=^TestExecuteNamesItselfAndRemovesWhatTheProcessPassed$"},
+		Dir: t.TempDir(), Env: []string{"GOTOOL_PASSED_AT=" + at}, Timeout: time.Minute, TempRoot: t.TempDir(),
+	})
+	if err != nil || !res.Passed {
+		t.Fatalf("the run: %v\n%s", err, res.Output)
+	}
+	pid, err := os.ReadFile(at) // #nosec G304 -- the file is inside this test's temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(PassDir(), string(pid))); !errors.Is(err, fs.ErrNotExist) { // #nosec G703 -- the process this test started wrote its ID.
+		t.Errorf("what process %s passed is still there: %v", pid, err)
 	}
 }
 
