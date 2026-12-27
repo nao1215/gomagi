@@ -343,8 +343,15 @@ func _gomagiPass() map[string]string {
 		}
 		// The file appears whole or not at all: a process that read the
 		// start of one would run the mutant without its limits.
+		// It is made anew, which a link left under its name refuses.
 		path := dir + sep + _gomagiStrconv.Itoa(_gomagiOS.Getpid())
-		if err := _gomagiOS.WriteFile(path+".tmp", b, 0o600); err != nil || _gomagiOS.Rename(path+".tmp", path) != nil {
+		_ = _gomagiOS.Remove(path + ".tmp")
+		f, err := _gomagiOS.OpenFile(path+".tmp", _gomagiOS.O_WRONLY|_gomagiOS.O_CREATE|_gomagiOS.O_EXCL, 0o600)
+		if err != nil {
+			return nil
+		}
+		_, err = f.Write(b)
+		if f.Close() != nil || err != nil || _gomagiOS.Rename(path+".tmp", path) != nil {
 			_ = _gomagiOS.Remove(path + ".tmp")
 		}
 		return nil
